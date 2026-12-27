@@ -149,7 +149,12 @@ impl Live {
         }
     }
     fn list(&self, kind: char) -> String {
-        let mut o = format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"{kind}-start.mp4\"\n", (self.piece + 1.0).ceil());
+        let mut o = format!(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n\
+            #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+            #EXT-X-MAP:URI=\"{kind}-start.mp4\"\n",
+            (self.piece + 1.0).ceil()
+        );
         for n in 0..self.count {
             let long = if n + 1 < self.count {
                 self.piece
@@ -167,11 +172,23 @@ impl Live {
             &self.job["height"],
         );
         let sound = if self.sound {
-            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"Sound\",DEFAULT=YES,AUTOSELECT=YES,CHANNELS=\"2\",URI=\"a.m3u8\"\n"
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"sound\",NAME=\"Sound\",DEFAULT=YES,\
+            AUTOSELECT=YES,CHANNELS=\"2\",URI=\"a.m3u8\"\n"
         } else {
             ""
         };
-        format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n{sound}#EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={bits},RESOLUTION={w}x{h},CODECS=\"avc1.640028{}\nv.m3u8\n", bits * 14 / 10, if self.sound { ",mp4a.40.2\",AUDIO=\"sound\"" } else { "\"" })
+        let codecs_end = if self.sound {
+            ",mp4a.40.2\",AUDIO=\"sound\""
+        } else {
+            "\""
+        };
+        format!(
+            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n{sound}\
+            #EXT-X-STREAM-INF:BANDWIDTH={},AVERAGE-BANDWIDTH={bits},RESOLUTION={w}x{h},\
+            CODECS=\"avc1.640028{}\nv.m3u8\n",
+            bits * 14 / 10,
+            codecs_end
+        )
     }
 }
 

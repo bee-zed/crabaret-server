@@ -59,23 +59,41 @@ pub async fn run(app: Arc<App>, me: Caller, mut s: WebSocket) {
         // An app that has said nothing for three minutes is gone
         let out = tokio::select! {
             // Signed out, here or by somebody else, or the password was changed
-            _ = ended.changed() => { if app.store.session(&me.session.token).is_none() { return } None }
+            _ = ended.changed() => {
+                if app.store.session(&me.session.token).is_none() {
+                    return;
+                }
+                None
+            }
             m = tokio::time::timeout(Duration::from_secs(180), s.recv()) => {
                 let Ok(Some(Ok(m))) = m else { return };
                 let Message::Text(t) = m else { continue };
                 let v: Value = serde_json::from_str(&t).unwrap_or_default();
                 app.store.touch(&me.session.token);
                 match v["MessageType"].as_str().unwrap_or("") {
-                    "KeepAlive" => Some(json!({
-                        "MessageType": "KeepAlive",
-                        "MessageId": dashed(&random_hex(16)),
-                    }).to_string()).map(|t| Message::Text(t.into())),
-                    "SessionsStart" if user(&app).is_some_and(|u| u.admin) => { want_sessions = true; user(&app).map(|u| message("Sessions", sessions(&app, &u))) }
-                    "SessionsStop" => { want_sessions = false; None }
-                    "ScheduledTasksInfoStart" if user(&app).is_some_and(|u| u.admin) => { want_tasks = true; Some(message("ScheduledTasksInfo", json!([
-                        app.task(),
-                    ]))) }
-                    "ScheduledTasksInfoStop" => { want_tasks = false; None }
+                    "KeepAlive" => {
+                        let answer = json!({
+                            "MessageType": "KeepAlive",
+                            "MessageId": dashed(&random_hex(16)),
+                        });
+                        Some(Message::Text(answer.to_string().into()))
+                    }
+                    "SessionsStart" if user(&app).is_some_and(|u| u.admin) => {
+                        want_sessions = true;
+                        user(&app).map(|u| message("Sessions", sessions(&app, &u)))
+                    }
+                    "SessionsStop" => {
+                        want_sessions = false;
+                        None
+                    }
+                    "ScheduledTasksInfoStart" if user(&app).is_some_and(|u| u.admin) => {
+                        want_tasks = true;
+                        Some(message("ScheduledTasksInfo", json!([app.task()])))
+                    }
+                    "ScheduledTasksInfoStop" => {
+                        want_tasks = false;
+                        None
+                    }
                     _ => None,
                 }
             }
@@ -83,10 +101,21 @@ pub async fn run(app: Arc<App>, me: Caller, mut s: WebSocket) {
                 Err(RecvError::Closed) => return,
                 Err(RecvError::Lagged(_)) => None,
                 Ok((kind, data)) => match kind {
-                    "Sessions" => { if app.store.session(&me.session.token).is_none() { return } user(&app).filter(|u| want_sessions && u.admin).map(|u| message(kind, sessions(&app, &u))) }
+                    "Sessions" => {
+                        if app.store.session(&me.session.token).is_none() {
+                            return;
+                        }
+                        user(&app)
+                            .filter(|u| want_sessions && u.admin)
+                            .map(|u| message(kind, sessions(&app, &u)))
+                    }
                     "ScheduledTasksInfo" => want_tasks.then(|| message(kind, data)),
-                    "LibraryChanged" => user(&app).and_then(|u| library_changed(&u, data)).map(|d| message(kind, d)),
-                    "UserDataChanged" => (data["UserId"] == me.user.id.as_str()).then(|| message(kind, data)),
+                    "LibraryChanged" => user(&app)
+                        .and_then(|u| library_changed(&u, data))
+                        .map(|d| message(kind, d)),
+                    "UserDataChanged" => {
+                        (data["UserId"] == me.user.id.as_str()).then(|| message(kind, data))
+                    }
                     _ => Some(message(kind, data)),
                 },
             }

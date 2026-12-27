@@ -33,6 +33,12 @@ pub fn named_id(kind: &str, name: &str) -> String {
     md5_hex(&format!("{kind}:{}", name.to_lowercase()))
 }
 
+// Names of Jellyfin's own parts, which apps expect to find in a user's rights
+const AUTHENTICATION_PROVIDER: &str =
+    "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider";
+const PASSWORD_RESET_PROVIDER: &str =
+    "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider";
+
 pub fn user_data(l: &Library, all: &HashMap<String, UserData>, i: &Item) -> Value {
     let d = all.get(&i.id).cloned().unwrap_or_default();
     let mut m = json!({
@@ -295,6 +301,10 @@ pub fn streams(i: &Item) -> Vec<Value> {
         }
         parts.push("SUBRIP".into());
         parts.push("External".into());
+        let hearing = s
+            .title
+            .as_deref()
+            .is_some_and(|t| matches!(t, "SDH" | "CC" | "HI"));
         let mut x = json!({
             "Codec": "subrip",
             "DisplayTitle": parts.join(" - "),
@@ -304,7 +314,7 @@ pub fn streams(i: &Item) -> Vec<Value> {
             "IsForced": s.forced,
             "IsExternal": true,
             "IsInterlaced": false,
-            "IsHearingImpaired": s.title.as_deref().is_some_and(|t| matches!(t, "SDH" | "CC" | "HI")),
+            "IsHearingImpaired": hearing,
             "IsOriginal": false,
             "IsTextSubtitleStream": true,
             "SupportsExternalStream": true,
@@ -734,8 +744,8 @@ pub fn user(app: &App, u: &User) -> Value {
         "BlockedMediaFolders": [],
         "BlockedChannels": [],
         "RemoteClientBitrateLimit": 0,
-        "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider",
-        "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider",
+        "AuthenticationProviderId": AUTHENTICATION_PROVIDER,
+        "PasswordResetProviderId": PASSWORD_RESET_PROVIDER,
         "SyncPlayAccess": "None",
     });
     let mut m = json!({

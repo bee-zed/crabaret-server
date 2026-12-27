@@ -13,10 +13,12 @@ use std::{
 };
 
 pub const NAME: &str = "Crabaret Server";
-const HELP: &str = "crabaret-server             start, and open the browser
+const HELP: &str = "\
+crabaret-server             start, and open the browser
 crabaret-server --quiet     start without opening anything
 crabaret-server --stop      stop it
-crabaret-server --add-user <username>    adds a user while it is stopped; the first one is the administrator
+crabaret-server --add-user <username>    adds a user while it is stopped; \
+the first one is the administrator
 crabaret-server --version
 Settings and users are kept in ~/.local/share/crabaret, or the folder named in CRABARET_DATA.";
 

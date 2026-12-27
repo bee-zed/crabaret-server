@@ -884,7 +884,10 @@ fn list(c: &Cut) -> String {
         .map(|p| p.seconds)
         .fold(1.0, f64::max)
         .ceil();
-    let mut o = format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{longest}\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n");
+    let mut o = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{longest}\n\
+        #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+    );
     if let Some(s) = &c.start {
         o += &format!(
             "#EXT-X-MAP:URI=\"{}\"{}\n",
@@ -1067,7 +1070,19 @@ fn dash(p: &Path) -> Res<Pack> {
             Some(x) => x.1 = x.1.max(s.bw),
             None => groups.push((g, s.bw)),
         }
-        o += &format!("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"{g}\",NAME=\"{}\"{},CHANNELS=\"{}\",DEFAULT={},AUTOSELECT=YES,URI=\"{}\"\n", s.name, s.lang.as_ref().map_or(String::new(), |l| format!(",LANGUAGE=\"{l}\"")), s.channels, if n == 0 { "YES" } else { "NO" }, s.list);
+        let language = s
+            .lang
+            .as_ref()
+            .map_or(String::new(), |l| format!(",LANGUAGE=\"{l}\""));
+        o += &format!(
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"{g}\",NAME=\"{}\"{},CHANNELS=\"{}\",\
+            DEFAULT={},AUTOSELECT=YES,URI=\"{}\"\n",
+            s.name,
+            language,
+            s.channels,
+            if n == 0 { "YES" } else { "NO" },
+            s.list
+        );
     }
     views.sort_by_key(|v| v.bw);
     for g in groups
@@ -1168,7 +1183,9 @@ mod tests {
     }
     #[test]
     fn sound_choice() {
-        let t = "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"a\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a\"\n#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"b\",DEFAULT=NO,URI=\"b\"";
+        let t = "#EXTM3U\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,NAME=\"a\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a\"\n\
+            #EXT-X-MEDIA:TYPE=AUDIO,NAME=\"b\",DEFAULT=NO,URI=\"b\"";
         let c = choose_sound(t, 1);
         assert!(
             c.contains("URI=\"a\",DEFAULT=NO") && c.contains("URI=\"b\",DEFAULT=YES"),
@@ -1179,9 +1196,18 @@ mod tests {
     fn damaged_lists_are_refused() {
         let d = std::env::temp_dir().join(format!("pack-{}", std::process::id()));
         fs::create_dir_all(&d).unwrap();
-        for (n, t) in [("a.m3u8", "hello"), ("b.m3u8", "#EXTM3U\n"), ("c.m3u8", "#EXTM3U\n#EXTINF:4,\nhttp://x/a.ts\n"), ("d.mpd", "<MPD"), ("e.mpd", "<MPD/>"), ("f.mpd", "<MPD><Period><AdaptationSet mimeType='video/mp4'><Representation \
+        let endless = "<MPD><Period><AdaptationSet mimeType='video/mp4'><Representation \
             id='1'><SegmentTemplate media='$Number$' timescale='1'><SegmentTimeline><S d='1' \
-            r='999999999'/></SegmentTimeline></SegmentTemplate></Representation></AdaptationSet></Period></MPD>")] {
+            r='999999999'/></SegmentTimeline></SegmentTemplate></Representation></AdaptationSet>\
+            </Period></MPD>";
+        for (n, t) in [
+            ("a.m3u8", "hello"),
+            ("b.m3u8", "#EXTM3U\n"),
+            ("c.m3u8", "#EXTM3U\n#EXTINF:4,\nhttp://x/a.ts\n"),
+            ("d.mpd", "<MPD"),
+            ("e.mpd", "<MPD/>"),
+            ("f.mpd", endless),
+        ] {
             fs::write(d.join(n), t).unwrap();
             assert!(read(&d.join(n)).is_err(), "{n}");
         }
@@ -1190,7 +1216,8 @@ mod tests {
     #[test]
     fn only_what_is_needed_is_kept() {
         let t = "<?xml version='1.0'?><!-- x --><MPD xmlns:a='b' type='static' \
-            a:other='1'><Info><Period>no</Period><b/></Info><Period><BaseURL>a&amp;b/</BaseURL><EventStream><S \
+            a:other='1'><Info><Period>no</Period><b/></Info>\
+            <Period><BaseURL>a&amp;b/</BaseURL><EventStream><S \
             d='9'/></EventStream><SegmentTemplate media='x&quot;$Number$'><SegmentTimeline><S \
             t='5' d='2' r='3'/><S \
             d='4'></S></SegmentTimeline></SegmentTemplate></Period></MPD>";
@@ -1243,10 +1270,14 @@ mod tests {
             let reps: String = (0..reps)
                 .map(|r| format!("<Representation id=\"{r}\" bandwidth=\"1\"/>"))
                 .collect();
-            fs::write(d.join("a.mpd"), format!("<MPD mediaPresentationDuration=\"PT60000S\"><Period><AdaptationSet \
+            let list = format!(
+                "<MPD mediaPresentationDuration=\"PT60000S\"><Period><AdaptationSet \
                 mimeType=\"video/mp4\"><SegmentTemplate \
                 media=\"$RepresentationID$-$Number$.m4s\"><SegmentTimeline><S t=\"0\" d=\"1\" \
-                r=\"59999\"/></SegmentTimeline></SegmentTemplate>{reps}</AdaptationSet></Period></MPD>")).unwrap();
+                r=\"59999\"/></SegmentTimeline></SegmentTemplate>{reps}\
+                </AdaptationSet></Period></MPD>"
+            );
+            fs::write(d.join("a.mpd"), list).unwrap();
             read(&d.join("a.mpd")).map(|k| k.files.len())
         };
         assert_eq!((of(3), of(4)), (Ok(180_001), Err("too many pieces".into())));

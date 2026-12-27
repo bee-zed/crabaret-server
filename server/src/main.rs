@@ -314,18 +314,24 @@ impl App {
     }
 }
 
-const HELP: &str = "media-server --data <folder> [--config <file>] [--web <folder>] [--port <number>] [--address <address>] [--allow-set-up] [--restarts] [--stop-with-parent]
+const HELP: &str = "\
+media-server --data <folder> [--config <file>] [--web <folder>] [--port <number>] \
+[--address <address>] [--allow-set-up] [--restarts] [--stop-with-parent]
   --data    where users, progress and settings are kept
   --config  settings file (default: config.json in the data folder)
   --web     the web app to serve at /web/
   --port    overrides the port in the settings
   --address overrides the address in the settings: the only one to listen on, for example 127.0.0.1
-  --allow-set-up  while there is no administrator, let the first one be created in the web app or on another device
+  --allow-set-up  while there is no administrator, let the first one be created \
+in the web app or on another device
   --restarts  whatever runs this program starts it again when it ends with code 10
   --stop-with-parent  end when standard input closes
-media-server --data <folder> --add-user <username>    adds a user; the password is read from standard input
-The environment variable MODULE_TOKEN turns on the control addresses under /_module/ for this device.
-SET_UP_KEY (32 characters or more) lets this computer create the first administrator at http://localhost:<port>/Crabaret/Start/<key>";
+media-server --data <folder> --add-user <username>    \
+adds a user; the password is read from standard input
+The environment variable MODULE_TOKEN turns on the \
+control addresses under /_module/ for this device.
+SET_UP_KEY (32 characters or more) lets this computer \
+create the first administrator at http://localhost:<port>/Crabaret/Start/<key>";
 fn fail(code: i32, m: impl std::fmt::Display) -> ! {
     eprintln!("{} {m}", &iso(now())[..19]);
     std::process::exit(code)

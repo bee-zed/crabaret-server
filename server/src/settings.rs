@@ -100,18 +100,49 @@ pub fn folders(app: &App, path: &str) -> Result<Value, String> {
 pub fn show(app: &App) -> Value {
     let (c, l) = (app.config().clone(), app.library());
     let (made, _) = prepare::look(&app.dir, &l, &c);
-    let libraries: Vec<_> = c.libraries.iter().map(|x| json!({
-        "id": crate::access::folder_id(x),
-        "name": x.name,
-        "kind": x.kind,
-        "path": x.path,
-        "items": l.views().find(|v| v.path == x.path).map_or(0, |v| l.children(&v.id).count()),
-    })).collect();
+    let items_in = |path: &Path| {
+        let view = l.views().find(|v| v.path == path);
+        view.map_or(0, |v| l.children(&v.id).count())
+    };
+    let libraries: Vec<_> = c
+        .libraries
+        .iter()
+        .map(|x| {
+            json!({
+                "id": crate::access::folder_id(x),
+                "name": x.name,
+                "kind": x.kind,
+                "path": x.path,
+                "items": items_in(&x.path),
+            })
+        })
+        .collect();
     json!({
-        "values": { "serverName": c.server_name, "port": c.port, "discovery": c.discovery, "mediaSignIn": c.media_sign_in, "hasTmdbKey": !c.tmdb_key.is_empty(), "prepare": c.prepare, "prepareGb": c.prepare_gb, "convertLive": c.convert_live, "openSignUp": c.open_sign_up, "signUpApproval": c.sign_up_approval, "signUpAllFolders": c.sign_up_all_folders, "signUpFolders": c.sign_up_folders, "checkUpdates": c.check_updates, "libraries": libraries },
+        "values": {
+            "serverName": c.server_name,
+            "port": c.port,
+            "discovery": c.discovery,
+            "mediaSignIn": c.media_sign_in,
+            "hasTmdbKey": !c.tmdb_key.is_empty(),
+            "prepare": c.prepare,
+            "prepareGb": c.prepare_gb,
+            "convertLive": c.convert_live,
+            "openSignUp": c.open_sign_up,
+            "signUpApproval": c.sign_up_approval,
+            "signUpAllFolders": c.sign_up_all_folders,
+            "signUpFolders": c.sign_up_folders,
+            "checkUpdates": c.check_updates,
+            "libraries": libraries,
+        },
         "waiting": app.store.waiting().len(),
-        "prepared": made, "converting": app.converting.lock().unwrap().clone(), "details": app.details.lock().unwrap().clone(),
-        "scan": { "running": app.scanning.load(Ordering::Relaxed), "finishedAt": app.scanned.lock().unwrap().1 / (TICKS / 1000), "problems": l.told() },
+        "prepared": made,
+        "converting": app.converting.lock().unwrap().clone(),
+        "details": app.details.lock().unwrap().clone(),
+        "scan": {
+            "running": app.scanning.load(Ordering::Relaxed),
+            "finishedAt": app.scanned.lock().unwrap().1 / (TICKS / 1000),
+            "problems": l.told(),
+        },
         // Only the phone app has the chip for it, and only something that runs this program can start it again
         "canPrepare": app.control.is_some(), "restartsItself": app.restarts,
     })

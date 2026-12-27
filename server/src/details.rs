@@ -300,7 +300,18 @@ impl Tmdb {
         else {
             return Ok(None);
         };
-        let v = self.get(&if film { format!("/movie/{n}?append_to_response=credits,release_dates,images&include_image_language=en,null") } else { format!("/tv/{n}?append_to_response=credits,content_ratings,images,external_ids&include_image_language=en,null") })?;
+        let path = if film {
+            format!(
+                "/movie/{n}?append_to_response=credits,release_dates,images&\
+                include_image_language=en,null"
+            )
+        } else {
+            format!(
+                "/tv/{n}?append_to_response=credits,content_ratings,images,external_ids&\
+                include_image_language=en,null"
+            )
+        };
+        let v = self.get(&path)?;
         let mut f = Found {
             chosen: old.chosen,
             ..describe(&v, film)

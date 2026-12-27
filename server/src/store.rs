@@ -164,14 +164,27 @@ impl Store {
         db.execute_batch(
             "pragma journal_mode=wal; pragma synchronous=normal; pragma cache_size=-1024;
             create table if not exists meta(key text primary key, value text not null);
-            create table if not exists users(id text primary key, name text not null collate nocase unique, hash text not null, admin int not null, config text not null, last_login int not null);
-            create table if not exists sessions(token text primary key, user text not null references users(id), device text, device_id text, client text, version text, created int, seen int);
-            create table if not exists known(user text not null, device text not null, at int not null, primary key(user, device)) without rowid;
-            create table if not exists user_data(user text not null, item text not null, data text not null, primary key(user, item)) without rowid;
-            create table if not exists prefs(key text primary key, value text not null) without rowid;
-            create table if not exists probes(path text primary key, stamp text not null, probe text not null) without rowid;
-            create table if not exists details(item text primary key, at int not null, found text) without rowid;
-            create table if not exists activity(id integer primary key, at int, kind text, name text, detail text, user text, severity text);",
+            create table if not exists users(
+                id text primary key, name text not null collate nocase unique, hash text not null,
+                admin int not null, config text not null, last_login int not null);
+            create table if not exists sessions(
+                token text primary key, user text not null references users(id), device text,
+                device_id text, client text, version text, created int, seen int);
+            create table if not exists known(
+                user text not null, device text not null, at int not null,
+                primary key(user, device)) without rowid;
+            create table if not exists user_data(
+                user text not null, item text not null, data text not null,
+                primary key(user, item)) without rowid;
+            create table if not exists prefs(
+                key text primary key, value text not null) without rowid;
+            create table if not exists probes(
+                path text primary key, stamp text not null, probe text not null) without rowid;
+            create table if not exists details(
+                item text primary key, at int not null, found text) without rowid;
+            create table if not exists activity(
+                id integer primary key, at int, kind text, name text, detail text, user text,
+                severity text);",
         )
         .map_err(e)?;
         // Until 0.1.0 the one name was both. That column stays the username; the shown name begins as the same.
@@ -353,10 +366,26 @@ impl Store {
             .ok_or("There is no such user.")?;
         let mut u = old.clone();
         f(&mut u, m.values().filter(|u| u.admin).count())?;
-        self.db.lock().unwrap().execute("update users set \
-            name=?2,hash=?3,admin=?4,config=?5,last_login=?6,display=?7,email=?8,folders=?9,waiting=?10 \
-            where id=?1",
-            params![u.id, u.username, u.hash, u.admin, u.config.to_string(), u.last_login, u.name, u.email, written(&u.folders), u.waiting]).map_err(refused)?;
+        self.db
+            .lock()
+            .unwrap()
+            .execute(
+                "update users set name=?2,hash=?3,admin=?4,config=?5,last_login=?6,display=?7,\
+                email=?8,folders=?9,waiting=?10 where id=?1",
+                params![
+                    u.id,
+                    u.username,
+                    u.hash,
+                    u.admin,
+                    u.config.to_string(),
+                    u.last_login,
+                    u.name,
+                    u.email,
+                    written(&u.folders),
+                    u.waiting
+                ],
+            )
+            .map_err(refused)?;
         let new = (u.admin, &u.folders) != (old.admin, &old.folders);
         m.insert(u.id.clone(), u.clone());
         if new {
@@ -539,7 +568,10 @@ impl Store {
     }
     /// Also finds somebody who waits; the caller has to look. Only the username counts. Takes about as long for an unknown one as for a wrong password.
     pub fn check(&self, username: &str, password: &str) -> Option<User> {
-        const NOBODY: &str = "$argon2id$v=19$m=19456,t=2,p=1$bm90YXJlYWxzYWx0$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        const NOBODY: &str = concat!(
+            "$argon2id$v=19$m=19456,t=2,p=1$bm90YXJlYWxzYWx0$",
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        );
         let u = self
             .sorted(|_| true)
             .into_iter()
@@ -1093,7 +1125,14 @@ mod tests {
             true,
         );
         // What version 0.3.1 wrote: the tracks that played last, which nobody may have chosen
-        s.run("insert into user_data values(?1,'old',?2)", params![ana, r#"{"position":7,"played":true,"count":3,"favorite":true,"last_played":9,"audio":2,"subtitle":4}"#]);
+        let old = concat!(
+            r#"{"position":7,"played":true,"count":3,"favorite":true,"#,
+            r#""last_played":9,"audio":2,"subtitle":4}"#
+        );
+        s.run(
+            "insert into user_data values(?1,'old',?2)",
+            params![ana, old],
+        );
         drop(s);
         let s = Store::open(&d).unwrap();
         assert_eq!(
