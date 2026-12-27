@@ -1,5 +1,6 @@
 //! What apps say about what they play, and the list of who is signed in.
-use super::{changed, Caller, Ctx};
+use super::userdata::changed;
+use super::{Caller, Ctx};
 use crate::access::Seen;
 use crate::playback;
 use crate::util::{norm_id, now, TICKS};

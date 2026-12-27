@@ -3,9 +3,11 @@
 mod accounts;
 mod admin;
 mod files;
+mod items;
 mod playback_info;
 mod sessions;
 mod tickets;
+mod userdata;
 mod web;
 mod work;
 
@@ -31,12 +33,14 @@ use axum::{
     response::Response,
 };
 use files::{media_file, opened, pack_file};
+use items::by_name;
 use playback_info::playback_info;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use sessions::report;
 use std::{collections::HashSet, net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
 use tokio::sync::Semaphore;
+use userdata::changed;
 use web::web;
 use work::{heavy, too_many, turn, wait, work};
 
@@ -883,42 +887,6 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
     })
 }
 
-fn by_name(app: &App, kind: &str, name: &str, n: usize) -> Value {
-    let id = dto::named_id(kind, name);
-    let mut m = Map::new();
-    for (k, v) in [
-        ("Name", json!(name)),
-        ("ServerId", json!(app.store.server_id)),
-        ("Id", json!(id)),
-        ("ChannelId", Value::Null),
-        ("Type", json!(kind)),
-        ("IsFolder", json!(false)),
-        ("CanDelete", json!(false)),
-        ("ImageTags", json!({})),
-        ("BackdropImageTags", json!([])),
-        ("ImageBlurHashes", json!({})),
-        ("LocationType", json!("FileSystem")),
-        ("MediaType", json!("Unknown")),
-        (
-            "UserData",
-            json!({ "PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": format!("{kind}-{name}"), "ItemId": id }),
-        ),
-    ] {
-        m.insert(k.into(), v);
-    }
-    if n > 0 {
-        m.insert("ChildCount".into(), n.into());
-    }
-    Value::Object(m)
-}
-fn changed(app: &App, l: &Library, user: &str, i: &Item) -> Response {
-    let d = dto::user_data(l, &app.store.all_data(user), i);
-    app.tell(
-        "UserDataChanged",
-        json!({ "UserId": user, "UserDataList": [d] }),
-    );
-    ok(d)
-}
 fn at_home(ip: std::net::IpAddr) -> bool {
     match ip {
         std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
