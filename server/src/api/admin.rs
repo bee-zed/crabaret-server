@@ -1,0 +1,182 @@
+//! For administrators: this server's settings, updates, and finding the right title by hand.
+use super::work::work;
+use super::Ctx;
+use crate::http::{done, empty, missing, ok, reply};
+use crate::library::Kind;
+use axum::http::StatusCode;
+use axum::response::Response;
+use serde_json::{json, Value};
+use std::time::Duration;
+use tokio::sync::Semaphore;
+
+pub(super) fn sorry(s: StatusCode, t: impl Into<String>) -> Response {
+    reply(s, "text/plain", t.into())
+}
+
+pub(super) fn stopped(s: crate::details::Stop) -> Response {
+    use crate::details::Stop::*;
+    sorry(
+        match s {
+            NoKey => StatusCode::BAD_REQUEST,
+            Late => StatusCode::GATEWAY_TIMEOUT,
+            Disk(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::BAD_GATEWAY,
+        },
+        s.text(),
+    )
+}
+
+pub(super) async fn identify(c: &Ctx<'_>, kind: &str) -> Response {
+    let film = match kind {
+        "movie" => true,
+        "series" => false,
+        _ => {
+            return sorry(
+                StatusCode::BAD_REQUEST,
+                "This server can only identify films and series.",
+            )
+        }
+    };
+    let i = &c.body["SearchInfo"];
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    let (name, imdb) = (
+        text(&i["Name"]).unwrap_or_default(),
+        text(&i["ProviderIds"]["Imdb"]).map(|s| s.to_lowercase()),
+    );
+    let tmdb = match text(&i["ProviderIds"]["Tmdb"]).map(|s| s.parse::<i64>()) {
+        None => None,
+        Some(Ok(n)) if n > 0 => Some(n),
+        _ => {
+            return sorry(
+                StatusCode::BAD_REQUEST,
+                "The TheMovieDb number has digits only.",
+            )
+        }
+    };
+    if imdb.as_ref().is_some_and(|s| {
+        !s.strip_prefix("tt")
+            .is_some_and(|n| (5..12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        return sorry(
+            StatusCode::BAD_REQUEST,
+            "An IMDb number looks like tt0123456.",
+        );
+    }
+    if name.is_empty() && tmdb.is_none() && imdb.is_none() || name.len() > 300 {
+        return sorry(StatusCode::BAD_REQUEST, "Enter a name or a number.");
+    }
+    static FEW: Semaphore = Semaphore::const_new(2);
+    let Ok(Ok(few)) = tokio::time::timeout(Duration::from_secs(10), FEW.acquire()).await else {
+        return sorry(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Others are searching too. Try again in a moment.",
+        );
+    };
+    let (a, w) = (
+        c.app.clone(),
+        crate::details::Wish {
+            film,
+            name,
+            year: i["Year"].as_i64().filter(|y| (1800..3000).contains(y)),
+            tmdb,
+            imdb,
+        },
+    );
+    match work(few, move || crate::details::search(&a, &w)).await {
+        Some(Ok(v)) => ok(v.into()),
+        Some(Err(s)) => stopped(s),
+        None => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// Takes a chosen title. The answer comes when the new details can be seen, or after 45 seconds at
+/// most.
+pub(super) async fn apply(c: &Ctx<'_>, id: &str) -> Response {
+    let Some(i) = c.l.get(id) else {
+        return missing();
+    };
+    if !matches!(i.kind, Kind::Movie | Kind::Series) {
+        return sorry(
+            StatusCode::BAD_REQUEST,
+            "This server can only identify films and series.",
+        );
+    }
+    let n = &c.body["ProviderIds"]["Tmdb"];
+    let Some(n) = n
+        .as_i64()
+        .or_else(|| n.as_str()?.trim().parse().ok())
+        .filter(|n| *n > 0)
+    else {
+        return sorry(
+            StatusCode::BAD_REQUEST,
+            "This result has no TheMovieDb number.",
+        );
+    };
+    static ONE: Semaphore = Semaphore::const_new(1);
+    let Ok(one) = ONE.try_acquire() else {
+        return sorry(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Another title is being saved. Try again in a moment.",
+        );
+    };
+    let (saved, chosen) = tokio::sync::oneshot::channel();
+    let (read, seen) = tokio::sync::oneshot::channel();
+    let (app, id, replace) = (
+        c.app.clone(),
+        id.to_string(),
+        c.q.flag("replaceallimages").unwrap_or(true),
+    );
+    tokio::task::spawn_blocking(move || {
+        let r = crate::details::choose(&app, &id, n, replace);
+        drop(one);
+        let old = match r {
+            Ok(Some(old)) => {
+                let _ = saved.send(Ok(true));
+                old
+            }
+            Ok(None) => {
+                let _ = saved.send(Ok(false));
+                return;
+            }
+            Err(e) => {
+                let _ = saved.send(Err(e));
+                return;
+            }
+        };
+        app.read_folders();
+        for p in old {
+            let _ = std::fs::remove_file(p);
+        }
+        let _ = read.send(());
+        app.look_up();
+    });
+    match chosen.await {
+        Ok(Ok(true)) => {
+            let _ = tokio::time::timeout(Duration::from_secs(15), seen).await;
+            done()
+        }
+        Ok(Ok(false)) => sorry(
+            StatusCode::BAD_REQUEST,
+            "The Movie Database no longer has this title.",
+        ),
+        Ok(Err(s)) => stopped(s),
+        Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+pub(super) fn answer(r: Result<Result<Value, String>, tokio::task::JoinError>) -> Response {
+    match r {
+        Ok(Ok(v)) => ok(v),
+        Ok(Err(e)) => reply(
+            StatusCode::BAD_REQUEST,
+            "application/json",
+            json!({ "error": e }).to_string(),
+        ),
+        Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
