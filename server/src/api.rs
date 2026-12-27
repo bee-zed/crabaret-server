@@ -607,17 +607,12 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         }
         ("GET", ["useritems", id, "userdata"]) => userdata::get(&r, id)?,
         ("POST", ["useritems", id, "userdata"]) => userdata::update(&r, id)?,
-        ("GET" | "POST", ["items", id, "playbackinfo"]) => playback_info(c, find(id)?, &data),
-        ("GET", ["playback", "bitratetest"]) => {
-            let n = q.num("size").map_err(Some)?.unwrap_or(102_400).clamp(1, 100_000_000);
-            static ZERO: [u8; 65536] = [0; 65536];
-            let body = Body::from_stream(futures_util::stream::iter((0..n.div_ceil(65536)).map(move |k| Ok::<_, std::io::Error>(bytes::Bytes::from_static(&ZERO[..(n - k * 65536).min(65536)])))));
-            let mut r = reply(StatusCode::OK, "application/octet-stream", body);
-            r.headers_mut().insert(header::CONTENT_LENGTH, n.into());
-            r
+        ("GET" | "POST", ["items", id, "playbackinfo"]) => {
+            playback_info(c, r.find(id)?, &r.data)
         }
+        ("GET", ["playback", "bitratetest"]) => playback_info::bitrate_test(&r)?,
         ("POST", ["sessions", "playing", "ping"]) | ("POST", ["sessions", "viewing"]) => done(),
-        ("DELETE", ["videos", "activeencodings"]) => { if let Some(t) = q.get("playsessionid") { crate::live::close(app, |l| l.ticket == t) } done() }
+        ("DELETE", ["videos", "activeencodings"]) => playback_info::stop_encoding(&r)?,
         ("POST", ["sessions", "playing"]) => { report(c, me, &l, "start"); done() }
         ("POST", ["sessions", "playing", "progress"]) => { report(c, me, &l, "progress"); done() }
         ("POST", ["sessions", "playing", "stopped"]) => { report(c, me, &l, "stop"); done() }

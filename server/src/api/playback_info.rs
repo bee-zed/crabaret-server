@@ -1,15 +1,49 @@
 //! The answer to "how shall this film be played?": as it is, converted, or in pieces.
 use super::files::pack_address;
+use super::signed::Signed;
 use super::tickets::new_ticket;
-use super::Ctx;
-use crate::http::{missing, ok};
+use super::{Ctx, Out};
+use crate::http::{done, missing, ok, reply};
 use crate::library::Item;
 use crate::probe::Track;
 use crate::store::UserData;
 use crate::util::dashed;
 use crate::{dto, pack, playback, prepare};
+use axum::body::Body;
+use axum::http::{header, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
+
+// Handlers: each answers one line of the route table in api.rs
+
+/// Data of the asked size, with which a player measures how fast the connection is
+pub(super) fn bitrate_test(r: &Signed) -> Out {
+    let n =
+        r.c.q
+            .num("size")
+            .map_err(Some)?
+            .unwrap_or(102_400)
+            .clamp(1, 100_000_000);
+    static ZERO: [u8; 65536] = [0; 65536];
+    let pieces = (0..n.div_ceil(65536)).map(move |k| {
+        let size = (n - k * 65536).min(65536);
+        Ok::<_, std::io::Error>(bytes::Bytes::from_static(&ZERO[..size]))
+    });
+    let body = Body::from_stream(futures_util::stream::iter(pieces));
+    let mut answer = reply(StatusCode::OK, "application/octet-stream", body);
+    answer
+        .headers_mut()
+        .insert(header::CONTENT_LENGTH, n.into());
+    Ok(answer)
+}
+
+/// The player has stopped with the film it had converted
+pub(super) fn stop_encoding(r: &Signed) -> Out {
+    if let Some(t) = r.c.q.get("playsessionid") {
+        crate::live::close(r.c.app, |l| l.ticket == t)
+    }
+    Ok(done())
+}
 
 pub(super) fn playback_info(
     c: &Ctx,
