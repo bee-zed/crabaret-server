@@ -18,7 +18,7 @@ fn secret() -> Option<[u8; 32]> {
         .ok()
 }
 fn unhex(s: &str) -> Option<Vec<u8>> {
-    if !s.is_ascii() || s.len() % 2 != 0 {
+    if !s.is_ascii() || !s.len().is_multiple_of(2) {
         return None;
     }
     (0..s.len())
