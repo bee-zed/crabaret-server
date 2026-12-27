@@ -16,18 +16,7 @@ mod userdata;
 mod web;
 mod work;
 
-use crate::{
-    access::Seen,
-    brand,
-    dto::{self},
-    http::*,
-    joining::What,
-    library::*,
-    query,
-    store::*,
-    util::*,
-    App,
-};
+use crate::{access::Seen, brand, http::*, joining::What, store::*, util::*, App};
 use accounts::{join, sign_in};
 use admin::{apply, identify};
 use axum::{
@@ -37,7 +26,7 @@ use axum::{
 use playback_info::playback_info;
 pub use request::handle;
 use serde_json::{json, Value};
-use signed::Signed;
+use signed::{none, Signed};
 use std::{net::SocketAddr, sync::Arc};
 
 pub const SCAN_TASK: &str = "7738148ffcd07979c7ceb148e06b3aed";
@@ -102,35 +91,8 @@ fn no<T>(r: Response) -> Result<T, Option<Response>> {
 }
 
 async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
-    let (app, store) = (c.app, &c.app.store);
-    let q = &c.q;
+    // Checks what every signed-in request needs, and gathers what the handlers use
     let r = Signed::new(c)?;
-    let (me, user, l, want, data) = (r.me, &r.user, &r.l, &r.want, &r.data);
-    let (start, limit) = (r.start, r.limit);
-    let admin = || {
-        if me.user.admin {
-            Ok(())
-        } else {
-            no(forbidden())
-        }
-    };
-    let text = |k: &str| c.body[k].as_str().map(String::from);
-    let list = |v: Vec<&Item>| {
-        let (v, n, st) = query::page(v, start, limit);
-        ok(dto::page(
-            v.into_iter()
-                .map(|i| dto::item(app, &l, i, Some(&data), &want))
-                .collect(),
-            n,
-            st,
-        ))
-    };
-    let none = || ok(dto::page(vec![], 0, 0));
-    let find = |id: &str| match norm_id(id) {
-        Some(i) => l.get(&i).ok_or_else(|| Some(missing())),
-        None => no(invalid("itemId", id)),
-    };
-
     Ok(match (m, s) {
         // people
         ("GET", ["users"]) => accounts::list(&r)?,
@@ -268,21 +230,10 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
     })
 }
 
-fn at_home(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
-        std::net::IpAddr::V6(v) => {
-            v.is_loopback()
-                || (v.segments()[0] & 0xfe00) == 0xfc00
-                || (v.segments()[0] & 0xffc0) == 0xfe80
-        }
-    }
-}
-
 /// For the program that runs this module. Works only on the same device, with the token it was
 /// given.
 async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
-    let (app, store) = (c.app, &c.app.store);
+    let app = c.app;
     if s == ["health"] {
         return ok(json!({ "ok": true }));
     }
@@ -303,15 +254,6 @@ async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
     if !c.addr.ip().to_canonical().is_loopback() || !fits {
         return missing();
     }
-    let text = |k: &str| c.body[k].as_str().unwrap_or("").to_string();
-    let say = |r: Result<(), String>| match r {
-        Ok(()) => done(),
-        Err(e) => reply(
-            StatusCode::BAD_REQUEST,
-            "application/json",
-            json!({ "error": e }).to_string(),
-        ),
-    };
     match (m, s) {
         ("GET", ["status"]) => module::status(c),
         ("POST", ["scan"]) => module::scan(c),
