@@ -1,10 +1,78 @@
 //! What apps say about what they play, and the list of who is signed in.
+use super::signed::Signed;
 use super::userdata::changed;
-use super::{Caller, Ctx};
+use super::{Caller, Ctx, Out};
 use crate::access::Seen;
-use crate::playback;
+use crate::http::{done, ok};
 use crate::util::{norm_id, now, TICKS};
-use serde_json::Value;
+use crate::{dto, playback};
+use serde_json::{json, Value};
+
+// Handlers: each answers one line of the route table in api.rs
+
+/// An app says that it plays a film. `step`: "start", "progress" or "stop".
+pub(super) fn playing(r: &Signed, step: &str) -> Out {
+    report(r.c, r.me, &r.l, step);
+    Ok(done())
+}
+
+/// What an app says it can do, so that others may see it
+pub(super) fn capabilities(r: &Signed) -> Out {
+    let c = r.c;
+    let mut x = json!({
+        "PlayableMediaTypes": [],
+        "SupportedCommands": [],
+        "SupportsMediaControl": false,
+        "SupportsPersistentIdentifier": true,
+    });
+    if let Some(o) = c.body.as_object() {
+        x.as_object_mut().unwrap().extend(
+            o.iter()
+                .filter(|(k, _)| *k != "DeviceProfile")
+                .filter(|(_, v)| v.to_string().len() < 8 << 10)
+                .take(20)
+                .map(|(k, v)| (k.clone(), v.clone())),
+        )
+    }
+    let mut live = c.app.live.write().unwrap();
+    let e = live.entry(c.token.clone()).or_default();
+    e.capabilities = Some(x);
+    e.address = c.addr.ip().to_canonical().to_string();
+    Ok(done())
+}
+
+pub(super) fn logout(r: &Signed) -> Out {
+    let c = r.c;
+    let (app, store) = (c.app, &c.app.store);
+    report(c, r.me, &r.l, "stop");
+    store.sign_out(&c.token);
+    app.live.write().unwrap().remove(&c.token);
+    app.tell("Sessions", Value::Null);
+    Ok(done())
+}
+
+/// Who is signed in. Administrators see everybody, others themselves.
+pub(super) fn list(r: &Signed) -> Out {
+    let (me, q) = (r.me, &r.c.q);
+    let since = q
+        .num("activewithinseconds")
+        .map_err(Some)?
+        .map_or(0, |n| now() - n as i64 * TICKS);
+    let mut v: Vec<_> =
+        r.c.app
+            .store
+            .sessions()
+            .into_iter()
+            .filter(|x| {
+                (me.user.admin || x.user == me.user.id)
+                    && x.seen >= since
+                    && q.get("deviceid").map_or(true, |d| x.device_id == d)
+            })
+            .collect();
+    v.sort_by_key(|x| std::cmp::Reverse(x.seen));
+    let all: Vec<_> = v.iter().map(|x| dto::session(r.c.app, &r.l, x)).collect();
+    Ok(ok(all.into()))
+}
 
 /// Of what an app says about the film it plays, only what somebody else may see. Whole waiting
 /// lists stay out of memory.

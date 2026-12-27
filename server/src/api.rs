@@ -36,7 +36,6 @@ use axum::{
 use files::{media_file, opened, pack_file};
 use playback_info::playback_info;
 use serde_json::{json, Value};
-use sessions::report;
 use signed::Signed;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
@@ -613,26 +612,13 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("GET", ["playback", "bitratetest"]) => playback_info::bitrate_test(&r)?,
         ("POST", ["sessions", "playing", "ping"]) | ("POST", ["sessions", "viewing"]) => done(),
         ("DELETE", ["videos", "activeencodings"]) => playback_info::stop_encoding(&r)?,
-        ("POST", ["sessions", "playing"]) => { report(c, me, &l, "start"); done() }
-        ("POST", ["sessions", "playing", "progress"]) => { report(c, me, &l, "progress"); done() }
-        ("POST", ["sessions", "playing", "stopped"]) => { report(c, me, &l, "stop"); done() }
-        ("POST", ["sessions", "capabilities", "full"]) => {
-            let mut x = json!({ "PlayableMediaTypes": [], "SupportedCommands": [], "SupportsMediaControl": false, "SupportsPersistentIdentifier": true });
-            if let Some(o) = c.body.as_object() { x.as_object_mut().unwrap().extend(o.iter().filter(|(k, _)| *k != "DeviceProfile").filter(|(_, v)| v.to_string().len() < 8 << 10).take(20).map(|(k, v)| (k.clone(), v.clone()))) }
-            let mut live = app.live.write().unwrap();
-            let e = live.entry(c.token.clone()).or_default();
-            e.capabilities = Some(x);
-            e.address = c.addr.ip().to_canonical().to_string();
-            done()
-        }
+        ("POST", ["sessions", "playing"]) => sessions::playing(&r, "start")?,
+        ("POST", ["sessions", "playing", "progress"]) => sessions::playing(&r, "progress")?,
+        ("POST", ["sessions", "playing", "stopped"]) => sessions::playing(&r, "stop")?,
+        ("POST", ["sessions", "capabilities", "full"]) => sessions::capabilities(&r)?,
         ("POST", ["sessions", "capabilities"]) => done(),
-        ("POST", ["sessions", "logout"]) => { report(c, me, &l, "stop"); store.sign_out(&c.token); app.live.write().unwrap().remove(&c.token); app.tell("Sessions", Value::Null); done() }
-        ("GET", ["sessions"]) => {
-            let since = q.num("activewithinseconds").map_err(Some)?.map_or(0, |n| now() - n as i64 * TICKS);
-            let mut v: Vec<_> = store.sessions().into_iter().filter(|x| (me.user.admin || x.user == me.user.id) && x.seen >= since && q.get("deviceid").map_or(true, |d| x.device_id == d)).collect();
-            v.sort_by_key(|x| std::cmp::Reverse(x.seen));
-            ok(v.iter().map(|x| dto::session(app, &l, x)).collect::<Vec<_>>().into())
-        }
+        ("POST", ["sessions", "logout"]) => sessions::logout(&r)?,
+        ("GET", ["sessions"]) => sessions::list(&r)?,
 
         // the server itself
         ("GET", ["system", "endpoint"]) => { let ip = c.addr.ip().to_canonical(); ok(json!({ "IsLocal": ip.is_loopback(), "IsInNetwork": at_home(ip) })) }
