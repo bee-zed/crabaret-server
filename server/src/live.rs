@@ -240,6 +240,9 @@ fn with_sound(film: &str, n: usize) -> String {
 }
 /// Takes the place for this film. `most`: bits a second the viewer's connection manages. `at`:
 /// where the film starts, in ticks.
+// Each of these is a separate thing the player asked for. A struct made only to carry them would be
+// one more place to read.
+#[allow(clippy::too_many_arguments)]
 pub fn open(
     app: &Arc<App>,
     i: &Item,
