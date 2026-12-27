@@ -365,6 +365,7 @@ def files(ids):
 
 def tickets(ids):
     """What playback answers hand out, and what those addresses give"""
+    waited = []
     items = ids["items"]
     for name in ("one", "two", "many", "pieces", "series", "episode"):
         for label, body in PROFILES:
@@ -379,7 +380,10 @@ def tickets(ids):
                 ask("-", "GET", url, note=f"{name} {label}")
                 base = url.split("?")[0].rsplit("/", 1)[0]
                 if "/live/" in url:
-                    for piece in ("v.m3u8", "a.m3u8", "nothing", "v-start.mp4"):
+                    # A piece that nothing makes is waited for 9 seconds: once is enough
+                    pieces = ["v.m3u8", "a.m3u8", "nothing"] + ([] if waited else ["v-start.mp4"])
+                    waited.append(name)
+                    for piece in pieces:
                         ask("-", "GET", f"{base}/{piece}", note=f"{name} {label}")
                     ask("boss", "GET", "/_module/live", headers={"Authorization": f"Bearer {MODULE}"})
                     ask("boss", "POST", "/_module/live/1", {"error": "nothing"}, headers={"Authorization": f"Bearer {MODULE}", "Content-Type": "application/json"})
