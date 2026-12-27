@@ -8,7 +8,7 @@ pub struct Cue {
     pub text: String,
 }
 fn time(s: &str) -> Option<i64> {
-    let s = s.trim().split_whitespace().next()?;
+    let s = s.split_whitespace().next()?;
     let (hms, ms) = s.split_once([',', '.']).unwrap_or((s, "0"));
     let secs = hms.split(':').try_fold(0i64, |a, p| {
         Some(
