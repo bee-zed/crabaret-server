@@ -7,6 +7,7 @@ mod items;
 mod playback_info;
 mod sessions;
 mod signed;
+mod system;
 mod tickets;
 mod userdata;
 mod web;
@@ -19,7 +20,7 @@ use crate::{
     http::*,
     joining::{self, Door, What},
     library::*,
-    platform::{self, memory},
+    platform::memory,
     prepare, query,
     store::*,
     util::*,
@@ -577,7 +578,9 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("GET", ["items", _, "intros" | "instantmix"])
         | ("GET", ["videos", _, "additionalparts"])
         | ("GET", ["mediasegments", _]) => none(),
-        ("GET", ["items", _, "specialfeatures" | "localtrailers" | "criticreviews"]) => ok(json!([])),
+        ("GET", ["items", _, "specialfeatures" | "localtrailers" | "criticreviews"]) => {
+            ok(json!([]))
+        }
         ("GET", ["items", id, "thememedia"]) => items::theme_media(id)?,
         ("GET", ["items", id, "themesongs" | "themevideos"]) => items::themes(id)?,
         // kinds of media this server does not have yet
@@ -601,14 +604,10 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
 
         // watched, favourites, progress
         ("POST" | "DELETE", ["userplayeditems", id]) => userdata::played(&r, id, m == "POST")?,
-        ("POST" | "DELETE", ["userfavoriteitems", id]) => {
-            userdata::favorite(&r, id, m == "POST")?
-        }
+        ("POST" | "DELETE", ["userfavoriteitems", id]) => userdata::favorite(&r, id, m == "POST")?,
         ("GET", ["useritems", id, "userdata"]) => userdata::get(&r, id)?,
         ("POST", ["useritems", id, "userdata"]) => userdata::update(&r, id)?,
-        ("GET" | "POST", ["items", id, "playbackinfo"]) => {
-            playback_info(c, r.find(id)?, &r.data)
-        }
+        ("GET" | "POST", ["items", id, "playbackinfo"]) => playback_info(c, r.find(id)?, &r.data),
         ("GET", ["playback", "bitratetest"]) => playback_info::bitrate_test(&r)?,
         ("POST", ["sessions", "playing", "ping"]) | ("POST", ["sessions", "viewing"]) => done(),
         ("DELETE", ["videos", "activeencodings"]) => playback_info::stop_encoding(&r)?,
@@ -621,77 +620,105 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("GET", ["sessions"]) => sessions::list(&r)?,
 
         // the server itself
-        ("GET", ["system", "endpoint"]) => { let ip = c.addr.ip().to_canonical(); ok(json!({ "IsLocal": ip.is_loopback(), "IsInNetwork": at_home(ip) })) }
+        ("GET", ["system", "endpoint"]) => system::endpoint(&r)?,
         // For everybody who is signed in: with this the web app finds out whether its saved sign-in
         // still counts
-        ("GET", ["system", "info"]) => {
-            let mut v = dto::public_info(app, c.parts.headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or(""));
-            // Where things are is for administrators only
-            let (dir, web) = if me.user.admin { (app.dir.display().to_string(), app.web.clone()) } else { Default::default() };
-            let extra = json!({ "OperatingSystemDisplayName": "", "HasPendingRestart": false, "IsShuttingDown": false, "SupportsLibraryMonitor": false, "WebSocketPortNumber": app.config().port, "CompletedInstallations": [], "CanSelfRestart": app.restarts, "CanLaunchWebBrowser": false, "ProgramDataPath": dir, "WebPath": web, "ItemsByNamePath": dir, "CachePath": dir, "LogPath": dir, "InternalMetadataPath": dir, "TranscodingTempPath": dir, "HasUpdateAvailable": false, "EncoderLocation": "NotFound", "SystemArchitecture": match std::env::consts::ARCH { "aarch64" => "Arm64", "arm" => "Arm", _ => "X64" }, "CastReceiverApplications": [] });
-            v.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
-            ok(v)
-        }
-        ("GET", ["system", "info", "storage"]) => {
-            admin()?;
-            let f = |p: &std::path::Path| { let (free, used) = platform::space(p).unwrap_or_default(); json!({ "Path": p.to_string_lossy(), "FreeSpace": free, "UsedSpace": used, "StorageType": "Fixed", "DeviceId": "/" }) };
-            let d = f(&app.dir);
-            let libs: Vec<_> = l.views().map(|v| json!({ "Id": dashed(&v.id), "Name": v.name, "Folders": [f(&v.path)] })).collect();
-            ok(json!({ "ProgramDataFolder": d, "WebFolder": app.web.as_deref().map(f), "ImageCacheFolder": d, "CacheFolder": d, "LogFolder": d, "InternalMetadataFolder": d, "TranscodingTempFolder": d, "Libraries": libs }))
-        }
-        ("GET", ["system", "activitylog", "entries"]) => {
-            admin()?;
-            let min = q.get("mindate").and_then(parse_date).unwrap_or(0);
-            let v: Vec<_> = store.activity().into_iter().filter(|a| a.at >= min && q.flag("hasuserid").map_or(true, |h| h == (a.user != NOBODY))).collect();
-            let (v, n, st) = query::page(v, start, limit);
-            ok(dto::page(v.iter().map(|a| { let mut j = json!({ "Id": a.id, "Name": a.name, "Type": a.kind, "Date": iso(a.at), "UserId": a.user, "Severity": a.severity }); if !a.detail.is_empty() { j["ShortOverview"] = a.detail.clone().into() } j }).collect(), n, st))
-        }
-        ("GET", ["system", "configuration"]) => ok(json!({ "ServerName": app.config().server_name, "IsStartupWizardCompleted": true, "PreferredMetadataLanguage": "en", "MetadataCountryCode": "US", "UICulture": "en-US", "EnableMetrics": false, "QuickConnectAvailable": false, "MinResumePct": 5, "MaxResumePct": 90, "MinResumeDurationSeconds": 300 })),
-        ("GET", ["library", "virtualfolders"]) => {
-            admin()?;
-            let busy = app.scanning.load(std::sync::atomic::Ordering::Relaxed);
-            ok(l.views().map(|v| { let mut j = json!({ "Name": v.name, "Locations": [v.path], "CollectionType": v.collection, "ItemId": v.id, "RefreshStatus": if busy { "Active" } else { "Idle" }, "LibraryOptions": { "Enabled": true, "EnableRealtimeMonitor": false, "PathInfos": [{ "Path": v.path }], "TypeOptions": [], "SaveLocalMetadata": false } }); if v.primary.is_some() { j["PrimaryImageItemId"] = v.id.clone().into() } j }).collect::<Vec<_>>().into())
-        }
-        ("GET", ["library", "mediafolders"]) => { let v: Vec<_> = l.views().collect(); list(v) }
-        ("POST", ["library", "refresh"]) => { admin()?; app.scan_all(); done() }
+        ("GET", ["system", "info"]) => system::info(&r)?,
+        ("GET", ["system", "info", "storage"]) => system::storage(&r)?,
+        ("GET", ["system", "activitylog", "entries"]) => system::activity_log(&r)?,
+        ("GET", ["system", "configuration"]) => system::configuration(&r)?,
+        ("GET", ["library", "virtualfolders"]) => system::virtual_folders(&r)?,
+        ("GET", ["library", "mediafolders"]) => system::media_folders(&r)?,
+        ("POST", ["library", "refresh"]) => system::scan(&r)?,
         // finding the right title by hand
         ("GET", ["items", id, "externalidinfos"]) => {
             admin()?;
-            let i = norm_id(id).and_then(|i| l.get(&i)).ok_or_else(|| Some(missing()))?;
-            let kind = match i.kind { Kind::Movie => "Movie", Kind::Series => "Series", _ => return Ok(ok(json!([]))) };
-            ok(json!([{ "Name": "TheMovieDb", "Key": "Tmdb", "Type": kind }, { "Name": "IMDb", "Key": "Imdb", "Type": kind }]))
+            let i = norm_id(id)
+                .and_then(|i| l.get(&i))
+                .ok_or_else(|| Some(missing()))?;
+            let kind = match i.kind {
+                Kind::Movie => "Movie",
+                Kind::Series => "Series",
+                _ => return Ok(ok(json!([]))),
+            };
+            ok(
+                json!([{ "Name": "TheMovieDb", "Key": "Tmdb", "Type": kind }, { "Name": "IMDb", "Key": "Imdb", "Type": kind }]),
+            )
         }
         ("GET", ["crabaret", "own", id]) => {
             admin()?;
-            let i = norm_id(id).and_then(|i| l.get(&i)).ok_or_else(|| Some(missing()))?;
-            ok(json!({ "Fields": i.own, "Below": l.descendants(&i.id).iter().any(|x| !x.own.is_empty()) }))
+            let i = norm_id(id)
+                .and_then(|i| l.get(&i))
+                .ok_or_else(|| Some(missing()))?;
+            ok(
+                json!({ "Fields": i.own, "Below": l.descendants(&i.id).iter().any(|x| !x.own.is_empty()) }),
+            )
         }
-        ("POST", ["items", "remotesearch", kind]) => { admin()?; identify(c, kind).await }
-        ("POST", ["items", "remotesearch", "apply", id]) => { admin()?; apply(c, &norm_id(id).unwrap_or_default()).await }
-        ("POST", ["items", _, "refresh"]) => { admin()?; app.scan_all(); done() }
-        ("GET", ["scheduledtasks"]) => { admin()?; ok(json!([app.task()])) }
-        ("GET", ["scheduledtasks", SCAN_TASK]) => { admin()?; ok(app.task()) }
-        ("POST", ["scheduledtasks", "running", SCAN_TASK]) => { admin()?; app.scan_all(); done() }
-        ("GET", ["devices"]) => { admin()?; let v: Vec<_> = store.sessions().iter().map(|x| json!({ "Name": x.device, "AccessToken": "", "Id": x.device_id, "LastUserName": store.user(&x.user).map(|u| u.name), "AppName": x.client, "AppVersion": x.version, "LastUserId": x.user, "DateLastActivity": iso(x.seen) })).collect(); let n = v.len(); ok(dto::page(v, n, 0)) }
-        ("DELETE", ["devices"]) => { admin()?; let id = q.get("id").unwrap_or(""); for x in store.sessions().iter().filter(|x| x.device_id == id) { store.sign_out(&x.token) } done() }
-        ("POST", ["system", "restart"]) => { admin()?; if !app.restarts { return no(reply(StatusCode::BAD_REQUEST, "text/plain", "This server cannot start itself again.")) } app.start_again(); done() }
+        ("POST", ["items", "remotesearch", kind]) => {
+            admin()?;
+            identify(c, kind).await
+        }
+        ("POST", ["items", "remotesearch", "apply", id]) => {
+            admin()?;
+            apply(c, &norm_id(id).unwrap_or_default()).await
+        }
+        ("POST", ["items", _, "refresh"]) => system::scan(&r)?,
+        ("GET", ["scheduledtasks"]) => system::tasks(&r)?,
+        ("GET", ["scheduledtasks", SCAN_TASK]) => system::task(&r)?,
+        ("POST", ["scheduledtasks", "running", SCAN_TASK]) => system::scan(&r)?,
+        ("GET", ["devices"]) => system::devices(&r)?,
+        ("DELETE", ["devices"]) => system::remove_device(&r)?,
+        ("POST", ["system", "restart"]) => system::restart(&r)?,
         // this server's own settings
         ("GET", ["crabaret", what @ ("settings" | "folders")]) => {
             admin()?;
-            let (a, what, path) = (app.clone(), what.to_string(), q.get("path").unwrap_or("").to_string());
-            answer(tokio::task::spawn_blocking(move || if what == "settings" { Ok(crate::settings::show(&a)) } else { crate::settings::folders(&a, &path) }).await)
+            let (a, what, path) = (
+                app.clone(),
+                what.to_string(),
+                q.get("path").unwrap_or("").to_string(),
+            );
+            answer(
+                tokio::task::spawn_blocking(move || {
+                    if what == "settings" {
+                        Ok(crate::settings::show(&a))
+                    } else {
+                        crate::settings::folders(&a, &path)
+                    }
+                })
+                .await,
+            )
         }
-        ("POST", ["crabaret", "settings"]) => { admin()?; let (a, b) = (app.clone(), c.body.clone()); answer(tokio::task::spawn_blocking(move || crate::settings::change(&a, &b)).await) }
-        ("GET", ["crabaret", "update"]) => { admin()?; ok(crate::update::show(app, None)) }
-        ("POST", ["crabaret", "update"]) => { admin()?; let a = app.clone(); answer(tokio::task::spawn_blocking(move || crate::update::check_by_hand(&a)).await) }
+        ("POST", ["crabaret", "settings"]) => {
+            admin()?;
+            let (a, b) = (app.clone(), c.body.clone());
+            answer(tokio::task::spawn_blocking(move || crate::settings::change(&a, &b)).await)
+        }
+        ("GET", ["crabaret", "update"]) => {
+            admin()?;
+            ok(crate::update::show(app, None))
+        }
+        ("POST", ["crabaret", "update"]) => {
+            admin()?;
+            let a = app.clone();
+            answer(tokio::task::spawn_blocking(move || crate::update::check_by_hand(&a)).await)
+        }
         ("DELETE", ["crabaret", "prepared"]) => {
             admin()?;
             // Otherwise the phone would begin again at once
             let a = app.clone();
-            answer(tokio::task::spawn_blocking(move || { crate::settings::change(&a, &json!({ "prepare": false }))?; prepare::clear(&a.dir)?; Ok(json!({})) }).await)
+            answer(
+                tokio::task::spawn_blocking(move || {
+                    crate::settings::change(&a, &json!({ "prepare": false }))?;
+                    prepare::clear(&a.dir)?;
+                    Ok(json!({}))
+                })
+                .await,
+            )
         }
-        ("GET", ["localization", "cultures"]) => ok(dto::LANGUAGES.iter().map(|(three, two, name)| json!({ "Name": name, "DisplayName": name, "TwoLetterISOLanguageName": two, "ThreeLetterISOLanguageName": three, "ThreeLetterISOLanguageNames": [three] })).collect::<Vec<_>>().into()),
-        ("GET", ["localization", "options"]) => ok(json!([{ "Name": "English", "Value": "en-US" }])),
+        ("GET", ["localization", "cultures"]) => system::cultures()?,
+        ("GET", ["localization", "options"]) => {
+            ok(json!([{ "Name": "English", "Value": "en-US" }]))
+        }
         ("GET", ["localization", "countries" | "parentalratings"]) => ok(json!([])),
         _ => return Err(None),
     })
