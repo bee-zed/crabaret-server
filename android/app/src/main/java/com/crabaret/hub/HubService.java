@@ -20,23 +20,38 @@ public class HubService extends Service {
     private WifiManager.MulticastLock calls;
     private boolean charging;
     private volatile int last;
-    private volatile String danger = "";
+    /** Why the phone needs a rest, or empty */
+    private volatile String hot = "", low = "";
+    private int limit;
     private final Handler clock = new Handler(Looper.getMainLooper());
     /** Every five minutes. It does not wake a sleeping phone. */
     private final Runnable look = new Runnable() {
         @Override public void run() {
-            Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            Intent i = battery();
             if (i != null) {
-                int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / Math.max(1, i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)), heat = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
-                hub.note(level, heat, charging);
-                // Pausing and going on again lie apart, so that it does not switch back and forth
-                boolean was = !danger.isEmpty();
-                String now = heat >= (was ? 410 : 450) ? "Paused: the phone is too hot" : !charging && level <= (was ? 15 : 8) ? "Paused: the battery is nearly empty" : "";
-                if (!now.equals(danger)) { danger = now; apply(); }
+                hub.note(level(i), heat(i), charging);
+                if (judge(i)) apply();
             }
             clock.postDelayed(this, 300_000);
         }
     };
+    private Intent battery() { return registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED)); }
+    private static int level(Intent i) { return i.getIntExtra(BatteryManager.EXTRA_LEVEL, 100) * 100 / Math.max(1, i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)); }
+    /** Tenths of a degree */
+    private static int heat(Intent i) { return i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0); }
+    /** Pausing and going on again lie apart, so that it does not switch back and forth. True if a reason has changed. */
+    private boolean judge(Intent i) {
+        int level = level(i), heat = heat(i), now = hub.heatLimit();
+        // A new limit counts as it is, also while paused under the old one
+        boolean wasHot = now == limit && !hot.isEmpty();
+        limit = now;
+        String h = now > 0 && heat >= now * 10 - (wasHot ? 40 : 0) ? "Paused: the phone is too hot (" + heat / 10 + " °C, limit " + now + " °C)" + (heat < now * 10 ? ", goes on below " + (now - 4) + " °C" : "") : "";
+        String l = !charging && level <= (low.isEmpty() ? 8 : 15) ? "Paused: the battery is nearly empty" : "";
+        if (h.equals(hot) && l.equals(low)) return false;
+        hot = h;
+        low = l;
+        return true;
+    }
     private final BroadcastReceiver power = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
             boolean now = i.getAction().equals(Intent.ACTION_BATTERY_CHANGED) ? i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0 : i.getAction().equals(Intent.ACTION_POWER_CONNECTED);
@@ -83,13 +98,19 @@ public class HubService extends Service {
         last = id;
         show();
         if (i != null && STOP.equals(i.getAction())) for (Module m : hub.modules) m.want(false);
+        // The limit may just have been changed
+        Intent battery = battery();
+        if (battery != null) judge(battery);
         apply();
         return START_STICKY;
     }
     /** Brings every module to the state the owner asked for. */
     private void apply() {
         work.execute(() -> {
-            hub.held = hub.setting("onlyCharging") && !charging ? "Waiting for the charger" : hub.setting("protect") ? danger : "";
+            boolean waiting = hub.setting("onlyCharging") && !charging;
+            String heat = hot;
+            hub.heldForHeat = !waiting && !heat.isEmpty();
+            hub.held = waiting ? "Waiting for the charger" : !heat.isEmpty() ? heat : hub.setting("protect") ? low : "";
             boolean on = false, find = false;
             for (Module m : hub.modules) {
                 if (m.wanted() && hub.held.isEmpty()) {

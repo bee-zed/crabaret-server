@@ -85,6 +85,13 @@ public class MainActivity extends Activity {
             case "restart": { Module m = hub.module(a.getString("module")); m.stop(); m.want(true); wake(); return null; }
             case "save": return hub.module(a.getString("module")).save(a.getJSONObject("settings"));
             case "set": hub.prefs.edit().putBoolean(a.getString("key"), a.getBoolean("on")).commit(); if (hub.anyWanted()) wake(); return null;
+            case "heatLimit": {
+                int celsius = a.getInt("celsius");
+                if (!Hub.HEAT_LIMITS.contains(celsius)) throw new IllegalArgumentException("No such heat limit: " + celsius);
+                hub.prefs.edit().putInt("heatLimit", celsius).commit();
+                if (hub.anyWanted()) wake();
+                return null;
+            }
             case "theme": hub.prefs.edit().putString("theme", a.getString("theme")).commit(); runOnUiThread(this::recreate); return null;
             case "ask": {
                 String path = a.getString("path");
@@ -129,11 +136,12 @@ public class MainActivity extends Activity {
         device.put("freeBytes", f.getAvailableBytes());
         JSONObject set = new JSONObject();
         for (String k : new String[] {"startAtBoot", "onlyCharging", "keepAwake", "protect"}) set.put(k, hub.setting(k));
+        set.put("heatLimit", hub.heatLimit());
         JSONObject may = new JSONObject().put("files", files()).put("battery", getSystemService(PowerManager.class).isIgnoringBatteryOptimizations(getPackageName())).put("notifications", Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED);
         // Huawei closes apps on its own, whatever Android's battery setting says. Apps cannot read whether it was allowed, only that the page was opened.
         if (huawei()) may.put("launch", hub.prefs.getBoolean("launchSeen", false));
         Object[] now = hub.converting;
-        return new JSONObject().put("modules", l).put("device", device).put("settings", set).put("may", may).put("theme", hub.theme()).put("held", hub.held).put("updates", Updater.get(this).describe()).put("converting", now == null ? JSONObject.NULL : new JSONObject().put("name", now[0]).put("percent", now[1]).put("why", now[2])).put("version", getString(R.string.app_name) + " " + Hub.version(this).split("-")[0]);
+        return new JSONObject().put("modules", l).put("device", device).put("settings", set).put("may", may).put("theme", hub.theme()).put("held", hub.held).put("heldForHeat", hub.heldForHeat).put("updates", Updater.get(this).describe()).put("converting", now == null ? JSONObject.NULL : new JSONObject().put("name", now[0]).put("percent", now[1]).put("why", now[2])).put("version", getString(R.string.app_name) + " " + Hub.version(this).split("-")[0]);
     }
     private static boolean huawei() { return Build.MANUFACTURER.equalsIgnoreCase("huawei") || Build.MANUFACTURER.equalsIgnoreCase("honor"); }
     /** The page has another name in each version of Huawei's Android, and some versions do not let other apps open it */

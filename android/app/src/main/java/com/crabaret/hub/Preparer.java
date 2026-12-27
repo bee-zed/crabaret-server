@@ -10,7 +10,7 @@ import org.json.*;
  * What to convert is the module's choice; the chip, the heat and the charger are looked after here.
  */
 final class Preparer implements Runnable {
-    /** Tenths of a degree. Well below the 45 °C at which the servers themselves are paused. */
+    /** Tenths of a degree. Well below the usual heat limit, at which the servers themselves are paused. */
     private static final int HOT = 400, COOL = 370;
     private final Context c;
     private final Hub hub;

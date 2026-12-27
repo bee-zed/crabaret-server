@@ -14,6 +14,10 @@ final class Hub {
     volatile Runnable onChange, onSettings;
     /** Why modules are held back although the owner wants them running, or empty */
     volatile String held = "";
+    /** Held back because the phone is too hot, so the screens can lead to the limit */
+    volatile boolean heldForHeat;
+    /** The heat limits that can be chosen, in °C. 0 is off. */
+    static final List<Integer> HEAT_LIMITS = Arrays.asList(0, 40, 45, 50, 55, 60);
     /** What is being converted: {name, percent, why not}, or null */
     volatile Object[] converting;
     volatile Preparer preparer;
@@ -38,11 +42,15 @@ final class Hub {
     }
     private Hub(Context c) {
         prefs = c.getSharedPreferences("hub", 0);
+        // The pause for heat used to be part of "Protect the battery": who had switched that off keeps no limit
+        if (!prefs.contains("heatLimit")) prefs.edit().putInt("heatLimit", setting("protect") ? 45 : 0).apply();
         try {
             for (String id : c.getAssets().list("modules")) modules.add(new Module(c, id));
         } catch (Exception e) { throw new IllegalStateException(e); }
     }
     boolean setting(String k) { return prefs.getBoolean(k, !k.equals("onlyCharging")); }
+    /** In °C, or 0 for no limit */
+    int heatLimit() { return prefs.getInt("heatLimit", 45); }
     /** dark, light or system */
     String theme() { return prefs.getString("theme", "dark"); }
     Module module(String id) {
