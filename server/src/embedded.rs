@@ -310,7 +310,7 @@ pub fn mp4_track(f: &fs::File, trak: &[u8], film_scale: u64, left: &mut usize) -
     }
     let mut times = table(b"stts", 8)?
         .into_iter()
-        .flat_map(|b| std::iter::repeat(be(&b[4..8])).take(be(&b[..4]) as usize));
+        .flat_map(|b| std::iter::repeat_n(be(&b[4..8]), be(&b[..4]) as usize));
     let (mut out, mut k, mut at, mut run) = (vec![], 0, 0u64, 0);
     for (c, start) in chunks.iter().enumerate() {
         while runs.get(run + 1).is_some_and(|r| r.0 <= c as u64 + 1) {
