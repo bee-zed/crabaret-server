@@ -169,7 +169,7 @@ It can also prepare smaller versions in advance, while the phone is charging.
 
 ### 5. It looks after the phone
 - It pauses when the phone gets too hot (45 °C, unless you choose another limit or none) or the battery is nearly empty (8%), and goes on when it is safe again.
-- Preparing films in advance happens only while charging and below 40 °C, one film at a time, within a space limit you choose.
+- Preparing films in advance happens only while charging and 5 °C below the heat limit you chose (40 °C as installed), one film at a time, within a space limit you choose.
 - A Monitor page shows data sent, processor, memory, battery and heat, storage, and recent activity.
 
 ### 6. Playing films

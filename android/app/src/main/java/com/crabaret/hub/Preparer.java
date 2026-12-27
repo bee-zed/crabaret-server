@@ -10,8 +10,8 @@ import org.json.*;
  * What to convert is the module's choice; the chip, the heat and the charger are looked after here.
  */
 final class Preparer implements Runnable {
-    /** Tenths of a degree. Well below the usual heat limit, at which the servers themselves are paused. */
-    private static final int HOT = 400, COOL = 370;
+    /** Tenths of a degree. Converting stops this far below the heat limit, at which the servers themselves are paused, and goes on a little lower still. */
+    private static final int EARLIER = 50, COOLER = 30;
     private final Context c;
     private final Hub hub;
     private final Object bell = new Object();
@@ -39,7 +39,9 @@ final class Preparer implements Runnable {
         if (!hub.held.isEmpty()) return hub.held;
         if (hub.watched) return "Waiting until a film has been watched";
         int heat = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
-        cooling = heat >= (cooling ? COOL : HOT) || Build.VERSION.SDK_INT >= 29 && c.getSystemService(PowerManager.class).getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE;
+        // Without a heat limit the owner does not trust this reading, and only the phone's own warning counts
+        int limit = hub.heatLimit() * 10;
+        cooling = limit > 0 && heat >= limit - EARLIER - (cooling ? COOLER : 0) || Build.VERSION.SDK_INT >= 29 && c.getSystemService(PowerManager.class).getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE;
         return cooling ? "Letting the phone cool down" : "";
     }
     private Module at;

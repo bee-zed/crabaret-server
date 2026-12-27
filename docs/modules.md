@@ -53,7 +53,7 @@ Other programs than the phone app can run the server too. With `--restarts` it k
 | `POST /_module/settings` | Sign-up settings on the users page. The same as `POST /Crabaret/Settings` |
 
 ## Converting films (`convert`)
-The app can make smaller versions of videos with the phone's own video chip. It works on one at a time, while the phone is charging and below 40 °C, and only while the switch is on. The module decides what is converted.
+The app can make smaller versions of videos with the phone's own video chip. It works on one at a time, while the phone is charging and 5 °C below the heat limit (40 °C as installed), and only while the switch is on. The module decides what is converted.
 
 | Address | Meaning |
 | --- | --- |
