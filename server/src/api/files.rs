@@ -2,7 +2,7 @@
 use super::tickets::{new_ticket, ticket_fits};
 use super::work::work;
 use super::Ctx;
-use crate::http::{empty, mime, missing, reply, send_open, Send};
+use crate::http::{empty, mime, missing, reply, send_file, send_open, unauthorized, Send};
 use crate::library::Item;
 use crate::util::{dashed, log, norm_id, tick};
 use crate::{pack, prepare, subtitles, App};
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
-pub(super) async fn media_file(c: &Ctx<'_>, s: &[&str], raw: &[String]) -> Option<Response> {
+pub(super) async fn media_file(c: &Ctx<'_>, s: &[&str]) -> Option<Response> {
     let get = c.parts.method == Method::GET || c.parts.method == Method::HEAD;
     if !get {
         return None;
@@ -77,7 +77,6 @@ pub(super) async fn media_file(c: &Ctx<'_>, s: &[&str], raw: &[String]) -> Optio
         }
         _ => return None,
     };
-    let _ = raw;
     // mediaSourceId equals the item id here, because each item is one file
     let Some(i) = norm_id(id)
         .and_then(|i| l.get(&i))
@@ -287,4 +286,43 @@ pub(super) async fn picture(c: &Ctx<'_>, id: &str, kind: &str) -> Response {
         },
     )
     .await
+}
+
+/// A list or a piece of a film that is cut into pieces: /Videos/{id}/pack/{ticket}/...
+/// The ticket in the address stands in for a sign-in.
+pub(super) async fn pack_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[String]) -> Response {
+    let film = norm_id(id).filter(|i| ticket_fits(&raw[3], i, tick()));
+    match film.and_then(|i| c.l.get(&i).cloned()) {
+        Some(i) if method == "GET" => pack_file(c, &i, &raw[4..].join("/")).await,
+        _ => unauthorized(),
+    }
+}
+
+/// A list or a piece of a film that is converted while it is watched: /Videos/{id}/live/{ticket}/...
+pub(super) async fn live_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[String]) -> Response {
+    if method != "GET"
+        || !norm_id(id).is_some_and(|i| ticket_fits(&raw[3], &i, tick()) && c.l.get(&i).is_some())
+    {
+        return unauthorized();
+    }
+    match crate::live::get(c.app, &raw[3], &raw[4]).await {
+        crate::live::Answer::List(t) => reply(StatusCode::OK, "application/vnd.apple.mpegurl", t),
+        crate::live::Answer::File(p) => {
+            send_file(
+                &p,
+                Send {
+                    method: &c.parts.method,
+                    headers: &c.parts.headers,
+                    cache: "no-store",
+                    kind: Some("video/mp4"),
+                    download: None,
+                    still: None,
+                },
+            )
+            .await
+        }
+        crate::live::Answer::Missing => missing(),
+        crate::live::Answer::Late => empty(StatusCode::SERVICE_UNAVAILABLE),
+        crate::live::Answer::Broken => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
