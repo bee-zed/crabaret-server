@@ -5,11 +5,13 @@ use crate::http::Query;
 use crate::util::{norm_id, now, random_hex, seal, tick, TICKS};
 use crate::App;
 
+/// One ticket: the ticket, film, time, who it is for, and the sign-in it was given to
+type Ticket = (String, String, i64, String, String);
+
 /// Tickets handed out with playback answers: ticket, film, time, for whom. Each opens one film for
 /// twelve hours, for reading only, and only as long as that person may see it. The last one is the
 /// sign-in it was given to, and ends with it.
-pub(super) static TICKETS: std::sync::Mutex<Vec<(String, String, i64, String, String)>> =
-    std::sync::Mutex::new(Vec::new());
+pub(super) static TICKETS: std::sync::Mutex<Vec<Ticket>> = std::sync::Mutex::new(Vec::new());
 
 /// Tickets one person can have at a time. More push out their own oldest one, never somebody
 /// else's.
@@ -138,10 +140,7 @@ pub(super) fn known_again(app: &App, ticket: &str, film: &str) {
     }
 }
 
-pub(super) fn keep_ticket(
-    all: &mut Vec<(String, String, i64, String, String)>,
-    new: (String, String, i64, String, String),
-) {
+pub(super) fn keep_ticket(all: &mut Vec<Ticket>, new: Ticket) {
     all.retain(|t| new.2 - t.2 < TICKET_LIFE);
     if all.iter().filter(|t| t.3 == new.3).count() >= TICKETS_EACH {
         if let Some(n) = all.iter().position(|t| t.3 == new.3) {

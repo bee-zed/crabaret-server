@@ -44,7 +44,10 @@ impl Seen {
 }
 /// Person -> the scan it was made from, their folders, and the result
 #[derive(Default)]
-pub struct Made(Mutex<HashMap<String, (Arc<Library>, Vec<String>, Arc<Library>)>>);
+pub struct Made(Mutex<HashMap<String, Kept>>);
+
+/// The scan it was made from, the folders, and the result
+type Kept = (Arc<Library>, Vec<String>, Arc<Library>);
 
 /// What kind of file this is, by its name
 fn sort(p: &Path) -> Option<u8> {

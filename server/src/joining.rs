@@ -41,7 +41,10 @@ const WAITING: usize = 20;
 const HOUR: i64 = 3600 * TICKS;
 /// Address -> when it tried, and when it made an account. Forgotten when the server stops.
 #[derive(Default)]
-pub struct Limits(Mutex<HashMap<IpAddr, (Vec<i64>, Vec<i64>)>>);
+pub struct Limits(Mutex<HashMap<IpAddr, Times>>);
+
+/// When one address tried, and when it made an account
+type Times = (Vec<i64>, Vec<i64>);
 /// A home or a phone has 2^64 addresses of version 6, which count as one
 pub fn place(a: IpAddr) -> IpAddr {
     match a.to_canonical() {
