@@ -25,7 +25,7 @@ use crate::{
     util::*,
     App,
 };
-use accounts::{decide, join, limits, sign_in};
+use accounts::{decide, join, sign_in};
 use admin::{answer, apply, identify};
 use axum::{
     body::Body,
@@ -44,7 +44,7 @@ use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
 use tokio::sync::Semaphore;
 use userdata::changed;
 use web::web;
-use work::{heavy, too_many, turn, wait, work};
+use work::{heavy, too_many, work};
 
 pub const SCAN_TASK: &str = "7738148ffcd07979c7ceb148e06b3aed";
 pub const NOBODY: &str = "00000000000000000000000000000000";
@@ -530,91 +530,27 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
 
     Ok(match (m, s) {
         // people
-        ("GET", ["users"]) => { admin()?; ok(store.users().iter().map(|u| dto::user(app, u)).collect::<Vec<_>>().into()) }
-        ("GET", ["users", "me"]) => ok(dto::user(app, &me.user)),
-        ("GET", ["users", id]) => {
-            let Some(id) = norm_id(id) else { return no(invalid("userId", id)) };
-            if id != me.user.id { admin()? }
-            ok(dto::user(app, &store.user(&id).ok_or_else(|| Some(missing()))?))
-        }
-        ("POST", ["users", "new"]) => {
-            admin()?;
-            let (a, name, p, mail) = (app.clone(), text("Name").unwrap_or_default(), text("Password").unwrap_or_default(), text("Email").unwrap_or_default());
-            // Apps made for Jellyfin send one name only
-            let n = text("Username").unwrap_or_else(|| name.clone());
-            let folders = app.folders_in(&c.body["Policy"], None).map_err(|e| Some(reply(StatusCode::BAD_REQUEST, "text/plain", e)))?;
-            match heavy(move || a.store.add_person([&n, &name, &mail, &p], folders)).await { Ok(Ok(u)) => ok(dto::user(app, &u)), Ok(Err(e)) => reply(StatusCode::BAD_REQUEST, "text/plain", e), Err(r) => r }
-        }
+        ("GET", ["users"]) => accounts::list(&r)?,
+        ("GET", ["users", "me"]) => accounts::myself(&r)?,
+        ("GET", ["users", id]) => accounts::get(&r, id)?,
+        ("POST", ["users", "new"]) => accounts::create(&r).await?,
         // Changes only what is sent. The username is somebody's identity, so only administrators
         // change it.
         ("POST", ["users"]) | ("POST", ["users", _]) if s.len() == 1 || norm_id(s[1]).is_some() => {
-            let u = if s.len() == 2 { store.user(&norm_id(s[1]).unwrap_or_default()).ok_or_else(|| Some(missing()))? } else { user.clone() };
-            if u.id != me.user.id { admin()? }
-            let bad = |e: String| Some(reply(StatusCode::BAD_REQUEST, "text/plain", e));
-            let username = match text("Username").filter(|n| *n != u.username) { Some(n) => { admin()?; Some(store.free_username(&n, Some(&u.id)).map_err(bad)?) } None => None };
-            let name = text("Name").map(|n| crate::store::shown_name(&n)).transpose().map_err(bad)?;
-            let email = text("Email").map(|m| crate::store::email_address(&m)).transpose().map_err(bad)?;
-            store.edit(&u.id, |u, _| { if let Some(x) = username { u.username = x } if let Some(x) = name { u.name = x } if let Some(x) = email { u.email = x } Ok(()) }).map_err(bad)?;
-            done()
+            accounts::edit(&r, s.get(1).copied())?
         }
-        ("DELETE", ["users", id]) => {
-            admin()?;
-            match store.delete_user(&norm_id(id).unwrap_or_default()) { Ok(()) => done(), Err(e) => reply(StatusCode::BAD_REQUEST, "text/plain", e) }
-        }
-        ("POST", ["users", "password"]) | ("POST", ["users", _, "password"]) => {
-            let mut u = user.clone();
-            if s.len() == 3 {
-                let id = norm_id(s[1]).unwrap_or_default();
-                if id != me.user.id { admin()? }
-                u = store.user(&id).ok_or_else(|| Some(missing()))?;
-            }
-            let (new, old) = (text("NewPw").unwrap_or_default(), text("CurrentPw").unwrap_or_default());
-            good_password(&new).map_err(|e| Some(reply(StatusCode::BAD_REQUEST, "text/plain", e)))?;
-            // An administrator can set any password, so asking for the old one would protect
-            // nothing
-            let own = u.id == me.user.id && !me.user.admin;
-            // Whoever holds a signed-in device could guess here as well. Counted for this sign-in
-            // alone, so that nobody else is held up.
-            let (from, often) = (c.addr.ip(), "Too many attempts");
-            if let Some(n) = own.then(|| app.tries.wait("", from, Some(&c.token), tick())).flatten() { return no(wait(often, n)) }
-            let place = turn().await.map_err(Some)?;
-            let count = if own { Some(app.tries.begin("", from, Some(&c.token), tick()).map_err(|n| Some(wait(often, n)))?) } else { None };
-            let (a, name) = (app.clone(), u.username.clone());
-            let h = work(place, move || { if own && a.store.check(&name, &old).is_none() { return None } if let Some(x) = count { a.tries.right(x) } hash(&new).ok() }).await.ok_or_else(|| Some(empty(StatusCode::INTERNAL_SERVER_ERROR)))?;
-            let Some(h) = h else { return no(reply(StatusCode::FORBIDDEN, "text/plain", "The current password is not right.")) };
-            if store.edit(&u.id, |u, _| { u.hash = h; Ok(()) }).is_err() { return no(missing()) }
-            store.end_sessions(&u.id, Some(&c.token));
-            store.password_changed(&u);
-            done()
-        }
+        ("DELETE", ["users", id]) => accounts::delete(&r, id)?,
+        ("POST", ["users", "password"]) => accounts::password(&r, None).await?,
+        ("POST", ["users", id, "password"]) => accounts::password(&r, Some(id)).await?,
         // The web app names the person in the address
-        ("POST", ["users", "configuration"]) | ("POST", ["users", _, "configuration"]) => {
-            let id = if s.len() == 3 { norm_id(s[1]).unwrap_or_default() } else { user.id.clone() };
-            if id != me.user.id { admin()? }
-            if !c.body.is_object() { return no(invalid("body", "")) }
-            if c.body.to_string().len() > PREF { return no(empty(StatusCode::PAYLOAD_TOO_LARGE)) }
-            if store.edit(&id, |u, _| { u.config = c.body.clone(); Ok(()) }).is_err() { return no(missing()) }
-            done()
-        }
-        ("POST", ["users", id, "policy"]) => {
-            admin()?;
-            let u = store.user(&norm_id(id).unwrap_or_default()).ok_or_else(|| Some(missing()))?;
-            // A limit that is accepted but not kept would be worse than none
-            if limits(&c.body) { return no(reply(StatusCode::BAD_REQUEST, "text/plain", "This server can limit users only to folders. Nothing was changed.")) }
-            let r = store.edit(&u.id, |u, admins| {
-                let a = c.body["IsAdministrator"].as_bool().unwrap_or(u.admin);
-                if u.admin && !a && admins == 1 { return Err("There must be at least one administrator.".into()) }
-                // Administrators see every folder. What was chosen for them before stays, for the
-                // day they are none.
-                if !a { u.folders = app.folders_in(&c.body, u.folders.take())? }
-                u.admin = a;
-                Ok(())
-            });
-            match r { Ok(_) => done(), Err(e) => reply(if e.starts_with("There must") { StatusCode::FORBIDDEN } else { StatusCode::BAD_REQUEST }, "text/plain", e) }
-        }
+        ("POST", ["users", "configuration"]) => accounts::configuration(&r, None)?,
+        ("POST", ["users", id, "configuration"]) => accounts::configuration(&r, Some(id))?,
+        ("POST", ["users", id, "policy"]) => accounts::policy(&r, id)?,
         // people who wait for an administrator
-        ("GET", ["crabaret", "waiting"]) => { admin()?; ok(store.waiting().iter().map(|u| json!({ "Id": u.id, "Username": u.username, "Name": u.name, "Email": u.email, "Since": iso(u.waiting) })).collect::<Vec<_>>().into()) }
-        ("POST" | "DELETE", ["crabaret", "waiting", id]) => { admin()?; decide(c, m == "POST", &norm_id(id).unwrap_or_default(), &me.user.name).map_or_else(|e| if e.is_empty() { missing() } else { reply(StatusCode::BAD_REQUEST, "text/plain", e) }, |_| done()) }
+        ("GET", ["crabaret", "waiting"]) => accounts::waiting(&r)?,
+        ("POST" | "DELETE", ["crabaret", "waiting", id]) => {
+            accounts::answer_waiting(&r, m == "POST", id)?
+        }
         ("GET", ["userviews"]) => { let v: Vec<_> = l.views().collect(); let n = v.len(); ok(dto::page(v.into_iter().map(|i| dto::item(app, &l, i, Some(&data), &Want::all())).collect(), n, 0)) }
         ("GET", ["userviews", "groupingoptions"]) => ok(l.views().map(|v| json!({ "Name": v.name, "Id": v.id })).collect::<Vec<_>>().into()),
         ("GET", ["displaypreferences", _]) | ("POST", ["displaypreferences", _]) => {
