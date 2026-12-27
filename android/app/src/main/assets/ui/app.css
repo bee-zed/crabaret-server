@@ -109,6 +109,10 @@ label.field .secret input { padding-right: 52px; }
 input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 .choice { display: flex; gap: 8px; padding: 4px 16px 14px; }
 .choice.people { flex-wrap: wrap; }
+.choice.heat { display: grid; grid-template-columns: repeat(3, 1fr); }
+#heat-limit { scroll-margin-top: calc(var(--top) + 68px); }
+#heat-help { padding: 14px 16px; }
+#heat-limit .note { margin: 0 16px 14px; }
 .choice button { flex: 1; text-align: center; min-height: 48px; border-radius: var(--r-pill); background: var(--tonal); font-weight: 600; }
 .choice [aria-checked="true"] { background: var(--primary); color: var(--on-primary); }
 pre { margin: 0; padding: 16px; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
