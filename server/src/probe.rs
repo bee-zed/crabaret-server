@@ -220,7 +220,7 @@ fn mp4(f: &mut File) -> Option<Probe> {
     let chapters: Vec<u64> = traks
         .iter()
         .filter_map(|t| find(t, &[b"tref", b"chap"]))
-        .flat_map(|b| b.chunks_exact(4).map(be))
+        .flat_map(|b| b.as_chunks::<4>().0.iter().map(|c| be(c)))
         .collect();
     // Two ways to keep chapters: as a track of text, or as a list
     let words = |t: &[u8]| {
@@ -339,7 +339,9 @@ fn mp4_track(trak: &[u8]) -> Option<Track> {
             let n: u64 = s
                 .get(8..)
                 .unwrap_or(&[])
-                .chunks_exact(8)
+                .as_chunks::<8>()
+                .0
+                .iter()
                 .map(|c| be(&c[..4]))
                 .sum();
             if dur > 0 {

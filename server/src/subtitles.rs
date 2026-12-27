@@ -30,7 +30,7 @@ const CP1252: [char; 32] = [
 /// Western European.
 fn decode(b: &[u8]) -> String {
     let wide = |b: &[u8], of: fn([u8; 2]) -> u16| {
-        char::decode_utf16(b.chunks_exact(2).map(|c| of([c[0], c[1]])))
+        char::decode_utf16(b.as_chunks::<2>().0.iter().map(|&c| of(c)))
             .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
             .collect()
     };

@@ -332,8 +332,10 @@ pub fn mp4_track(f: &fs::File, trak: &[u8], film_scale: u64, left: &mut usize) -
                 let t = b.get(2..2 + be(&b[..2]) as usize).unwrap_or(&[]);
                 let text = match t {
                     [0xFE, 0xFF, w @ ..] => String::from_utf16_lossy(
-                        &w.chunks_exact(2)
-                            .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                        &w.as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|&c| u16::from_be_bytes(c))
                             .collect::<Vec<_>>(),
                     ),
                     _ => plain(t),
