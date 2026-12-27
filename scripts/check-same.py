@@ -59,6 +59,8 @@ def clean(text):
     text = re.sub(r"\b([0-9a-f]{32})-[0-9a-f]{16,64}\b", r"\1-<seal>", text)
     # Made from the time a file was created, which nobody can set
     text = re.sub(r'"Etag": "[0-9a-f]+"', '"Etag": "<etag>"', text)
+    # One entry for each minute in which there were requests: how many is chance
+    text = re.sub(r'"minutes": \[[^\[\]]*\]', '"minutes": "<some>"', text)
     # Numbers that say how the computer is doing
     text = re.sub(r'"(FreeSpace|UsedSpace|memoryBytes|upSeconds|finishedAt|lastLogin|since|at|usedBytes)":\s*\d+', r'"\1":0', text)
     text = re.sub(r"\b\d+ ms\b", "<n> ms", text)
@@ -638,10 +640,13 @@ def main():
     for name in ("data", "new"):
         text = (HOME / f"{name}.log").read_text()
         text = re.sub(r"(?m)^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d ", "", text)
-        # A scan runs beside the requests, so its line can come earlier or later: those are put at the end
+        # Scans and the online search run beside the requests: when their lines come, how many scans
+        # there are and whether a search gets going is chance. Each kind of scan line is kept once.
         log = text.split("\n")
+        log = [re.sub(r"\d+ ms$", "<n> ms", x) for x in log]
         scans = [x for x in log if x.startswith("scan finished")]
-        text = "\n".join([x for x in log if x not in scans] + sorted(scans))
+        online = ("looking up ", "The Movie Database could not be reached")
+        text = "\n".join([x for x in log if x not in scans and not x.startswith(online)] + sorted(set(scans)))
         lines.append((f"-- log of {name}", text))
 
     short, full = [], []
