@@ -43,7 +43,7 @@ pub(super) fn display_preferences(r: &Signed, m: &str, page: &str) -> Out {
         "{}:{}:{}",
         user.id,
         client,
-        &page.chars().take(100).collect::<String>()
+        page.chars().take(100).collect::<String>()
     );
     if m == "POST" {
         if !c.body.is_object() {
