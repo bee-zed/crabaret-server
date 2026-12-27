@@ -5,6 +5,7 @@ mod admin;
 mod files;
 mod items;
 mod playback_info;
+mod public;
 mod sessions;
 mod signed;
 mod system;
@@ -18,7 +19,7 @@ use crate::{
     brand,
     dto::{self},
     http::*,
-    joining::{self, Door, What},
+    joining::What,
     library::*,
     platform::memory,
     prepare, query,
@@ -34,15 +35,14 @@ use axum::{
     http::{header, request::Parts, HeaderValue, Method, StatusCode},
     response::Response,
 };
-use files::{media_file, opened, pack_file};
+use files::{media_file, pack_file};
 use playback_info::playback_info;
 use serde_json::{json, Value};
 use signed::Signed;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
-use tokio::sync::Semaphore;
 use web::web;
-use work::{heavy, too_many, work};
+use work::{heavy, too_many};
 
 pub const SCAN_TASK: &str = "7738148ffcd07979c7ceb148e06b3aed";
 pub const NOBODY: &str = "00000000000000000000000000000000";
@@ -380,14 +380,8 @@ async fn open(
     s: &[&str],
     auth: &std::collections::HashMap<String, String>,
 ) -> Option<Response> {
-    let host = c
-        .parts
-        .headers
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("");
     Some(match (m, s) {
-        ("GET", ["system", "info", "public"]) => ok(dto::public_info(c.app, host)),
+        ("GET", ["system", "info", "public"]) => public::info(c),
         ("GET" | "POST", ["system", "ping"]) => ok(brand::PROTOCOL_PRODUCT.into()),
         ("GET", ["health"]) => reply(StatusCode::OK, "text/plain", "Healthy"),
         ("GET", ["quickconnect", "enabled"]) => ok(false.into()),
@@ -395,97 +389,18 @@ async fn open(
         ("GET", ["users", "public"]) => ok(json!([])),
         ("GET", ["branding", "configuration"]) => ok(json!({ "SplashscreenEnabled": false })),
         ("GET", ["branding", "css" | "css.css"]) => reply(StatusCode::OK, "text/css", ""),
-        ("GET", ["getutctime"]) => ok(
-            json!({ "RequestReceptionTime": iso(now()), "ResponseTransmissionTime": iso(now()) }),
-        ),
+        ("GET", ["getutctime"]) => public::time(),
         // Pictures cannot bring a sign-in; the address is sealed instead
-        ("GET", ["crabaret", "found", _]) => {
-            static FEW: Semaphore = Semaphore::const_new(3);
-            let (a, n) = (
-                c.app.clone(),
-                c.parts
-                    .uri
-                    .path()
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or("")
-                    .to_string(),
-            );
-            match work(FEW.acquire().await.ok()?, move || {
-                crate::details::preview(&a, &n)
-            })
-            .await
-            {
-                Some(Some((k, b))) => {
-                    let mut r = reply(StatusCode::OK, k, b);
-                    r.headers_mut().insert(
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static("private, max-age=86400"),
-                    );
-                    r
-                }
-                _ => missing(),
-            }
-        }
-        ("GET", ["crabaret", "welcome"]) => ok(Door::of(
-            c.app,
-            c.addr.ip(),
-            joining::here(c.app, c.addr.ip(), &c.parts.headers),
-        )
-        .welcome()),
+        ("GET", ["crabaret", "found", _]) => public::found_picture(c).await?,
+        ("GET", ["crabaret", "welcome"]) => public::welcome(c),
         // An app looks here first, to know whether it and this server fit together
         ("GET", ["crabaret", "version"]) => ok(brand::version()),
-        ("GET", ["crabaret", "start", key]) => {
-            let mut r = empty(StatusCode::FOUND);
-            r.headers_mut()
-                .insert(header::LOCATION, HeaderValue::from_static("/web/"));
-            r.headers_mut()
-                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            if let Some(v) =
-                joining::pass(c.app, c.addr.ip(), key).and_then(|v| HeaderValue::from_str(&v).ok())
-            {
-                r.headers_mut().insert(header::SET_COOKIE, v);
-            }
-            r
-        }
+        ("GET", ["crabaret", "start", key]) => public::start(c, key),
         ("POST", ["crabaret", "setup"]) => join(c, What::SetUp).await,
         ("POST", ["crabaret", "signup"]) => join(c, What::SignUp).await,
         ("POST", ["users", "authenticatebyname"]) => sign_in(c, auth).await,
         ("GET", ["items", id, "images", kind]) | ("GET", ["items", id, "images", kind, _]) => {
-            let i = norm_id(id).and_then(|i| c.l.get(&i));
-            let x = i.and_then(|i| match *kind {
-                "primary" => i.primary.as_ref(),
-                "backdrop" => i.backdrop.as_ref(),
-                "logo" => i.logo.as_ref(),
-                "thumb" => i.thumb.as_ref(),
-                _ => None,
-            });
-            let Some(x) = x else { return Some(missing()) };
-            let cache = if c
-                .q
-                .get("tag")
-                .is_some_and(|t| t.split('-').next() == Some(&x.tag))
-            {
-                "private, max-age=31536000, immutable"
-            } else {
-                "private, max-age=3600"
-            };
-            let Some(f) = opened(c.app, &x.path).await else {
-                return Some(missing());
-            };
-            send_open(
-                f,
-                &x.path,
-                Send {
-                    method: &c.parts.method,
-                    headers: &c.parts.headers,
-                    cache,
-                    kind: Some(mime(&x.path)),
-                    download: None,
-                    still: None,
-                },
-            )
-            .await
+            files::picture(c, id, kind).await
         }
         _ => return None,
     })

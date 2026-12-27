@@ -252,3 +252,39 @@ pub(super) async fn pack_file(c: &Ctx<'_>, i: &Item, name: &str) -> Response {
     )
     .await
 }
+
+/// A poster or background picture of an item. No sign-in is asked for here: the request's library
+/// was chosen by the tag in the address (see `route`).
+pub(super) async fn picture(c: &Ctx<'_>, id: &str, kind: &str) -> Response {
+    let i = norm_id(id).and_then(|i| c.l.get(&i));
+    let x = i.and_then(|i| match kind {
+        "primary" => i.primary.as_ref(),
+        "backdrop" => i.backdrop.as_ref(),
+        "logo" => i.logo.as_ref(),
+        "thumb" => i.thumb.as_ref(),
+        _ => None,
+    });
+    let Some(x) = x else { return missing() };
+    let asked = c.q.get("tag").and_then(|t| t.split('-').next());
+    let cache = if asked == Some(&x.tag) {
+        "private, max-age=31536000, immutable"
+    } else {
+        "private, max-age=3600"
+    };
+    let Some(f) = opened(c.app, &x.path).await else {
+        return missing();
+    };
+    send_open(
+        f,
+        &x.path,
+        Send {
+            method: &c.parts.method,
+            headers: &c.parts.headers,
+            cache,
+            kind: Some(mime(&x.path)),
+            download: None,
+            still: None,
+        },
+    )
+    .await
+}
