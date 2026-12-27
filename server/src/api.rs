@@ -6,6 +6,7 @@ mod files;
 mod items;
 mod playback_info;
 mod sessions;
+mod signed;
 mod tickets;
 mod userdata;
 mod web;
@@ -37,6 +38,7 @@ use items::by_name;
 use playback_info::playback_info;
 use serde_json::{json, Value};
 use sessions::report;
+use signed::Signed;
 use std::{collections::HashSet, net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
 use tokio::sync::Semaphore;
@@ -497,9 +499,11 @@ fn no<T>(r: Response) -> Result<T, Option<Response>> {
 }
 
 async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
-    let me = c.me.as_ref().unwrap();
     let (app, store) = (c.app, &c.app.store);
     let q = &c.q;
+    let r = Signed::new(c)?;
+    let (me, user, l, want, data) = (r.me, &r.user, &r.l, &r.want, &r.data);
+    let (start, limit) = (r.start, r.limit);
     let admin = || {
         if me.user.admin {
             Ok(())
@@ -508,32 +512,6 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         }
     };
     let text = |k: &str| c.body[k].as_str().map(String::from);
-    // Someone else's data is for administrators only
-    let user = match q.get("userid").filter(|u| *u != "me") {
-        None => me.user.clone(),
-        Some(u) => {
-            let Some(id) = norm_id(u) else {
-                return no(invalid("userId", u));
-            };
-            if id != me.user.id && !me.user.admin {
-                return no(forbidden());
-            }
-            match store.user(&id) {
-                Some(u) => u,
-                None => return no(missing()),
-            }
-        }
-    };
-    // An administrator who asks for somebody else gets what that person sees
-    let l = if user.id == me.user.id {
-        c.l.clone()
-    } else {
-        app.library_of(&user)
-    };
-    let want = Want::some(q.list("fields"));
-    let data = store.all_data(&user.id);
-    let start = q.num("startindex").map_err(Some)?;
-    let limit = q.num("limit").map_err(Some)?;
     let list = |v: Vec<&Item>| {
         let (v, n, st) = query::page(v, start, limit);
         ok(dto::page(
