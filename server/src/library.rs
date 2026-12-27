@@ -716,6 +716,7 @@ mod tests {
         assert!(l.told().is_empty() && l.left.is_empty() && store.meta("hard").is_none());
         // A mistake in this program with one file is not the end of the scan
         assert!(Scan::new(&store, true, &|| false).careful(&film, "3", || panic!("on purpose")).is_none());
+        drop(store); // Windows deletes no open files
         fs::remove_dir_all(d).unwrap();
     }
 }
