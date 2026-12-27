@@ -231,7 +231,7 @@ pub fn open(
             if app.control.is_some() {
                 "converting while watching is turned off in Settings"
             } else {
-                "it only converts when it runs on a phone"
+                "it only converts in the Crabaret Server app for Android"
             }
             .into(),
         ));
