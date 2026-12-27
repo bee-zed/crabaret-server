@@ -38,7 +38,7 @@ function phone(about, theme, state) {
     };
     return (what, a) => {
         switch (what) {
-            case 'state': return { modules: [p.module], device: p.device, settings: { startAtBoot: true, onlyCharging: false, keepAwake: true, protect: true }, theme, may: p.may, held: p.held, updates: p.updates, converting: p.converting, version: 'Crabaret Server 0.3.1' };
+            case 'state': return { modules: [p.module], device: p.device, settings: { startAtBoot: true, onlyCharging: false, keepAwake: true, protect: true, heatLimit: 45 }, theme, may: p.may, held: p.held, heldForHeat: false, updates: p.updates, converting: p.converting, version: 'Crabaret Server 0.3.1' };
             case 'history': return Array.from({ length: 200 }, (_, n) => ({ at: NOW - (199 - n) * 3e5, level: Math.round(90 - n * 0.2), celsius: Math.round(300 + 60 * Math.sin(n / 25)) / 10, charging: false }));
             case 'log': return Array.from({ length: 40 }, (_, n) => `2026-12-26T09:00:${10 + n} ${n % 5 ? 'ready on port 16192' : 'a longer line, about a file that could not be read: /storage/emulated/0/Films/a-long-folder-name/a-long-file-name.mkv'}`).join('\n');
             case 'licence': return 'GNU GENERAL PUBLIC LICENSE\n\n' + 'Everyone is permitted to copy and distribute verbatim copies of this licence document. '.repeat(60);
