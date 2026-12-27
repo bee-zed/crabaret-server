@@ -1440,7 +1440,7 @@ mod tests {
         };
         assert_eq!(names(&l), "All,Episode 1,Kids,One,Season 1,Series,Show,Two");
         // A film in two folders is there with either of them, and lies in the one that may be seen
-        let k = l.only(&[kids.clone()]);
+        let k = l.only(std::slice::from_ref(&kids));
         assert_eq!(names(&k), "Kids,Two");
         let two = l.items().find(|i| i.name == "Two").unwrap();
         assert_eq!(
