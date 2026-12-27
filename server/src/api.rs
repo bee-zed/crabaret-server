@@ -41,7 +41,6 @@ use signed::Signed;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
 use tokio::sync::Semaphore;
-use userdata::changed;
 use web::web;
 use work::{heavy, too_many, work};
 
@@ -602,27 +601,12 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         | ("GET", ["auth", "passwordresetproviders"]) => ok(json!([])),
 
         // watched, favourites, progress
-        ("POST" | "DELETE", ["userplayeditems", id]) => {
-            let i = find(id)?;
-            let on = m == "POST";
-            let when = q.get("dateplayed").and_then(parse_date).unwrap_or_else(now);
-            let all: Vec<&Item> = if i.kind.folder() { l.descendants(&i.id).into_iter().filter(|x| !x.kind.folder()).collect() } else { vec![i] };
-            for x in all { let mut d = store.data(&user.id, &x.id); d.played = on; d.position = 0; if on { d.count = d.count.max(1); d.last_played = when } else { d.count = 0; d.last_played = 0 } store.set_data(&user.id, &x.id, d, true) }
-            changed(app, &l, &user.id, i)
+        ("POST" | "DELETE", ["userplayeditems", id]) => userdata::played(&r, id, m == "POST")?,
+        ("POST" | "DELETE", ["userfavoriteitems", id]) => {
+            userdata::favorite(&r, id, m == "POST")?
         }
-        ("POST" | "DELETE", ["userfavoriteitems", id]) => { let i = find(id)?; let mut d = store.data(&user.id, &i.id); d.favorite = m == "POST"; store.set_data(&user.id, &i.id, d, true); changed(app, &l, &user.id, i) }
-        ("GET", ["useritems", id, "userdata"]) => ok(dto::user_data(&l, &data, find(id)?)),
-        ("POST", ["useritems", id, "userdata"]) => {
-            let i = find(id)?;
-            let mut d = store.data(&user.id, &i.id);
-            if let Some(v) = c.body["PlaybackPositionTicks"].as_i64() { d.position = v.max(0) }
-            if let Some(v) = c.body["Played"].as_bool() { d.played = v }
-            if let Some(v) = c.body["IsFavorite"].as_bool() { d.favorite = v }
-            if let Some(v) = c.body["PlayCount"].as_i64() { d.count = v.max(0) }
-            if let Some(v) = text("LastPlayedDate").and_then(|v| parse_date(&v)) { d.last_played = v }
-            store.set_data(&user.id, &i.id, d, true);
-            changed(app, &l, &user.id, i)
-        }
+        ("GET", ["useritems", id, "userdata"]) => userdata::get(&r, id)?,
+        ("POST", ["useritems", id, "userdata"]) => userdata::update(&r, id)?,
         ("GET" | "POST", ["items", id, "playbackinfo"]) => playback_info(c, find(id)?, &data),
         ("GET", ["playback", "bitratetest"]) => {
             let n = q.num("size").map_err(Some)?.unwrap_or(102_400).clamp(1, 100_000_000);
