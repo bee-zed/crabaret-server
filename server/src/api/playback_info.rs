@@ -155,7 +155,23 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let list = src["MediaStreams"].as_array_mut().unwrap();
     // A player that reads the film itself finds the subtitles inside it, with their own look
     let inside = |t: &Track| {
-        fine && profile["SubtitleProfiles"].as_array().into_iter().flatten().any(|p| p["Method"] == "Embed" && p["Format"].as_str().is_some_and(|f| match f { "srt" => "subrip", "ssa" => "ass", "vtt" => "webvtt", "pgs" => "pgssub", f => f } == t.codec) && playback::holds(&p["Container"], &i.probe.container))
+        // The name the film file uses for what a player calls `f`
+        let codec = |f| match f {
+            "srt" => "subrip",
+            "ssa" => "ass",
+            "vtt" => "webvtt",
+            "pgs" => "pgssub",
+            f => f,
+        };
+        fine && profile["SubtitleProfiles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|p| {
+                p["Method"] == "Embed"
+                    && p["Format"].as_str().is_some_and(|f| codec(f) == t.codec)
+                    && playback::holds(&p["Container"], &i.probe.container)
+            })
     };
     for (n, t) in i
         .probe
@@ -272,12 +288,22 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     }
     // Said in place of "cannot play this film", where only the place of the chosen sound is in the
     // way
-    let misplaced = chosen.filter(|_| !fine && why == "NoCompatibleStream" && !pack::is_list(&i.path)).and_then(|n| {
+    let asked = !fine && why == "NoCompatibleStream" && !pack::is_list(&i.path);
+    let misplaced = chosen.filter(|_| asked).and_then(|n| {
         let n = usize::try_from(n).ok()?;
-        let at = usize::try_from(first.filter(|_| playback::can_play(i, profile, first))?).ok()?;
-        let name = |n: usize| Some(dto::track(i.probe.tracks.get(n)?, n)["DisplayTitle"].as_str()?.to_string());
+        let at = first.filter(|_| playback::can_play(i, profile, first))?;
+        let at = usize::try_from(at).ok()?;
+        let name = |n: usize| {
+            let track = dto::track(i.probe.tracks.get(n)?, n);
+            Some(track["DisplayTitle"].as_str()?.to_string())
+        };
         playback::only_its_place(i, profile, n).then_some(())?;
-        Some(format!("This device can only play the first sound of a film, and the chosen one ({}) is not the first. Choose the first one ({}), or watch in an app that can switch sounds.", name(n)?, name(at)?))
+        Some(format!(
+            "This device can only play the first sound of a film, and the chosen one ({}) is not \
+            the first. Choose the first one ({}), or watch in an app that can switch sounds.",
+            name(n)?,
+            name(at)?
+        ))
     });
     if !c.l.places {
         dto::hide_places(&mut src)

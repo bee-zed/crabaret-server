@@ -1,5 +1,5 @@
-//! Heavy work and how much of it may run at once: it is done outside the threads that answer requests,
-//! and whoever has to wait too long is told so.
+//! Heavy work and how much of it may run at once: it is done outside the threads that answer
+//! requests, and whoever has to wait too long is told so.
 use crate::http::{empty, reply};
 use axum::http::{header, StatusCode};
 use axum::response::Response;

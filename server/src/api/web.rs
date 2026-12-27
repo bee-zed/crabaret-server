@@ -80,4 +80,10 @@ pub(super) async fn web(app: &App, parts: &Parts, raw: &[String]) -> Response {
 /// come from https addresses: themes made for Jellyfin are loaded that way, by a person's own CSS.
 /// Pictures, films and connections may lead elsewhere, because the web app can use other servers
 /// too.
-pub(super) const MAY: &str = "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval' https://www.gstatic.com https://www.youtube.com; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src * data: blob:; media-src * data: blob:; connect-src * data: blob:; worker-src 'self' blob:; frame-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
+pub(super) const MAY: &str = "\
+    default-src 'self'; \
+    script-src 'self' blob: 'wasm-unsafe-eval' https://www.gstatic.com https://www.youtube.com; \
+    style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; \
+    img-src * data: blob:; media-src * data: blob:; connect-src * data: blob:; \
+    worker-src 'self' blob:; frame-src 'self' https://www.youtube.com; object-src 'none'; \
+    base-uri 'self'; form-action 'self'; frame-ancestors 'self'";

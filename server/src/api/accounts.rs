@@ -1,4 +1,5 @@
-//! Users and sign-in: who may come in, new accounts, and what an administrator decides about people.
+//! Users and sign-in: who may come in, new accounts, and what an administrator decides about
+//! people.
 use super::signed::Signed;
 use super::work::{heavy, turn, wait, work};
 use super::{no, Ctx, Out, NOBODY};
@@ -349,9 +350,13 @@ pub(super) async fn join(c: &Ctx<'_>, what: What) -> Response {
                 &u.id,
                 "Information",
             );
-            ok(
-                json!({ "Id": u.id, "Username": u.username, "Name": u.name, "IsAdministrator": u.admin, "Waiting": u.waiting != 0 }),
-            )
+            ok(json!({
+                "Id": u.id,
+                "Username": u.username,
+                "Name": u.name,
+                "IsAdministrator": u.admin,
+                "Waiting": u.waiting != 0,
+            }))
         }
         Ok(Err(n)) => no(n),
         Err(r) => r,
@@ -454,9 +459,12 @@ pub(super) async fn sign_in(
         "Information",
     );
     c.app.tell("Sessions", Value::Null);
-    ok(
-        json!({ "User": dto::user(c.app, &u), "SessionInfo": dto::session(c.app, &c.app.library_of(&u), &s), "AccessToken": s.token, "ServerId": c.app.store.server_id }),
-    )
+    ok(json!({
+        "User": dto::user(c.app, &u),
+        "SessionInfo": dto::session(c.app, &c.app.library_of(&u), &s),
+        "AccessToken": s.token,
+        "ServerId": c.app.store.server_id,
+    }))
 }
 
 /// Lets somebody in who waits, with the folders in the request, or turns them away. An empty

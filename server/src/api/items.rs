@@ -32,7 +32,8 @@ pub(super) fn grouping_options(r: &Signed) -> Out {
     Ok(ok(all.into()))
 }
 
-/// How a list is sorted and shown, kept for each user and app. `page`: which list, from the address.
+/// How a list is sorted and shown, kept for each user and app. `page`: which list, from the
+/// address.
 pub(super) fn display_preferences(r: &Signed, m: &str, page: &str) -> Out {
     let c = r.c;
     let store = &c.app.store;
@@ -501,7 +502,14 @@ pub(super) fn by_name(app: &App, kind: &str, name: &str, n: usize) -> Value {
         ("MediaType", json!("Unknown")),
         (
             "UserData",
-            json!({ "PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": format!("{kind}-{name}"), "ItemId": id }),
+            json!({
+                "PlaybackPositionTicks": 0,
+                "PlayCount": 0,
+                "IsFavorite": false,
+                "Played": false,
+                "Key": format!("{kind}-{name}"),
+                "ItemId": id,
+            }),
         ),
     ] {
         m.insert(k.into(), v);

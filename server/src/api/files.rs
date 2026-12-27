@@ -298,7 +298,8 @@ pub(super) async fn pack_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[Strin
     }
 }
 
-/// A list or a piece of a film that is converted while it is watched: /Videos/{id}/live/{ticket}/...
+/// A list or a piece of a film that is converted while it is watched:
+/// /Videos/{id}/live/{ticket}/...
 pub(super) async fn live_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[String]) -> Response {
     if method != "GET"
         || !norm_id(id).is_some_and(|i| ticket_fits(&raw[3], &i, tick()) && c.l.get(&i).is_some())

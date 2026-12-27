@@ -55,7 +55,12 @@ pub async fn handle(
         h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
     }
     if parts.method == Method::OPTIONS && h.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN) {
-        h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("authorization, content-type, range, x-emby-token, x-emby-authorization, x-mediabrowser-token"));
+        const SENT: &str = "authorization, content-type, range, x-emby-token, \
+            x-emby-authorization, x-mediabrowser-token";
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static(SENT),
+        );
         h.insert(
             header::ACCESS_CONTROL_ALLOW_METHODS,
             HeaderValue::from_static("GET, POST, DELETE, HEAD, OPTIONS"),
