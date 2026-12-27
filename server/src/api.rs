@@ -15,7 +15,7 @@ mod work;
 use crate::{
     access::Seen,
     brand,
-    dto::{self, Want},
+    dto::{self},
     http::*,
     joining::{self, Door, What},
     library::*,
@@ -34,12 +34,11 @@ use axum::{
     response::Response,
 };
 use files::{media_file, opened, pack_file};
-use items::by_name;
 use playback_info::playback_info;
 use serde_json::{json, Value};
 use sessions::report;
 use signed::Signed;
-use std::{collections::HashSet, net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
 use tokio::sync::Semaphore;
 use userdata::changed;
@@ -551,124 +550,56 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("POST" | "DELETE", ["crabaret", "waiting", id]) => {
             accounts::answer_waiting(&r, m == "POST", id)?
         }
-        ("GET", ["userviews"]) => { let v: Vec<_> = l.views().collect(); let n = v.len(); ok(dto::page(v.into_iter().map(|i| dto::item(app, &l, i, Some(&data), &Want::all())).collect(), n, 0)) }
-        ("GET", ["userviews", "groupingoptions"]) => ok(l.views().map(|v| json!({ "Name": v.name, "Id": v.id })).collect::<Vec<_>>().into()),
+        ("GET", ["userviews"]) => items::views(&r)?,
+        ("GET", ["userviews", "groupingoptions"]) => items::grouping_options(&r)?,
         ("GET", ["displaypreferences", _]) | ("POST", ["displaypreferences", _]) => {
-            let client: String = q.get("client").unwrap_or("").chars().take(60).collect();
-            let key = format!("{}:{}:{}", user.id, client, &raw[1].chars().take(100).collect::<String>());
-            if m == "POST" { if !c.body.is_object() { return no(invalid("body", "")) } return Ok(if store.set_pref(&user.id, &key, &c.body) { done() } else { empty(StatusCode::PAYLOAD_TOO_LARGE) }) }
-            let mut v = json!({ "SortBy": "SortName", "RememberIndexing": false, "PrimaryImageHeight": 250, "PrimaryImageWidth": 250, "CustomPrefs": {}, "ScrollDirection": "Horizontal", "ShowBackdrop": true, "RememberSorting": false, "SortOrder": "Ascending", "ShowSidebar": false });
-            if let Some(Value::Object(o)) = store.pref(&key) { v.as_object_mut().unwrap().extend(o) }
-            v["Id"] = dashed(&norm_id(&raw[1]).unwrap_or_else(|| md5_hex(&raw[1]))).into();
-            v["Client"] = client.into();
-            ok(v)
+            items::display_preferences(&r, m, &raw[1])?
         }
 
         // browsing
-        ("GET", ["items"]) => {
-            let inc = q.list("includeitemtypes");
-            // Asking only for kinds this server does not have
-            if !inc.is_empty() && !inc.iter().any(|t| ["movie", "series", "season", "episode", "collectionfolder"].contains(&t.to_lowercase().as_str())) { return Ok(none()) }
-            list(query::select(&l, &data, q))
-        }
-        ("GET", ["items", "counts"]) => {
-            let n = |k| l.items().filter(|i| i.kind == k).count();
-            let (a, b, e) = (n(Kind::Movie), n(Kind::Series), n(Kind::Episode));
-            ok(json!({ "MovieCount": a, "SeriesCount": b, "EpisodeCount": e, "ArtistCount": 0, "ProgramCount": 0, "TrailerCount": 0, "SongCount": 0, "AlbumCount": 0, "MusicVideoCount": 0, "BoxSetCount": 0, "BookCount": 0, "AudioBookCount": 0, "ItemCount": a + b + e }))
-        }
-        ("GET", ["items", "latest"]) => {
-            let parent = q.get("parentid").and_then(norm_id);
-            let hide = q.flag("isplayed") == Some(false) || q.flag("isplayed").is_none() && user.config["HidePlayedInLatest"].as_bool().unwrap_or(true);
-            let mut v: Vec<&Item> = l.items().filter(|i| !i.kind.folder() && parent.as_ref().map_or(true, |p| i.view == *p || i.series.as_ref() == Some(p)) && !(hide && query::played(&l, &data, i))).collect();
-            v.sort_by_key(|i| std::cmp::Reverse(i.created));
-            // Several new episodes of a series are shown as the series
-            let mut count = std::collections::HashMap::new();
-            v.iter().filter_map(|i| i.series.as_ref()).for_each(|s| *count.entry(s.clone()).or_insert(0) += 1);
-            let mut seen = HashSet::new();
-            let v: Vec<_> = v.into_iter().filter_map(|i| match &i.series { Some(s) if q.flag("groupitems") != Some(false) && count[s] > 1 => seen.insert(s.clone()).then(|| l.get(s)).flatten(), _ => Some(i) }).take(limit.unwrap_or(20)).collect();
-            ok(v.into_iter().map(|i| { let mut d = dto::item(app, &l, i, Some(&data), &want); if let Some(n) = count.get(&i.id) { d["ChildCount"] = (*n).into() } d }).collect::<Vec<_>>().into())
-        }
-        ("GET", ["useritems", "resume"]) => {
-            let parent = q.get("parentid").and_then(norm_id);
-            let media = q.list("mediatypes");
-            if !media.is_empty() && !media.iter().any(|m| m.eq_ignore_ascii_case("video")) { return Ok(none()) }
-            let mut v: Vec<&Item> = l.items().filter(|i| data.get(&i.id).is_some_and(|d| d.position > 0) && parent.as_ref().map_or(true, |p| i.view == *p || i.series.as_ref() == Some(p))).collect();
-            v.sort_by_key(|i| std::cmp::Reverse(data[&i.id].last_played));
-            list(v)
-        }
-        ("GET", ["shows", "nextup"]) => list(query::next_up(&l, &data, q)),
+        ("GET", ["items"]) => items::items(&r)?,
+        ("GET", ["items", "counts"]) => items::counts(&r)?,
+        ("GET", ["items", "latest"]) => items::latest(&r)?,
+        ("GET", ["useritems", "resume"]) => items::resume(&r)?,
+        ("GET", ["shows", "nextup"]) => items::next_up(&r)?,
         ("GET", ["shows", "upcoming"]) => none(),
-        ("GET", ["shows", id, "seasons"]) => { let i = find(id)?; let mut v: Vec<_> = l.children(&i.id).filter(|x| x.kind == Kind::Season).collect(); v.sort_by_key(|x| x.index); list(v) }
-        ("GET", ["shows", id, "episodes"]) => {
-            let i = find(id)?;
-            let mut v = l.episodes(&i.id);
-            if let Some(x) = q.get("seasonid").and_then(norm_id) { v.retain(|e| e.season.as_deref() == Some(&x)) }
-            if let Some(n) = q.num("season").map_err(Some)? { v.retain(|e| e.parent_index == Some(n as i64)) }
-            if q.flag("ismissing") == Some(true) { v.clear() }
-            if let Some(a) = q.get("adjacentto").and_then(norm_id) { let at = v.iter().position(|e| e.id == a); v = at.map(|n| v[n.saturating_sub(1)..(n + 2).min(v.len())].to_vec()).unwrap_or_default() }
-            if let Some(a) = q.get("startitemid").and_then(norm_id) { let at = v.iter().position(|e| e.id == a).unwrap_or(0); v.drain(..at); }
-            list(v)
-        }
-        ("GET", ["items", "root"]) => ok(json!({ "Name": "Media Folders", "ServerId": store.server_id, "Id": md5_hex("root"), "Type": "UserRootFolder", "IsFolder": true, "ChildCount": l.views().count(), "ImageTags": {}, "BackdropImageTags": [] })),
-        ("GET", ["items", "suggestions"]) => { let mut v: Vec<_> = l.items().filter(|i| i.kind == Kind::Movie || i.kind == Kind::Series).collect(); let mut r = Query::default(); r.set("sortby", "Random".into()); query::sort(&l, &data, &r, &mut v); list(v) }
-        ("GET", ["items", "filters" | "filters2"]) => {
-            let mut one = Query::default();
-            for k in ["parentid", "includeitemtypes"] { if q.get(k).is_some() { one.set(k, q.list(k).join(",")) } }
-            one.set("recursive", "true".into());
-            let v = query::select(&l, &data, &one);
-            let set = |f: &dyn Fn(&Item) -> Vec<String>| { let mut o: Vec<String> = v.iter().flat_map(|i| f(i)).collect(); o.sort(); o.dedup(); o };
-            let genres = set(&|i| i.genres.clone());
-            let lang = |k: &'static str| set(&move |i| i.probe.tracks.iter().filter(|t| t.kind == k).filter_map(|t| t.lang.clone()).chain(i.subs.iter().filter(|_| k == "Subtitle").filter_map(|s| s.lang.clone())).collect()).into_iter().map(|c| json!({ "Name": format!("{} ({c})", dto::language(&c)), "Value": c })).collect::<Vec<_>>();
-            let years: Vec<i64> = set(&|i| i.year.iter().map(|y| format!("{y:04}")).collect()).iter().filter_map(|y| y.parse().ok()).collect();
-            let mut o = json!({ "Tags": set(&|i| i.tags.clone()), "OfficialRatings": set(&|i| i.official.iter().cloned().collect()), "Years": years });
-            if s[1] == "filters" { o["Genres"] = genres.into() } else {
-                o["Genres"] = genres.iter().map(|g| json!({ "Name": g, "Id": dto::named_id("Genre", g) })).collect::<Vec<_>>().into();
-                o["AudioLanguages"] = lang("Audio").into();
-                o["SubtitleLanguages"] = lang("Subtitle").into();
-            }
-            ok(o)
-        }
-        ("GET", [k @ ("genres" | "studios" | "persons")]) | ("GET", [k @ ("genres" | "studios" | "persons"), _]) => {
-            let kind = match *k { "genres" => "Genre", "studios" => "Studio", _ => "Person" };
-            let mut from = Query::default();
-            for k in ["parentid", "includeitemtypes"] { if q.get(k).is_some() { from.set(k, q.list(k).join(",")) } }
-            from.set("recursive", "true".into());
-            let (yes, not) = (q.list("persontypes"), q.list("excludepersontypes"));
-            let term = q.get("searchterm").map(query::fold);
-            let mut names = std::collections::BTreeMap::new();
-            for i in query::select(&l, &data, &from) {
-                let mut add = |n: &String| if term.as_ref().map_or(true, |t| query::fold(n).contains(t.trim())) { *names.entry(n.clone()).or_insert(0) += 1 };
-                match kind { "Genre" => i.genres.iter().for_each(add), "Studio" => i.studios.iter().for_each(add), _ => i.people.iter().filter(|p| (yes.is_empty() || yes.contains(&p.kind)) && !not.contains(&p.kind)).for_each(|p| add(&p.name)) }
-            }
-            if s.len() == 2 { let n = names.into_iter().find(|n| n.0.eq_ignore_ascii_case(&raw[1])).ok_or_else(|| Some(missing()))?; return Ok(ok(by_name(app, kind, &n.0, n.1))) }
-            let (v, n, st) = query::page(names.into_iter().collect(), start, limit);
-            ok(dto::page(v.into_iter().map(|(n, k)| by_name(app, kind, &n, k)).collect(), n, st))
-        }
-        ("GET", ["search", "hints"]) => {
-            let mut one = q.clone(); one.set("recursive", "true".into());
-            let (v, n, _) = query::page(query::select(&l, &data, &one), start, limit);
-            ok(json!({ "SearchHints": v.iter().map(|i| { let mut h = json!({ "ItemId": i.id, "Id": i.id, "Name": i.name, "Type": i.kind.name(), "IsFolder": i.kind.folder(), "MediaType": if i.kind.folder() { "Unknown" } else { "Video" }, "RunTimeTicks": i.ticks(), "Artists": [] }); if let Some(p) = &i.primary { h["PrimaryImageTag"] = l.tag(p).into() } if let Some(y) = i.year { h["ProductionYear"] = y.into() } h }).collect::<Vec<_>>(), "TotalRecordCount": n }))
-        }
-        ("GET", ["items", id]) => {
-            let Some(id) = norm_id(id) else { return no(invalid("itemId", id)) };
-            match (l.get(&id), query::named(&l, &id)) {
-                (Some(i), _) => ok(dto::item(app, &l, i, Some(&data), &Want::all())),
-                (None, Some((k, n))) => ok(by_name(app, k, &n, 0)),
-                _ => missing(),
-            }
-        }
+        ("GET", ["shows", id, "seasons"]) => items::seasons(&r, id)?,
+        ("GET", ["shows", id, "episodes"]) => items::episodes(&r, id)?,
+        ("GET", ["items", "root"]) => items::root(&r)?,
+        ("GET", ["items", "suggestions"]) => items::suggestions(&r)?,
+        ("GET", ["items", "filters" | "filters2"]) => items::filters(&r, s[1] == "filters")?,
+        ("GET", [k @ ("genres" | "studios" | "persons")]) => items::names(&r, k, None)?,
+        ("GET", [k @ ("genres" | "studios" | "persons"), _]) => items::names(&r, k, Some(&raw[1]))?,
+        ("GET", ["search", "hints"]) => items::search_hints(&r)?,
+        ("GET", ["items", id]) => items::item(&r, id)?,
         ("DELETE", ["items", _]) => forbidden(),
-        ("GET", ["items", id, "ancestors"]) => { let mut v = vec![]; let mut i = find(id)?; while let Some(p) = l.get(&i.parent) { v.push(dto::item(app, &l, p, Some(&data), &Want::all())); i = p } ok(v.into()) }
-        ("GET", ["items" | "movies" | "shows", id, "similar"]) => { let Some(i) = norm_id(id).and_then(|i| l.get(&i)) else { return Ok(none()) }; list(query::similar(&l, i)) }
-        ("GET", ["items", id, "images"]) => { let i = find(id)?; let mut v = json!([("Primary", &i.primary), ("Backdrop", &i.backdrop), ("Logo", &i.logo), ("Thumb", &i.thumb)].iter().filter_map(|(k, x)| x.as_ref().map(|x| json!({ "ImageType": k, "ImageTag": l.tag(x), "Path": x.path.to_string_lossy(), "Height": 0, "Width": 0, "Size": 0 }))).collect::<Vec<_>>()); if !l.places { v.as_array_mut().unwrap().iter_mut().for_each(dto::hide_places) } ok(v) }
-        ("GET", ["items", _, "intros" | "instantmix"]) | ("GET", ["videos", _, "additionalparts"]) | ("GET", ["mediasegments", _]) => none(),
+        ("GET", ["items", id, "ancestors"]) => items::ancestors(&r, id)?,
+        ("GET", ["items" | "movies" | "shows", id, "similar"]) => items::similar(&r, id)?,
+        ("GET", ["items", id, "images"]) => items::image_list(&r, id)?,
+        ("GET", ["items", _, "intros" | "instantmix"])
+        | ("GET", ["videos", _, "additionalparts"])
+        | ("GET", ["mediasegments", _]) => none(),
         ("GET", ["items", _, "specialfeatures" | "localtrailers" | "criticreviews"]) => ok(json!([])),
-        ("GET", ["items", id, "thememedia"]) => { let e = json!({ "OwnerId": id, "Items": [], "TotalRecordCount": 0, "StartIndex": 0 }); ok(json!({ "ThemeVideosResult": e, "ThemeSongsResult": e, "SoundtrackSongsResult": e })) }
-        ("GET", ["items", id, "themesongs" | "themevideos"]) => ok(json!({ "OwnerId": id, "Items": [], "TotalRecordCount": 0, "StartIndex": 0 })),
+        ("GET", ["items", id, "thememedia"]) => items::theme_media(id)?,
+        ("GET", ["items", id, "themesongs" | "themevideos"]) => items::themes(id)?,
         // kinds of media this server does not have yet
-        ("GET", ["livetv", "info"]) => ok(json!({ "Services": [], "IsEnabled": false, "EnabledUsers": [] })),
-        ("GET", ["livetv", ..]) | ("GET", ["channels", ..]) | ("GET", ["artists", ..]) | ("GET", ["musicgenres"]) | ("GET", ["trailers"]) | ("GET", ["years"]) | ("GET", ["auth", "keys"]) => none(),
-        ("GET", ["syncplay", "list"]) | ("GET", ["plugins"]) | ("GET", ["packages"]) | ("GET", ["repositories"]) | ("GET", ["movies", "recommendations"]) | ("GET", ["system", "logs"]) | ("GET", ["web", "configurationpages"]) | ("GET", ["auth", "providers"]) | ("GET", ["auth", "passwordresetproviders"]) => ok(json!([])),
+        ("GET", ["livetv", "info"]) => items::live_tv()?,
+        ("GET", ["livetv", ..])
+        | ("GET", ["channels", ..])
+        | ("GET", ["artists", ..])
+        | ("GET", ["musicgenres"])
+        | ("GET", ["trailers"])
+        | ("GET", ["years"])
+        | ("GET", ["auth", "keys"]) => none(),
+        ("GET", ["syncplay", "list"])
+        | ("GET", ["plugins"])
+        | ("GET", ["packages"])
+        | ("GET", ["repositories"])
+        | ("GET", ["movies", "recommendations"])
+        | ("GET", ["system", "logs"])
+        | ("GET", ["web", "configurationpages"])
+        | ("GET", ["auth", "providers"])
+        | ("GET", ["auth", "passwordresetproviders"]) => ok(json!([])),
 
         // watched, favourites, progress
         ("POST" | "DELETE", ["userplayeditems", id]) => {
