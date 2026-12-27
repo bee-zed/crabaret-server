@@ -62,6 +62,9 @@ def clean(text):
     # Numbers that say how the computer is doing
     text = re.sub(r'"(FreeSpace|UsedSpace|memoryBytes|upSeconds|finishedAt|lastLogin|since|at|usedBytes)":\s*\d+', r'"\1":0', text)
     text = re.sub(r"\b\d+ ms\b", "<n> ms", text)
+    # Scans and the online search run beside the requests: whether they have finished is chance
+    text = re.sub(r'"running": (true|false)', '"running": "<either>"', text)
+    text = re.sub(r'"details": (null|\{[^{}]*\})', '"details": "<either>"', text)
     # How long to wait after wrong passwords counts down while the requests are sent
     if "/Users/AuthenticateByName " in text and " -> 429 " in text:
         text = re.sub(r"retry-after: \d", "retry-after: <n>", text)
