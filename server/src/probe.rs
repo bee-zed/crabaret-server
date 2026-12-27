@@ -610,7 +610,7 @@ fn mkv_track(b: &[u8]) -> Option<Track> {
         kind: kind.into(),
         lang: lang(&text(0x22B59C).unwrap_or_else(|| "eng".into())),
         title: text(0x536E),
-        default: get(0x88).map_or(true, |b| be(b) == 1),
+        default: get(0x88).is_none_or(|b| be(b) == 1),
         number: be(get(0xD7)?),
         forced: get(0x55AA).is_some_and(|b| be(b) == 1),
         ..Default::default()

@@ -312,7 +312,7 @@ pub async fn send_open(mut f: tokio::fs::File, path: &Path, o: Send<'_>) -> Resp
             ),
         );
     }
-    let wanted = head(header::RANGE).filter(|_| head(header::IF_RANGE).map_or(true, |v| v == etag));
+    let wanted = head(header::RANGE).filter(|_| head(header::IF_RANGE).is_none_or(|v| v == etag));
     let (from, to) = match range(wanted, len) {
         Err(()) => {
             set(&mut r, header::CONTENT_RANGE, &format!("bytes */{len}"));

@@ -113,7 +113,7 @@ fn wanted(l: &Library, d: &Data, q: &Query, i: &Item) -> bool {
     if !lang("audiolanguages", "Audio") || !lang("subtitlelanguages", "Subtitle") {
         return false;
     }
-    let is = |k: &str, v: bool| q.flag(k).map_or(true, |w| w == v);
+    let is = |k: &str, v: bool| q.flag(k).is_none_or(|w| w == v);
     let video = i.probe.tracks.iter().find(|t| t.kind == "Video");
     if q.flag("isplayed").is_some_and(|w| w != played(l, d, i))
         || !is("isfavorite", u.favorite)
@@ -160,8 +160,8 @@ fn wanted(l: &Library, d: &Data, q: &Query, i: &Item) -> bool {
         return false;
     }
     let date = |k: &str| q.get(k).and_then(parse_date);
-    if date("minpremieredate").is_some_and(|m| i.premiere.map_or(true, |p| p < m))
-        || date("maxpremieredate").is_some_and(|m| i.premiere.map_or(true, |p| p > m))
+    if date("minpremieredate").is_some_and(|m| i.premiere.is_none_or(|p| p < m))
+        || date("maxpremieredate").is_some_and(|m| i.premiere.is_none_or(|p| p > m))
     {
         return false;
     }
@@ -344,8 +344,8 @@ pub fn next_up<'a>(l: &'a Library, d: &Data, q: &Query) -> Vec<&'a Item> {
         .items()
         .filter(|s| {
             s.kind == Kind::Series
-                && only.as_ref().map_or(true, |o| *o == s.id)
-                && parent.as_ref().map_or(true, |p| *p == s.view || *p == s.id)
+                && only.as_ref().is_none_or(|o| *o == s.id)
+                && parent.as_ref().is_none_or(|p| *p == s.view || *p == s.id)
         })
         .filter_map(|s| {
             let eps = l.episodes(&s.id);

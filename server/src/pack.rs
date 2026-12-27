@@ -1029,7 +1029,7 @@ fn dash(p: &Path) -> Res<Pack> {
                     h: size("height"),
                     fps,
                 });
-            } else if heard.as_ref().map_or(true, |h| h.bw < bw) {
+            } else if heard.as_ref().is_none_or(|h| h.bw < bw) {
                 let channels = rep
                     .one("AudioChannelConfiguration")
                     .or(set.one("AudioChannelConfiguration"))

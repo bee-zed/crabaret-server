@@ -24,7 +24,7 @@ static HOUR: Mutex<Hour> = Mutex::new(Hour {
 impl Hour {
     /// Closes the last minute when a new one has begun
     fn now(&mut self, at: i64) -> &mut Minute {
-        if self.minutes.back().map_or(true, |m| m.at != at) {
+        if self.minutes.back().is_none_or(|m| m.at != at) {
             self.settle();
             self.minutes.push_back(Minute {
                 at,

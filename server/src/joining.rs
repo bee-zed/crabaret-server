@@ -201,9 +201,8 @@ pub fn here(app: &App, from: IpAddr, h: &HeaderMap) -> bool {
 fn shown(h: &HeaderMap, key: &str) -> bool {
     let text = |k| h.get(k).and_then(|v| v.to_str().ok());
     // A page of another program on this computer has the same cookies, but not the same origin
-    let own = text(header::ORIGIN).map_or(true, |o| {
-        text(header::HOST).is_some_and(|h| o.strip_prefix("http://") == Some(h))
-    });
+    let own = text(header::ORIGIN)
+        .is_none_or(|o| text(header::HOST).is_some_and(|h| o.strip_prefix("http://") == Some(h)));
     own && text(header::COOKIE).is_some_and(|c| {
         c.split(';')
             .filter_map(|c| c.trim().split_once('='))

@@ -66,7 +66,7 @@ pub(super) fn list(r: &Signed) -> Out {
             .filter(|x| {
                 (me.user.admin || x.user == me.user.id)
                     && x.seen >= since
-                    && q.get("deviceid").map_or(true, |d| x.device_id == d)
+                    && q.get("deviceid").is_none_or(|d| x.device_id == d)
             })
             .collect();
     v.sort_by_key(|x| std::cmp::Reverse(x.seen));

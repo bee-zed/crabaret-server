@@ -123,7 +123,7 @@ pub(super) fn latest(r: &Signed) -> Out {
     let in_parent = |i: &Item| {
         parent
             .as_ref()
-            .map_or(true, |p| i.view == *p || i.series.as_ref() == Some(p))
+            .is_none_or(|p| i.view == *p || i.series.as_ref() == Some(p))
     };
     let mut v: Vec<&Item> = l
         .items()
@@ -171,7 +171,7 @@ pub(super) fn resume(r: &Signed) -> Out {
     let in_parent = |i: &Item| {
         parent
             .as_ref()
-            .map_or(true, |p| i.view == *p || i.series.as_ref() == Some(p))
+            .is_none_or(|p| i.view == *p || i.series.as_ref() == Some(p))
     };
     let mut v: Vec<&Item> = l.items().filter(|i| started(i) && in_parent(i)).collect();
     v.sort_by_key(|i| std::cmp::Reverse(data[&i.id].last_played));
@@ -330,7 +330,7 @@ pub(super) fn names(r: &Signed, what: &str, name: Option<&str>) -> Out {
         let mut add = |n: &String| {
             if term
                 .as_ref()
-                .map_or(true, |t| query::fold(n).contains(t.trim()))
+                .is_none_or(|t| query::fold(n).contains(t.trim()))
             {
                 *names.entry(n.clone()).or_insert(0) += 1
             }

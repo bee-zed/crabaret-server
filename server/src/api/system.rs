@@ -98,11 +98,7 @@ pub(super) fn activity_log(r: &Signed) -> Out {
             .store
             .activity()
             .into_iter()
-            .filter(|a| {
-                a.at >= min
-                    && q.flag("hasuserid")
-                        .map_or(true, |h| h == (a.user != NOBODY))
-            })
+            .filter(|a| a.at >= min && q.flag("hasuserid").is_none_or(|h| h == (a.user != NOBODY)))
             .collect();
     let (v, n, st) = query::page(v, r.start, r.limit);
     let entries = v

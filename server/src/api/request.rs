@@ -108,7 +108,7 @@ pub(super) async fn route(
         .collect();
     let mut low: Vec<String> = raw.iter().map(|s| s.to_lowercase()).collect();
     let mut raw = raw;
-    if low.first().map_or(true, |f| f == "web") {
+    if low.first().is_none_or(|f| f == "web") {
         return web(app, parts, &raw).await;
     }
     if low.len() > 1 && (low[0] == "emby" || low[0] == "mediabrowser") {

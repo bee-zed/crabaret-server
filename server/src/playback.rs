@@ -65,8 +65,8 @@ fn condition(c: &Value, i: &Item, v: Option<&Track>, a: Option<&Track>) -> bool 
         "Equals" => eq(&want),
         "NotEquals" => !eq(&want),
         "EqualsAny" => want.split('|').any(eq),
-        "LessThanEqual" => cmp().map_or(true, |o| o.is_le()),
-        "GreaterThanEqual" => cmp().map_or(true, |o| o.is_ge()),
+        "LessThanEqual" => cmp().is_none_or(|o| o.is_le()),
+        "GreaterThanEqual" => cmp().is_none_or(|o| o.is_ge()),
         _ => true,
     }
 }
@@ -92,8 +92,8 @@ pub fn can_play(i: &Item, profile: &Value, audio: Option<i64>) -> bool {
     let ok = direct.iter().any(|p| {
         p["Type"].as_str() == Some("Video")
             && holds(&p["Container"], &i.probe.container)
-            && v.map_or(true, |v| holds(&p["VideoCodec"], &v.codec))
-            && a.map_or(true, |a| holds(&p["AudioCodec"], &a.codec))
+            && v.is_none_or(|v| holds(&p["VideoCodec"], &v.codec))
+            && a.is_none_or(|a| holds(&p["AudioCodec"], &a.codec))
     });
     ok && profile["CodecProfiles"]
         .as_array()

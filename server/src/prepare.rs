@@ -69,7 +69,7 @@ fn need(i: &Item) -> Need {
         .tracks
         .iter()
         .find(|t| t.kind == "Audio")
-        .map_or(true, |a| matches!(a.codec.as_str(), "aac" | "mp3"));
+        .is_none_or(|a| matches!(a.codec.as_str(), "aac" | "mp3"));
     if v.codec == "h264" && v.bit_depth <= 8 && sound && rate <= MODEST {
         return Need::No;
     }

@@ -373,7 +373,7 @@ pub fn title_year(s: &str) -> (String, Option<i64>) {
             continue;
         };
         let end = rest[4..].chars().next();
-        if i > 0 && end.map_or(true, |c| matches!(c, ')' | ']' | '.' | ' ' | '_')) {
+        if i > 0 && end.is_none_or(|c| matches!(c, ')' | ']' | '.' | ' ' | '_')) {
             found = Some((i, y));
         }
     }
