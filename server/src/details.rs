@@ -841,7 +841,7 @@ fn season(
             ..Default::default()
         };
         app.store
-            .save_details(&s.id, Some(&f).filter(|_| !v.is_null()), seen);
+            .save_details(&s.id, (!v.is_null()).then_some(&f), seen);
     }
     for e in eps {
         let Some(x) = v["episodes"]
