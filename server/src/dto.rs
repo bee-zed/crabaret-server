@@ -35,7 +35,14 @@ pub fn named_id(kind: &str, name: &str) -> String {
 
 pub fn user_data(l: &Library, all: &HashMap<String, UserData>, i: &Item) -> Value {
     let d = all.get(&i.id).cloned().unwrap_or_default();
-    let mut m = json!({ "PlaybackPositionTicks": d.position, "PlayCount": d.count, "IsFavorite": d.favorite, "Played": d.played, "Key": dashed(&i.id), "ItemId": i.id });
+    let mut m = json!({
+        "PlaybackPositionTicks": d.position,
+        "PlayCount": d.count,
+        "IsFavorite": d.favorite,
+        "Played": d.played,
+        "Key": dashed(&i.id),
+        "ItemId": i.id,
+    });
     if d.last_played > 0 {
         m["LastPlayedDate"] = iso(d.last_played).into()
     }
@@ -217,7 +224,21 @@ pub fn track(t: &Track, n: usize) -> Value {
         m.insert("Title".into(), x.clone().into());
     }
     let mut v = Value::Object(m);
-    let base = json!({ "Codec": t.codec, "DisplayTitle": title.join(" - "), "Type": t.kind, "Index": n, "IsDefault": t.default, "IsForced": t.forced, "IsExternal": false, "IsInterlaced": false, "IsHearingImpaired": false, "IsOriginal": false, "IsTextSubtitleStream": false, "SupportsExternalStream": false, "AudioSpatialFormat": "None" });
+    let base = json!({
+        "Codec": t.codec,
+        "DisplayTitle": title.join(" - "),
+        "Type": t.kind,
+        "Index": n,
+        "IsDefault": t.default,
+        "IsForced": t.forced,
+        "IsExternal": false,
+        "IsInterlaced": false,
+        "IsHearingImpaired": false,
+        "IsOriginal": false,
+        "IsTextSubtitleStream": false,
+        "SupportsExternalStream": false,
+        "AudioSpatialFormat": "None",
+    });
     v.as_object_mut()
         .unwrap()
         .extend(base.as_object().unwrap().clone());
@@ -274,8 +295,24 @@ pub fn streams(i: &Item) -> Vec<Value> {
         }
         parts.push("SUBRIP".into());
         parts.push("External".into());
-        let mut x = json!({ "Codec": "subrip", "DisplayTitle": parts.join(" - "), "Type": "Subtitle", "Index": n, "IsDefault": false, "IsForced": s.forced, "IsExternal": true, "IsInterlaced": false, "IsHearingImpaired": s.title.as_deref().is_some_and(|t| matches!(t, "SDH" | "CC" | "HI")),
-            "IsOriginal": false, "IsTextSubtitleStream": true, "SupportsExternalStream": true, "Path": s.path.to_string_lossy(), "VideoRange": "Unknown", "VideoRangeType": "Unknown", "AudioSpatialFormat": "None" });
+        let mut x = json!({
+            "Codec": "subrip",
+            "DisplayTitle": parts.join(" - "),
+            "Type": "Subtitle",
+            "Index": n,
+            "IsDefault": false,
+            "IsForced": s.forced,
+            "IsExternal": true,
+            "IsInterlaced": false,
+            "IsHearingImpaired": s.title.as_deref().is_some_and(|t| matches!(t, "SDH" | "CC" | "HI")),
+            "IsOriginal": false,
+            "IsTextSubtitleStream": true,
+            "SupportsExternalStream": true,
+            "Path": s.path.to_string_lossy(),
+            "VideoRange": "Unknown",
+            "VideoRangeType": "Unknown",
+            "AudioSpatialFormat": "None",
+        });
         if let Some(l) = &s.lang {
             x["Language"] = l.clone().into()
         }
@@ -290,9 +327,38 @@ pub fn streams(i: &Item) -> Vec<Value> {
 pub fn media_source(i: &Item, d: Option<&UserData>) -> Value {
     let st = streams(i);
     let secs = i.probe.seconds;
-    let mut m = json!({ "Protocol": "File", "Id": i.id, "Path": i.path.to_string_lossy(), "Type": "Default", "Container": i.probe.container, "Size": i.size, "Name": i.path.file_stem().map(|s| s.to_string_lossy()), "IsRemote": false, "ETag": md5_hex(&format!("{}:{}", i.id, i.size)), "RunTimeTicks": i.ticks(),
-        "ReadAtNativeFramerate": false, "IgnoreDts": false, "IgnoreIndex": false, "GenPtsInput": false, "SupportsTranscoding": false, "SupportsDirectStream": true, "SupportsDirectPlay": true, "IsInfiniteStream": false, "UseMostCompatibleTranscodingProfile": false, "RequiresOpening": false, "RequiresClosing": false,
-        "RequiresLooping": false, "SupportsProbing": true, "VideoType": "VideoFile", "MediaAttachments": [], "Formats": [], "RequiredHttpHeaders": {}, "TranscodingSubProtocol": "http", "HasSegments": false, "DefaultSubtitleStreamIndex": -1 });
+    let mut m = json!({
+        "Protocol": "File",
+        "Id": i.id,
+        "Path": i.path.to_string_lossy(),
+        "Type": "Default",
+        "Container": i.probe.container,
+        "Size": i.size,
+        "Name": i.path.file_stem().map(|s| s.to_string_lossy()),
+        "IsRemote": false,
+        "ETag": md5_hex(&format!("{}:{}", i.id, i.size)),
+        "RunTimeTicks": i.ticks(),
+        "ReadAtNativeFramerate": false,
+        "IgnoreDts": false,
+        "IgnoreIndex": false,
+        "GenPtsInput": false,
+        "SupportsTranscoding": false,
+        "SupportsDirectStream": true,
+        "SupportsDirectPlay": true,
+        "IsInfiniteStream": false,
+        "UseMostCompatibleTranscodingProfile": false,
+        "RequiresOpening": false,
+        "RequiresClosing": false,
+        "RequiresLooping": false,
+        "SupportsProbing": true,
+        "VideoType": "VideoFile",
+        "MediaAttachments": [],
+        "Formats": [],
+        "RequiredHttpHeaders": {},
+        "TranscodingSubProtocol": "http",
+        "HasSegments": false,
+        "DefaultSubtitleStreamIndex": -1,
+    });
     if secs > 0.0 && i.probe.size == 0 {
         m["Bitrate"] = ((i.size as f64 * 8.0 / secs) as i64).into()
     }
@@ -488,7 +554,28 @@ pub fn item(
         put(&mut m, "MediaStreams", Some(streams(i).into()))
     }
     if w.has("people") {
-        put(&mut m, "People", Some(i.people.iter().map(|p| { let mut v = json!({ "Name": p.name, "Id": named_id("Person", &p.name), "Type": p.kind, "ImageBlurHashes": {} }); if !p.role.is_empty() { v["Role"] = p.role.clone().into() } v }).collect::<Vec<_>>().into()));
+        put(
+            &mut m,
+            "People",
+            Some(
+                i.people
+                    .iter()
+                    .map(|p| {
+                        let mut v = json!({
+                            "Name": p.name,
+                            "Id": named_id("Person", &p.name),
+                            "Type": p.kind,
+                            "ImageBlurHashes": {},
+                        });
+                        if !p.role.is_empty() {
+                            v["Role"] = p.role.clone().into()
+                        }
+                        v
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+        );
     }
     if w.has("studios") {
         put(
@@ -520,10 +607,41 @@ pub fn item(
         let v = i.probe.tracks.iter().find(|t| t.kind == "Video");
         put(&mut m, "Width", v.map(|v| v.width.into()));
         put(&mut m, "Height", v.map(|v| v.height.into()));
-        for (k, x) in [("Etag", json!(md5_hex(&format!("{}{}", i.id, i.created)))), ("ParentId", json!(i.parent)), ("EnableMediaSourceDisplay", json!(true)), ("PlayAccess", json!("Full")), ("ExternalUrls", json!([])), ("RemoteTrailers", json!([])), ("Chapters", i.probe.chapters.iter().map(|c| json!({ "StartPositionTicks": c.at, "Name": c.name, "ImageDateModified": NO_DATE })).collect::<Vec<_>>().into()),
-            ("LocalTrailerCount", json!(0)), ("SpecialFeatureCount", json!(0)), ("LockedFields", json!([])), ("LockData", json!(false)), ("ProductionLocations", json!([])), ("DisplayPreferencesId", json!(i.id))] { m.insert(k.into(), x); }
+        for (k, x) in [
+            ("Etag", json!(md5_hex(&format!("{}{}", i.id, i.created)))),
+            ("ParentId", json!(i.parent)),
+            ("EnableMediaSourceDisplay", json!(true)),
+            ("PlayAccess", json!("Full")),
+            ("ExternalUrls", json!([])),
+            ("RemoteTrailers", json!([])),
+            (
+                "Chapters",
+                i.probe
+                    .chapters
+                    .iter()
+                    .map(|c| {
+                        json!({
+                            "StartPositionTicks": c.at,
+                            "Name": c.name,
+                            "ImageDateModified": NO_DATE,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+            ("LocalTrailerCount", json!(0)),
+            ("SpecialFeatureCount", json!(0)),
+            ("LockedFields", json!([])),
+            ("LockData", json!(false)),
+            ("ProductionLocations", json!([])),
+            ("DisplayPreferencesId", json!(i.id)),
+        ] {
+            m.insert(k.into(), x);
+        }
         if i.ids.contains_key("Imdb") {
-            m.insert("ExternalUrls".into(), json!([{ "Name": "IMDb", "Url": format!("https://www.imdb.com/title/{}", i.ids["Imdb"]) }]));
+            m.insert("ExternalUrls".into(), json!([
+                { "Name": "IMDb", "Url": format!("https://www.imdb.com/title/{}", i.ids["Imdb"]) },
+            ]));
         }
         if i.kind == Kind::Series {
             let n = l.episodes(&i.id).len();
@@ -555,18 +673,84 @@ pub fn page(items: Vec<Value>, total: usize, start: usize) -> Value {
 }
 
 pub fn user(app: &App, u: &User) -> Value {
-    let mut c = json!({ "PlayDefaultAudioTrack": true, "SubtitleLanguagePreference": "", "DisplayMissingEpisodes": false, "GroupedFolders": [], "SubtitleMode": "Default", "DisplayCollectionsView": false, "EnableLocalPassword": false, "OrderedViews": [], "LatestItemsExcludes": [], "MyMediaExcludes": [],
-        "HidePlayedInLatest": true, "RememberAudioSelections": true, "RememberSubtitleSelections": true, "EnableNextEpisodeAutoPlay": true, "CastReceiverId": "F007D354" });
+    let mut c = json!({
+        "PlayDefaultAudioTrack": true,
+        "SubtitleLanguagePreference": "",
+        "DisplayMissingEpisodes": false,
+        "GroupedFolders": [],
+        "SubtitleMode": "Default",
+        "DisplayCollectionsView": false,
+        "EnableLocalPassword": false,
+        "OrderedViews": [],
+        "LatestItemsExcludes": [],
+        "MyMediaExcludes": [],
+        "HidePlayedInLatest": true,
+        "RememberAudioSelections": true,
+        "RememberSubtitleSelections": true,
+        "EnableNextEpisodeAutoPlay": true,
+        "CastReceiverId": "F007D354",
+    });
     if let Some(o) = u.config.as_object() {
         c.as_object_mut().unwrap().extend(o.clone())
     }
     // What this server cannot do yet is off, so that apps do not offer it
-    let p = json!({ "IsAdministrator": u.admin, "IsHidden": true, "EnableCollectionManagement": false, "EnableSubtitleManagement": false, "EnableLyricManagement": false, "IsDisabled": false, "BlockedTags": [], "AllowedTags": [], "EnableUserPreferenceAccess": true, "AccessSchedules": [], "BlockUnratedItems": [],
-        "EnableRemoteControlOfOtherUsers": false, "EnableSharedDeviceControl": false, "EnableRemoteAccess": true, "EnableLiveTvManagement": false, "EnableLiveTvAccess": false, "EnableMediaPlayback": true, "EnableAudioPlaybackTranscoding": false, "EnableVideoPlaybackTranscoding": false, "EnablePlaybackRemuxing": false,
-        "ForceRemoteSourceTranscoding": false, "EnableContentDeletion": false, "EnableContentDeletionFromFolders": [], "EnableContentDownloading": true, "EnableSyncTranscoding": false, "EnableMediaConversion": false, "EnabledDevices": [], "EnableAllDevices": true, "EnabledChannels": [], "EnableAllChannels": true,
-        "EnabledFolders": u.limits().unwrap_or(&[]), "EnableAllFolders": u.limits().is_none(), "InvalidLoginAttemptCount": 0, "LoginAttemptsBeforeLockout": -1, "MaxActiveSessions": 0, "EnablePublicSharing": false, "BlockedMediaFolders": [], "BlockedChannels": [], "RemoteClientBitrateLimit": 0,
-        "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider", "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider", "SyncPlayAccess": "None" });
-    let mut m = json!({ "Name": u.name, "Username": u.username, "Email": u.email, "ServerId": app.store.server_id, "Id": u.id, "HasPassword": true, "HasConfiguredPassword": true, "HasConfiguredEasyPassword": false, "EnableAutoLogin": false, "Configuration": c, "Policy": p });
+    let p = json!({
+        "IsAdministrator": u.admin,
+        "IsHidden": true,
+        "EnableCollectionManagement": false,
+        "EnableSubtitleManagement": false,
+        "EnableLyricManagement": false,
+        "IsDisabled": false,
+        "BlockedTags": [],
+        "AllowedTags": [],
+        "EnableUserPreferenceAccess": true,
+        "AccessSchedules": [],
+        "BlockUnratedItems": [],
+        "EnableRemoteControlOfOtherUsers": false,
+        "EnableSharedDeviceControl": false,
+        "EnableRemoteAccess": true,
+        "EnableLiveTvManagement": false,
+        "EnableLiveTvAccess": false,
+        "EnableMediaPlayback": true,
+        "EnableAudioPlaybackTranscoding": false,
+        "EnableVideoPlaybackTranscoding": false,
+        "EnablePlaybackRemuxing": false,
+        "ForceRemoteSourceTranscoding": false,
+        "EnableContentDeletion": false,
+        "EnableContentDeletionFromFolders": [],
+        "EnableContentDownloading": true,
+        "EnableSyncTranscoding": false,
+        "EnableMediaConversion": false,
+        "EnabledDevices": [],
+        "EnableAllDevices": true,
+        "EnabledChannels": [],
+        "EnableAllChannels": true,
+        "EnabledFolders": u.limits().unwrap_or(&[]),
+        "EnableAllFolders": u.limits().is_none(),
+        "InvalidLoginAttemptCount": 0,
+        "LoginAttemptsBeforeLockout": -1,
+        "MaxActiveSessions": 0,
+        "EnablePublicSharing": false,
+        "BlockedMediaFolders": [],
+        "BlockedChannels": [],
+        "RemoteClientBitrateLimit": 0,
+        "AuthenticationProviderId": "Jellyfin.Server.Implementations.Users.DefaultAuthenticationProvider",
+        "PasswordResetProviderId": "Jellyfin.Server.Implementations.Users.DefaultPasswordResetProvider",
+        "SyncPlayAccess": "None",
+    });
+    let mut m = json!({
+        "Name": u.name,
+        "Username": u.username,
+        "Email": u.email,
+        "ServerId": app.store.server_id,
+        "Id": u.id,
+        "HasPassword": true,
+        "HasConfiguredPassword": true,
+        "HasConfiguredEasyPassword": false,
+        "EnableAutoLogin": false,
+        "Configuration": c,
+        "Policy": p,
+    });
     if u.last_login > 0 {
         m["LastLoginDate"] = iso(u.last_login).into();
         m["LastActivityDate"] = iso(app
@@ -582,7 +766,15 @@ pub fn user(app: &App, u: &User) -> Value {
     m
 }
 pub fn public_info(app: &App, host: &str) -> Value {
-    json!({ "LocalAddress": format!("http://{host}"), "ServerName": app.config().server_name, "Version": brand::PROTOCOL_VERSION, "ProductName": brand::PROTOCOL_PRODUCT, "OperatingSystem": "", "Id": app.store.server_id, "StartupWizardCompleted": true })
+    json!({
+        "LocalAddress": format!("http://{host}"),
+        "ServerName": app.config().server_name,
+        "Version": brand::PROTOCOL_VERSION,
+        "ProductName": brand::PROTOCOL_PRODUCT,
+        "OperatingSystem": "",
+        "Id": app.store.server_id,
+        "StartupWizardCompleted": true,
+    })
 }
 pub fn session(app: &App, l: &Seen, s: &Session) -> Value {
     let live = app
@@ -592,10 +784,42 @@ pub fn session(app: &App, l: &Seen, s: &Session) -> Value {
         .get(&s.token)
         .cloned()
         .unwrap_or_default();
-    let caps = live.capabilities.unwrap_or_else(|| json!({ "PlayableMediaTypes": [], "SupportedCommands": [], "SupportsMediaControl": false, "SupportsPersistentIdentifier": true }));
-    let mut state = json!({ "CanSeek": false, "IsPaused": false, "IsMuted": false, "RepeatMode": "RepeatNone", "PlaybackOrder": "Default" });
-    let mut m = json!({ "AdditionalUsers": [], "RemoteEndPoint": live.address, "PlayableMediaTypes": caps["PlayableMediaTypes"], "SupportedCommands": caps["SupportedCommands"], "Id": md5_hex(&s.token), "UserId": s.user, "UserName": app.store.user(&s.user).map(|u| u.name), "Client": s.client, "LastActivityDate": iso(s.seen),
-        "LastPlaybackCheckIn": if live.reported > 0 { iso(live.reported) } else { NO_DATE.into() }, "DeviceName": s.device, "DeviceId": s.device_id, "ApplicationVersion": s.version, "IsActive": now() - s.seen < 600 * TICKS, "SupportsMediaControl": false, "SupportsRemoteControl": false, "NowPlayingQueue": [], "HasCustomDeviceName": false, "ServerId": app.store.server_id });
+    let caps = live.capabilities.unwrap_or_else(|| {
+        json!({
+            "PlayableMediaTypes": [],
+            "SupportedCommands": [],
+            "SupportsMediaControl": false,
+            "SupportsPersistentIdentifier": true,
+        })
+    });
+    let mut state = json!({
+        "CanSeek": false,
+        "IsPaused": false,
+        "IsMuted": false,
+        "RepeatMode": "RepeatNone",
+        "PlaybackOrder": "Default",
+    });
+    let mut m = json!({
+        "AdditionalUsers": [],
+        "RemoteEndPoint": live.address,
+        "PlayableMediaTypes": caps["PlayableMediaTypes"],
+        "SupportedCommands": caps["SupportedCommands"],
+        "Id": md5_hex(&s.token),
+        "UserId": s.user,
+        "UserName": app.store.user(&s.user).map(|u| u.name),
+        "Client": s.client,
+        "LastActivityDate": iso(s.seen),
+        "LastPlaybackCheckIn": if live.reported > 0 { iso(live.reported) } else { NO_DATE.into() },
+        "DeviceName": s.device,
+        "DeviceId": s.device_id,
+        "ApplicationVersion": s.version,
+        "IsActive": now() - s.seen < 600 * TICKS,
+        "SupportsMediaControl": false,
+        "SupportsRemoteControl": false,
+        "NowPlayingQueue": [],
+        "HasCustomDeviceName": false,
+        "ServerId": app.store.server_id,
+    });
     if let Some((i, r)) = live
         .playing
         .as_ref()

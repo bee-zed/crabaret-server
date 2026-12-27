@@ -150,10 +150,15 @@ pub fn sound(i: &Item, n: usize) -> Option<Value> {
     let t = i.probe.tracks.get(n).filter(|t| t.kind == "Audio")?;
     let m = mime(&t.codec)?;
     let before = || i.probe.tracks[..n].iter().filter(|o| o.kind == "Audio");
-    Some(
-        json!({ "index": n, "mime": m, "codec": t.codec, "language": t.lang.clone().unwrap_or_default(), "sameBefore": before().filter(|o| mime(&o.codec) == Some(m)).count(),
-        "place": before().count(), "sounds": i.probe.tracks.iter().filter(|o| o.kind == "Audio").count() }),
-    )
+    Some(json!({
+        "index": n,
+        "mime": m,
+        "codec": t.codec,
+        "language": t.lang.clone().unwrap_or_default(),
+        "sameBefore": before().filter(|o| mime(&o.codec) == Some(m)).count(),
+        "place": before().count(),
+        "sounds": i.probe.tracks.iter().filter(|o| o.kind == "Audio").count(),
+    }))
 }
 /// What the phone saw when it refused, for the messages
 pub fn seen(b: &Value) -> String {
@@ -246,15 +251,36 @@ pub fn look(dir: &Path, l: &Library, c: &Config) -> (Value, Option<Value>) {
         .min(free(dir).saturating_sub(SPARE));
     let mut job = None;
     if c.prepare && dir.to_str().is_some() {
-        job = waiting.iter().find(|w| w.6 <= room).map(|(_, i, width, height, bits, audio, _)| {
-            let v = i.probe.tracks.iter().find(|t| t.kind == "Video");
-            json!({ "id": i.id, "name": title(l, i), "input": i.path, "output": place(dir, i), "seconds": i.probe.seconds, "fps": v.map_or(25.0, |v| if v.fps > 0.0 { v.fps } else { 25.0 }),
-                "width": width, "height": height, "videoBitsPerSecond": bits, "audio": audio, "pieceSeconds": 6 })
-        });
+        job = waiting
+            .iter()
+            .find(|w| w.6 <= room)
+            .map(|(_, i, width, height, bits, audio, _)| {
+                let v = i.probe.tracks.iter().find(|t| t.kind == "Video");
+                json!({
+                    "id": i.id,
+                    "name": title(l, i),
+                    "input": i.path,
+                    "output": place(dir, i),
+                    "seconds": i.probe.seconds,
+                    "fps": v.map_or(25.0, |v| if v.fps > 0.0 { v.fps } else { 25.0 }),
+                    "width": width,
+                    "height": height,
+                    "videoBitsPerSecond": bits,
+                    "audio": audio,
+                    "pieceSeconds": 6,
+                })
+            });
         full = job.is_none() && count > 0;
     }
     (
-        json!({ "on": c.prepare, "ready": ready_n, "bytes": used, "waiting": count, "full": full, "refused": refused }),
+        json!({
+            "on": c.prepare,
+            "ready": ready_n,
+            "bytes": used,
+            "waiting": count,
+            "full": full,
+            "refused": refused,
+        }),
         job,
     )
 }

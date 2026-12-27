@@ -50,9 +50,12 @@ pub fn folders(app: &App, path: &str) -> Result<Value, String> {
         if places.len() == 1 {
             return folders(app, &places[0].to_string_lossy());
         }
-        return Ok(
-            json!({ "path": "", "parent": null, "videos": 0, "folders": places.iter().map(|r| entry(r, r.display().to_string())).collect::<Vec<_>>() }),
-        );
+        return Ok(json!({
+            "path": "",
+            "parent": null,
+            "videos": 0,
+            "folders": places.iter().map(|r| entry(r, r.display().to_string())).collect::<Vec<_>>(),
+        }));
     }
     let p = allowed(app, path)?;
     let (mut all, mut videos) = (vec![], 0);
@@ -87,14 +90,23 @@ pub fn folders(app: &App, path: &str) -> Result<Value, String> {
         .filter(|_| !top)
         .map(|x| json!(x.to_string_lossy()))
         .or(above.then(|| json!("")));
-    Ok(
-        json!({ "path": p.to_string_lossy(), "parent": parent, "videos": videos, "folders": all.into_iter().map(|f| f.1).collect::<Vec<_>>() }),
-    )
+    Ok(json!({
+        "path": p.to_string_lossy(),
+        "parent": parent,
+        "videos": videos,
+        "folders": all.into_iter().map(|f| f.1).collect::<Vec<_>>(),
+    }))
 }
 pub fn show(app: &App) -> Value {
     let (c, l) = (app.config().clone(), app.library());
     let (made, _) = prepare::look(&app.dir, &l, &c);
-    let libraries: Vec<_> = c.libraries.iter().map(|x| json!({ "id": crate::access::folder_id(x), "name": x.name, "kind": x.kind, "path": x.path, "items": l.views().find(|v| v.path == x.path).map_or(0, |v| l.children(&v.id).count()) })).collect();
+    let libraries: Vec<_> = c.libraries.iter().map(|x| json!({
+        "id": crate::access::folder_id(x),
+        "name": x.name,
+        "kind": x.kind,
+        "path": x.path,
+        "items": l.views().find(|v| v.path == x.path).map_or(0, |v| l.children(&v.id).count()),
+    })).collect();
     json!({
         "values": { "serverName": c.server_name, "port": c.port, "discovery": c.discovery, "mediaSignIn": c.media_sign_in, "hasTmdbKey": !c.tmdb_key.is_empty(), "prepare": c.prepare, "prepareGb": c.prepare_gb, "convertLive": c.convert_live, "openSignUp": c.open_sign_up, "signUpApproval": c.sign_up_approval, "signUpAllFolders": c.sign_up_all_folders, "signUpFolders": c.sign_up_folders, "checkUpdates": c.check_updates, "libraries": libraries },
         "waiting": app.store.waiting().len(),
@@ -208,7 +220,9 @@ pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
     if restart && app.restarts {
         app.start_again()
     }
-    Ok(
-        json!({ "restarting": restart && app.restarts, "needsRestart": restart && !app.restarts, "port": c.port }),
-    )
+    Ok(json!({
+        "restarting": restart && app.restarts,
+        "needsRestart": restart && !app.restarts,
+        "port": c.port,
+    }))
 }

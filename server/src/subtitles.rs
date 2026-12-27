@@ -117,9 +117,23 @@ pub fn write(c: &[Cue], format: &str) -> Option<(&'static str, String)> {
             .collect::<String>()
     };
     Some(match format {
-        "vtt" => ("text/vtt; charset=utf-8", format!("WEBVTT\n\n{}", blocks('.'))),
+        "vtt" => (
+            "text/vtt; charset=utf-8",
+            format!("WEBVTT\n\n{}", blocks('.')),
+        ),
         "srt" | "subrip" => ("application/x-subrip; charset=utf-8", blocks(',')),
-        "js" | "json" => ("application/json; charset=utf-8", json!({ "TrackEvents": c.iter().enumerate().map(|(n, c)| json!({ "Id": (n + 1).to_string(), "Text": c.text, "StartPositionTicks": c.from, "EndPositionTicks": c.to })).collect::<Vec<Value>>() }).to_string()),
+        "js" | "json" => (
+            "application/json; charset=utf-8",
+            json!({
+                "TrackEvents": c.iter().enumerate().map(|(n, c)| json!({
+                    "Id": (n + 1).to_string(),
+                    "Text": c.text,
+                    "StartPositionTicks": c.from,
+                    "EndPositionTicks": c.to,
+                })).collect::<Vec<Value>>(),
+            })
+            .to_string(),
+        ),
         _ => return None,
     })
 }
@@ -128,7 +142,12 @@ mod tests {
     use super::*;
     #[test]
     fn converts() {
-        let c = read("\u{feff}1\r\n00:00:01,500 --> 00:01:02,000\r\nHello\r\n<i>there</i>\r\n\r\n2\r\nbroken --> x\r\n\r\n3\r\n01:00:00,000 --> 01:00:01,000\r\nEnd".as_bytes());
+        let c = read(
+            "\u{feff}1\r\n00:00:01,500 --> \
+            00:01:02,000\r\nHello\r\n<i>there</i>\r\n\r\n2\r\nbroken --> \
+            x\r\n\r\n3\r\n01:00:00,000 --> 01:00:01,000\r\nEnd"
+                .as_bytes(),
+        );
         assert_eq!(
             (c.len(), c[0].from, c[0].text.as_str()),
             (2, 15_000_000, "Hello\n<i>there</i>")

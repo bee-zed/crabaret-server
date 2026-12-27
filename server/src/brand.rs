@@ -18,7 +18,12 @@ pub fn platform() -> &'static str {
     }
 }
 pub fn version() -> serde_json::Value {
-    serde_json::json!({ "Version": env!("CARGO_PKG_VERSION"), "Api": API, "OldestApi": OLDEST_API, "Platform": platform() })
+    serde_json::json!({
+        "Version": env!("CARGO_PKG_VERSION"),
+        "Api": API,
+        "OldestApi": OLDEST_API,
+        "Platform": platform(),
+    })
 }
 /// The Jellyfin release whose behaviour this server follows.
 pub const PROTOCOL_VERSION: &str = "12.4.0";

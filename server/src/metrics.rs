@@ -60,8 +60,17 @@ pub fn report() -> Value {
     let mut h = HOUR.lock().unwrap();
     h.now(minute());
     h.settle();
-    json!({ "sentBytes": h.bytes, "cpuMs": h.cpu, "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),
-        "minutes": h.minutes.iter().map(|m| json!({ "at": m.at * 60_000, "bytes": m.bytes, "requests": m.requests, "cpuMs": m.cpu })).collect::<Vec<_>>() })
+    json!({
+        "sentBytes": h.bytes,
+        "cpuMs": h.cpu,
+        "cores": std::thread::available_parallelism().map_or(1, |n| n.get()),
+        "minutes": h.minutes.iter().map(|m| json!({
+            "at": m.at * 60_000,
+            "bytes": m.bytes,
+            "requests": m.requests,
+            "cpuMs": m.cpu,
+        })).collect::<Vec<_>>(),
+    })
 }
 
 #[cfg(test)]

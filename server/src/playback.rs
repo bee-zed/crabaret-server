@@ -249,7 +249,17 @@ mod tests {
             i.probe.tracks = vec![track("Video", video), track("Audio", sound)];
             i
         };
-        let browser = serde_json::json!({ "DirectPlayProfiles": [{ "Type": "Video", "Container": "mp4,m4v", "VideoCodec": "h264,av1", "AudioCodec": "aac" }, { "Type": "Audio", "Container": "flac" }] });
+        let browser = serde_json::json!({
+            "DirectPlayProfiles": [
+                {
+                    "Type": "Video",
+                    "Container": "mp4,m4v",
+                    "VideoCodec": "h264,av1",
+                    "AudioCodec": "aac",
+                },
+                { "Type": "Audio", "Container": "flac" },
+            ],
+        });
         let why = |i: &Item| in_the_way(i, &browser, None);
         assert_eq!(
             why(&film("mp4", "av1", "eac3")).unwrap(),
@@ -295,8 +305,19 @@ mod tests {
             track("Audio", "aac", true),
             track("Audio", "dts", false),
         ];
-        let browser = serde_json::json!({ "DirectPlayProfiles": [{ "Type": "Video", "Container": "mp4", "VideoCodec": "h264", "AudioCodec": "aac" }],
-            "CodecProfiles": [{ "Type": "VideoAudio", "Conditions": [{ "Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false" }] }] });
+        let browser = serde_json::json!({
+            "DirectPlayProfiles": [
+                { "Type": "Video", "Container": "mp4", "VideoCodec": "h264", "AudioCodec": "aac" },
+            ],
+            "CodecProfiles": [
+                {
+                    "Type": "VideoAudio",
+                    "Conditions": [
+                        { "Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false" },
+                    ],
+                },
+            ],
+        });
         assert_eq!(
             [None, Some(1), Some(2), Some(3)].map(|n| can_play(&i, &browser, n)),
             [false, true, false, false]

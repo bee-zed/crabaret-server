@@ -284,8 +284,41 @@ pub fn open(
         return Err(No::Busy);
     }
     let old = place.replace(Live {
-        ticket: ticket.into(), film: i.id.clone(), token: token.into(), device: device.into(), dir: d.clone(), piece, seconds, count, sound: sound.is_some(), run: 0, from, busy: false, begun: Instant::now(), at: from, until: from, seen: Instant::now(), wrong: None,
-        job: { let mut j = json!({ "name": i.name, "input": i.path, "output": d, "seconds": seconds, "count": count, "pieceSeconds": piece, "fps": if v.fps > 0.0 { v.fps } else { 25.0 }, "width": width, "height": height, "videoBitsPerSecond": bits }); if !audio.is_null() { j["audio"] = audio } j },
+        ticket: ticket.into(),
+        film: i.id.clone(),
+        token: token.into(),
+        device: device.into(),
+        dir: d.clone(),
+        piece,
+        seconds,
+        count,
+        sound: sound.is_some(),
+        run: 0,
+        from,
+        busy: false,
+        begun: Instant::now(),
+        at: from,
+        until: from,
+        seen: Instant::now(),
+        wrong: None,
+        job: {
+            let mut j = json!({
+                "name": i.name,
+                "input": i.path,
+                "output": d,
+                "seconds": seconds,
+                "count": count,
+                "pieceSeconds": piece,
+                "fps": if v.fps > 0.0 { v.fps } else { 25.0 },
+                "width": width,
+                "height": height,
+                "videoBitsPerSecond": bits,
+            });
+            if !audio.is_null() {
+                j["audio"] = audio
+            }
+            j
+        },
     });
     drop(place);
     if let Some(o) = old {

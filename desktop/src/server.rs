@@ -212,7 +212,12 @@ impl Server {
                     .unwrap_or_default()
             };
             if code == Some(PORT_IN_USE) {
-                return Err(format!("Another program already uses port {}.\n\nStop that program, or choose another port in this file:\n{}", r.port, p.data.join("config.json").display()));
+                return Err(format!(
+                    "Another program already uses port {}.\n\nStop that program, or choose \
+                    another port in this file:\n{}",
+                    r.port,
+                    p.data.join("config.json").display()
+                ));
             }
             if !worked || failed >= 5 {
                 return Err(format!(

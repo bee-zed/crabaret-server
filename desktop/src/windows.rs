@@ -232,7 +232,11 @@ fn icon(h: HWND, what: u32, says: Option<&str>) {
 }
 fn how() -> String {
     let p = *STATE.get().unwrap().port.lock().unwrap();
-    format!("Click its icon near the clock to open it, right-click the icon to stop it. Other devices at home open {}", elsewhere(p))
+    format!(
+        "Click its icon near the clock to open it, right-click the icon to stop it. Other \
+        devices at home open {}",
+        elsewhere(p)
+    )
 }
 fn menu(h: HWND) {
     unsafe {

@@ -106,9 +106,25 @@ impl App {
     }
     pub fn task(&self) -> Value {
         let (a, b) = *self.scanned.lock().unwrap();
-        let mut v = json!({ "Name": "Scan Media Library", "State": if self.scanning.load(Ordering::Relaxed) { "Running" } else { "Idle" }, "Id": api::SCAN_TASK, "Triggers": [], "Description": "Looks for new, changed and removed files.", "Category": "Library", "IsHidden": false, "Key": "RefreshLibrary" });
+        let mut v = json!({
+            "Name": "Scan Media Library",
+            "State": if self.scanning.load(Ordering::Relaxed) { "Running" } else { "Idle" },
+            "Id": api::SCAN_TASK,
+            "Triggers": [],
+            "Description": "Looks for new, changed and removed files.",
+            "Category": "Library",
+            "IsHidden": false,
+            "Key": "RefreshLibrary",
+        });
         if b > 0 {
-            v["LastExecutionResult"] = json!({ "StartTimeUtc": iso(a), "EndTimeUtc": iso(b), "Status": "Completed", "Name": "Scan Media Library", "Key": "RefreshLibrary", "Id": api::SCAN_TASK })
+            v["LastExecutionResult"] = json!({
+                "StartTimeUtc": iso(a),
+                "EndTimeUtc": iso(b),
+                "Status": "Completed",
+                "Name": "Scan Media Library",
+                "Key": "RefreshLibrary",
+                "Id": api::SCAN_TASK,
+            })
         }
         v
     }
@@ -231,12 +247,27 @@ impl App {
                 let later = l.later;
                 *self.lib.write().unwrap() = Arc::new(l);
                 if !added.is_empty() || !gone.is_empty() || !updated.is_empty() {
-                    self.tell("LibraryChanged", json!({ "FoldersAddedTo": [], "FoldersRemovedFrom": [], "ItemsAdded": added, "ItemsRemoved": gone, "ItemsUpdated": updated, "CollectionFolders": views, "IsEmpty": false, "Homes": homes }))
+                    self.tell(
+                        "LibraryChanged",
+                        json!({
+                            "FoldersAddedTo": [],
+                            "FoldersRemovedFrom": [],
+                            "ItemsAdded": added,
+                            "ItemsRemoved": gone,
+                            "ItemsUpdated": updated,
+                            "CollectionFolders": views,
+                            "IsEmpty": false,
+                            "Homes": homes,
+                        }),
+                    )
                 }
                 later
             }
             _ => {
-                log("the scan stopped because of a mistake in this program; the earlier library stays");
+                log(
+                    "the scan stopped because of a mistake in this program; the earlier \
+                    library stays",
+                );
                 false
             }
         }
@@ -369,7 +400,10 @@ fn main() {
     let mut c = config::Config::load(&conf_path).unwrap_or_else(|e| fail(4, e));
     c.protect(&conf_path);
     if c.locked.is_some() {
-        log("The saved key for posters and descriptions cannot be decrypted. Enter it again under Libraries.")
+        log(
+            "The saved key for posters and descriptions cannot be decrypted. Enter it again \
+            under Libraries.",
+        )
     }
     c.port = port.unwrap_or(c.port);
     if let Some(a) = address {

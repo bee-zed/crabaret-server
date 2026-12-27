@@ -110,15 +110,28 @@ impl<'a> Door<'a> {
     }
     /// All that a stranger learns
     pub fn welcome(&self) -> Value {
-        json!({ "HasAdministrator": self.store.has_administrator(), "MaySetUp": self.may(What::SetUp).is_ok(), "MaySignUp": self.may(What::SignUp).is_ok() })
+        json!({
+            "HasAdministrator": self.store.has_administrator(),
+            "MaySetUp": self.may(What::SetUp).is_ok(),
+            "MaySignUp": self.may(What::SignUp).is_ok(),
+        })
     }
     pub fn may(&self, what: What) -> Result<(), No> {
         match (what, self.store.has_administrator()) {
             (What::SetUp, true) => Err(No::Refused("This server has an administrator already.")),
-            (What::SetUp, false) if !self.set_up => Err(No::Refused("Create the first user in the Crabaret Server app. Doing it from another device is turned off.")),
-            (What::SignUp, false) => Err(No::Refused("This server is not set up yet, so nobody can sign up.")),
-            (What::SignUp, true) if !self.sign_up => Err(No::Refused("Sign-up is turned off on this server. Ask its administrator for an account.")),
-            (What::SignUp, true) if self.approval && self.store.waiting().len() >= WAITING => Err(No::Refused(FULL)),
+            (What::SetUp, false) if !self.set_up => Err(No::Refused(
+                "Create the first user in the Crabaret Server app. Doing it from another \
+                device is turned off.",
+            )),
+            (What::SignUp, false) => Err(No::Refused(
+                "This server is not set up yet, so nobody can sign up.",
+            )),
+            (What::SignUp, true) if !self.sign_up => Err(No::Refused(
+                "Sign-up is turned off on this server. Ask its administrator for an account.",
+            )),
+            (What::SignUp, true) if self.approval && self.store.waiting().len() >= WAITING => {
+                Err(No::Refused(FULL))
+            }
             _ => Ok(()),
         }
     }

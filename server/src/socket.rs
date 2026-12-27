@@ -66,10 +66,15 @@ pub async fn run(app: Arc<App>, me: Caller, mut s: WebSocket) {
                 let v: Value = serde_json::from_str(&t).unwrap_or_default();
                 app.store.touch(&me.session.token);
                 match v["MessageType"].as_str().unwrap_or("") {
-                    "KeepAlive" => Some(json!({ "MessageType": "KeepAlive", "MessageId": dashed(&random_hex(16)) }).to_string()).map(|t| Message::Text(t.into())),
+                    "KeepAlive" => Some(json!({
+                        "MessageType": "KeepAlive",
+                        "MessageId": dashed(&random_hex(16)),
+                    }).to_string()).map(|t| Message::Text(t.into())),
                     "SessionsStart" if user(&app).is_some_and(|u| u.admin) => { want_sessions = true; user(&app).map(|u| message("Sessions", sessions(&app, &u))) }
                     "SessionsStop" => { want_sessions = false; None }
-                    "ScheduledTasksInfoStart" if user(&app).is_some_and(|u| u.admin) => { want_tasks = true; Some(message("ScheduledTasksInfo", json!([app.task()]))) }
+                    "ScheduledTasksInfoStart" if user(&app).is_some_and(|u| u.admin) => { want_tasks = true; Some(message("ScheduledTasksInfo", json!([
+                        app.task(),
+                    ]))) }
                     "ScheduledTasksInfoStop" => { want_tasks = false; None }
                     _ => None,
                 }

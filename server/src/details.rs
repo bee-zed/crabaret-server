@@ -125,9 +125,19 @@ impl Stop {
     /// In words. The key is never part of them.
     pub fn text(&self) -> String {
         match self {
-            Stop::NoKey => "This server has no key for The Movie Database. Add one in Settings, under Libraries.".into(),
-            Stop::Key => "The Movie Database did not accept the key. Check it in Settings, under Libraries.".into(),
-            Stop::Offline => "The Movie Database could not be reached. Check the server's internet connection.".into(),
+            Stop::NoKey => {
+                "This server has no key for The Movie Database. Add one in Settings, under \
+                Libraries."
+                    .into()
+            }
+            Stop::Key => "The Movie Database did not accept the key. Check it in Settings, under \
+                Libraries."
+                .into(),
+            Stop::Offline => {
+                "The Movie Database could not be reached. Check the server's internet \
+                connection."
+                    .into()
+            }
             Stop::Busy => "The Movie Database is busy. Try again in a minute.".into(),
             Stop::Late => "The Movie Database took too long to answer. Try again.".into(),
             Stop::Disk(e) => format!("The server cannot save this: {e}"),
@@ -451,15 +461,36 @@ pub fn search(app: &App, w: &Wish) -> Result<Vec<Value>, Stop> {
             v
         }
     };
-    Ok(found.iter().take(20).filter_map(|r| {
-        let day = text(&r["release_date"]).or(text(&r["first_air_date"])).and_then(|d| parse_date(&d));
-        let mut o = json!({ "Name": text(&r["title"]).or(text(&r["name"]))?, "ProviderIds": { "Tmdb": r["id"].as_i64()?.to_string() }, "SearchProviderName": "TheMovieDb" });
-        if let Some(d) = day { o["PremiereDate"] = iso(d).into(); o["ProductionYear"] = iso(d)[..4].parse::<i64>().ok().into() }
-        if let Some(x) = text(&r["overview"]) { o["Overview"] = x.into() }
-        // Through this server, so that a viewer's browser asks nothing of anybody else
-        if let Some(p) = r["poster_path"].as_str().and_then(|p| p.strip_prefix('/')).filter(|p| file(p)) { o["ImageUrl"] = format!("/Crabaret/Found/{}-{p}", seal(app, p)).into() }
-        Some(o)
-    }).collect())
+    Ok(found
+        .iter()
+        .take(20)
+        .filter_map(|r| {
+            let day = text(&r["release_date"])
+                .or(text(&r["first_air_date"]))
+                .and_then(|d| parse_date(&d));
+            let mut o = json!({
+                "Name": text(&r["title"]).or(text(&r["name"]))?,
+                "ProviderIds": { "Tmdb": r["id"].as_i64()?.to_string() },
+                "SearchProviderName": "TheMovieDb",
+            });
+            if let Some(d) = day {
+                o["PremiereDate"] = iso(d).into();
+                o["ProductionYear"] = iso(d)[..4].parse::<i64>().ok().into()
+            }
+            if let Some(x) = text(&r["overview"]) {
+                o["Overview"] = x.into()
+            }
+            // Through this server, so that a viewer's browser asks nothing of anybody else
+            if let Some(p) = r["poster_path"]
+                .as_str()
+                .and_then(|p| p.strip_prefix('/'))
+                .filter(|p| file(p))
+            {
+                o["ImageUrl"] = format!("/Crabaret/Found/{}-{p}", seal(app, p)).into()
+            }
+            Some(o)
+        })
+        .collect())
 }
 fn file(p: &str) -> bool {
     p.len() < 100
@@ -825,14 +856,28 @@ mod tests {
     use super::*;
     #[test]
     fn picks_the_right_title() {
-        let v = json!({ "results": [{ "id": 1, "title": "Metropolis", "release_date": "2001-05-26" }, { "id": 2, "title": "Metropolis", "release_date": "1927-02-06" }, { "id": 3, "title": "Metropolis Now", "release_date": "1950-01-01" }] });
+        let v = json!({
+            "results": [
+                { "id": 1, "title": "Metropolis", "release_date": "2001-05-26" },
+                { "id": 2, "title": "Metropolis", "release_date": "1927-02-06" },
+                { "id": 3, "title": "Metropolis Now", "release_date": "1950-01-01" },
+            ],
+        });
         assert_eq!(best(&v, "metropolis", Some(1927)), Some(2));
         assert_eq!(best(&v, "Metropolis", Some(1960)), None);
         assert_eq!(best(&v, "Metropolis", None), Some(1));
         assert_eq!(best(&v, "Something else", None), None);
         assert_eq!(
             best(
-                &json!({ "results": [{ "id": 9, "title": "Agent 327: Operation Barbershop", "release_date": "2017-05-12" }] }),
+                &json!({
+                    "results": [
+                        {
+                            "id": 9,
+                            "title": "Agent 327: Operation Barbershop",
+                            "release_date": "2017-05-12",
+                        },
+                    ],
+                }),
                 "Agent 327 Operation Barbershop",
                 Some(2017)
             ),

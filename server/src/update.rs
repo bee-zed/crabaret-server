@@ -242,9 +242,16 @@ pub fn show(app: &App, problem: Option<Problem>) -> Value {
     );
     let is = newer(&k.version, here);
     json!({
-        "Supported": supported(), "On": app.config().check_updates, "Version": here, "Platform": crate::brand::platform(),
-        "CheckedAt": (k.at > 0).then(|| k.at * 1000), "IsNewer": is, "Newest": is.then_some(&k.version), "Notes": is.then_some(&k.notes),
-        "File": processor().filter(|_| is).and_then(|p| k.files.get(p)), "Problem": problem.map(Problem::text),
+        "Supported": supported(),
+        "On": app.config().check_updates,
+        "Version": here,
+        "Platform": crate::brand::platform(),
+        "CheckedAt": (k.at > 0).then(|| k.at * 1000),
+        "IsNewer": is,
+        "Newest": is.then_some(&k.version),
+        "Notes": is.then_some(&k.notes),
+        "File": processor().filter(|_| is).and_then(|p| k.files.get(p)),
+        "Problem": problem.map(Problem::text),
     })
 }
 pub fn check_by_hand(app: &App) -> Result<Value, String> {
@@ -279,9 +286,25 @@ pub async fn run(app: Arc<App>) {
 mod tests {
     use super::*;
     fn file(change: impl Fn(&mut Value)) -> Option<Known> {
-        let mut v = json!({ "version": "0.4.0", "notes": format!("{OURS}tag/v0.4.0"), "files": {
-            "server-android-arm64": { "name": "crabaret-server-0.4.0-arm64.apk", "url": format!("{OURS}download/v0.4.0/crabaret-server-0.4.0-arm64.apk"), "size": 1000, "sha256": "a".repeat(64), "versionCode": 4 },
-            "server-linux-deb-x86_64": { "name": "c.deb", "url": format!("{OURS}download/v0.4.0/c.deb"), "size": 1000, "sha256": "b".repeat(64) } } });
+        let mut v = json!({
+            "version": "0.4.0",
+            "notes": format!("{OURS}tag/v0.4.0"),
+            "files": {
+                "server-android-arm64": {
+                    "name": "crabaret-server-0.4.0-arm64.apk",
+                    "url": format!("{OURS}download/v0.4.0/crabaret-server-0.4.0-arm64.apk"),
+                    "size": 1000,
+                    "sha256": "a".repeat(64),
+                    "versionCode": 4,
+                },
+                "server-linux-deb-x86_64": {
+                    "name": "c.deb",
+                    "url": format!("{OURS}download/v0.4.0/c.deb"),
+                    "size": 1000,
+                    "sha256": "b".repeat(64),
+                },
+            },
+        });
         change(&mut v);
         read(v.to_string().as_bytes())
     }

@@ -208,11 +208,35 @@ impl Store {
             Ok(v)
         };
         let (server_id, picture_key) = (own("server_id")?, own("picture_key")?);
-        let users = db.prepare("select id,name,hash,admin,config,last_login,display,email,folders,waiting from users").map_err(e)?
-            .query_map([], |r| Ok(User { id: r.get(0)?, username: r.get(1)?, name: r.get::<_, Option<String>>(6)?.map_or_else(|| r.get(1), Ok)?, email: r.get::<_, Option<String>>(7)?.unwrap_or_default(), hash: r.get(2)?, admin: r.get(3)?, config: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(), last_login: r.get(5)?,
-                // Something unreadable means no folder, never all
-                folders: r.get::<_, Option<String>>(8)?.map(|t| serde_json::from_str(&t).unwrap_or_default()), waiting: r.get::<_, Option<i64>>(9)?.unwrap_or(0) }))
-            .map_err(e)?.filter_map(Result::ok).map(|u| (u.id.clone(), u)).collect();
+        let users = db
+            .prepare(
+                "select id,name,hash,admin,config,last_login,display,email,folders,waiting from \
+            users",
+            )
+            .map_err(e)?
+            .query_map([], |r| {
+                Ok(User {
+                    id: r.get(0)?,
+                    username: r.get(1)?,
+                    name: r
+                        .get::<_, Option<String>>(6)?
+                        .map_or_else(|| r.get(1), Ok)?,
+                    email: r.get::<_, Option<String>>(7)?.unwrap_or_default(),
+                    hash: r.get(2)?,
+                    admin: r.get(3)?,
+                    config: serde_json::from_str(&r.get::<_, String>(4)?).unwrap_or_default(),
+                    last_login: r.get(5)?,
+                    // Something unreadable means no folder, never all
+                    folders: r
+                        .get::<_, Option<String>>(8)?
+                        .map(|t| serde_json::from_str(&t).unwrap_or_default()),
+                    waiting: r.get::<_, Option<i64>>(9)?.unwrap_or(0),
+                })
+            })
+            .map_err(e)?
+            .filter_map(Result::ok)
+            .map(|u| (u.id.clone(), u))
+            .collect();
         let sessions = db
             .prepare("select token,user,device,device_id,client,version,created,seen from sessions")
             .map_err(e)?
@@ -329,7 +353,9 @@ impl Store {
             .ok_or("There is no such user.")?;
         let mut u = old.clone();
         f(&mut u, m.values().filter(|u| u.admin).count())?;
-        self.db.lock().unwrap().execute("update users set name=?2,hash=?3,admin=?4,config=?5,last_login=?6,display=?7,email=?8,folders=?9,waiting=?10 where id=?1",
+        self.db.lock().unwrap().execute("update users set \
+            name=?2,hash=?3,admin=?4,config=?5,last_login=?6,display=?7,email=?8,folders=?9,waiting=?10 \
+            where id=?1",
             params![u.id, u.username, u.hash, u.admin, u.config.to_string(), u.last_login, u.name, u.email, written(&u.folders), u.waiting]).map_err(refused)?;
         let new = (u.admin, &u.folders) != (old.admin, &old.folders);
         m.insert(u.id.clone(), u.clone());
@@ -417,8 +443,29 @@ impl Store {
             waiting: if most_waiting.is_some() { now() } else { 0 },
         };
         // The database decides, as another program (--add-user) may be writing to it too
-        let n = self.db.lock().unwrap().execute("insert into users(id,name,hash,admin,config,last_login,display,email,folders,waiting) select ?1,?2,?3,?4,?5,0,?6,?7,?9,?10 where not ?8 or not exists(select 1 from users where admin<>0)",
-            params![u.id, u.username, u.hash, u.admin, u.config.to_string(), u.name, u.email, first, written(&u.folders), u.waiting]).map_err(refused)?;
+        let n = self
+            .db
+            .lock()
+            .unwrap()
+            .execute(
+                "insert into \
+            users(id,name,hash,admin,config,last_login,display,email,folders,waiting) select \
+            ?1,?2,?3,?4,?5,0,?6,?7,?9,?10 where not ?8 or not exists(select 1 from users \
+            where admin<>0)",
+                params![
+                    u.id,
+                    u.username,
+                    u.hash,
+                    u.admin,
+                    u.config.to_string(),
+                    u.name,
+                    u.email,
+                    first,
+                    written(&u.folders),
+                    u.waiting
+                ],
+            )
+            .map_err(refused)?;
         if n == 0 {
             return Ok(None);
         }
@@ -475,7 +522,11 @@ impl Store {
             || n.chars().count() > 40
             || !n.chars().all(|c| c.is_alphanumeric() || "._-".contains(c))
         {
-            return Err("A username has up to 40 letters, digits, dots, dashes or underscores, without spaces.".into());
+            return Err(
+                "A username has up to 40 letters, digits, dots, dashes or underscores, \
+                without spaces."
+                    .into(),
+            );
         }
         if self
             .sorted(|_| true)
@@ -551,7 +602,11 @@ impl Store {
             "insert or replace into known values(?1,?2,?3)",
             params![s.user, md5_hex(device_id), t],
         );
-        self.run("delete from known where user=?1 and device not in (select device from known where user=?1 order by at desc limit 50)", [&s.user]);
+        self.run(
+            "delete from known where user=?1 and device not in (select device from known \
+            where user=?1 order by at desc limit 50)",
+            [&s.user],
+        );
         self.sessions
             .write()
             .unwrap()
@@ -582,7 +637,17 @@ impl Store {
                     .user(&s.user)
                     .is_some_and(|u| u.username.to_lowercase() == username.trim().to_lowercase())
         });
-        self.db.lock().unwrap().query_row("select exists(select 1 from known k join users u on u.id=k.user where k.device=?1 and u.name=?2)", [&md5_hex(device_id), username.trim()], |r| r.get(0)).unwrap_or(false) || old
+        self.db
+            .lock()
+            .unwrap()
+            .query_row(
+                "select exists(select 1 from known k join users u on u.id=k.user where \
+            k.device=?1 and u.name=?2)",
+                [&md5_hex(device_id), username.trim()],
+                |r| r.get(0),
+            )
+            .unwrap_or(false)
+            || old
     }
     /// Everything that hangs on it ends too: tickets, films that are being sent, live connections
     pub fn sign_out(&self, token: &str) {
@@ -679,7 +744,12 @@ impl Store {
         if v.len() > PREF {
             return false;
         }
-        let others = self.db.lock().unwrap().query_row("select count(*), coalesce(sum(length(cast(value as blob))), 0) from prefs where key>=?1||':' and key<?1||';' and key<>?2", [user, key], |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?)));
+        let others = self.db.lock().unwrap().query_row(
+            "select count(*), coalesce(sum(length(cast(value as blob))), 0) from prefs where \
+            key>=?1||':' and key<?1||';' and key<>?2",
+            [user, key],
+            |r| Ok((r.get::<_, usize>(0)?, r.get::<_, usize>(1)?)),
+        );
         if !others.is_ok_and(|(n, bytes)| n < PREFS && bytes + v.len() <= PREFS_BYTES) {
             return false;
         }
@@ -924,7 +994,12 @@ mod tests {
         let d = std::env::temp_dir().join(format!("store-{}", random_hex(4)));
         std::fs::create_dir_all(&d).unwrap();
         let db = Connection::open(d.join("server.db")).unwrap();
-        db.execute_batch("create table users(id text primary key, name text not null collate nocase unique, hash text not null, admin int not null, config text not null, last_login int not null);").unwrap();
+        db.execute_batch(
+            "create table users(id text primary key, name text not null collate nocase \
+            unique, hash text not null, admin int not null, config text not null, last_login \
+            int not null);",
+        )
+        .unwrap();
         db.execute(
             "insert into users values('1','Old Name',?1,1,'null',7)",
             [hash("pw").unwrap()],

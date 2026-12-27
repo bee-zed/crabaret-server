@@ -170,10 +170,23 @@ pub fn run(p: &Places, silent: bool) -> Result<(), String> {
         let shown = std::cell::Cell::new(false);
         // Ctrl+C reaches the media server too, which then ends by itself
         return server.run(p, terminal(), &|r| {
-            if shown.replace(true) || silent { return }
-            eprintln!("\n{NAME} is running. Stop it with Ctrl+C.\nOn this computer:   {}\nOther devices:      {}\n", r.address(), elsewhere(r.port));
-            if screen() { open(&r.address()) }
-            else { eprintln!("Without a screen, stop it and create the first user with: crabaret-server --add-user <username>\n") }
+            if shown.replace(true) || silent {
+                return;
+            }
+            eprintln!(
+                "\n{NAME} is running. Stop it with Ctrl+C.\nOn this computer:   {}\nOther \
+                devices:      {}\n",
+                r.address(),
+                elsewhere(r.port)
+            );
+            if screen() {
+                open(&r.address())
+            } else {
+                eprintln!(
+                    "Without a screen, stop it and create the first user with: crabaret-server \
+                --add-user <username>\n"
+                )
+            }
         });
     }
     // The window belongs to this thread and the server to another
@@ -197,9 +210,19 @@ pub fn run(p: &Places, silent: bool) -> Result<(), String> {
         if let Ok((mut address, port)) = hear.recv() {
             open(&address);
             loop {
-                let text = format!("Crabaret Server is running while this window is open. You can minimise it.\n\nOther devices at home open {} in a browser.", elsewhere(port));
+                let text = format!(
+                    "Crabaret Server is running while this window is open. You can minimise \
+                    it.\n\nOther devices at home open {} in a browser.",
+                    elsewhere(port)
+                );
                 let Some(mut c) = window(&text) else {
-                    quiet(Command::new("notify-send").args([NAME, "The server is running. To stop it, right-click it in the list of apps, or run it with --stop."])).status().ok();
+                    quiet(Command::new("notify-send").args([
+                        NAME,
+                        "The server is running. To stop it, right-click it in the list of \
+                        apps, or run it with --stop.",
+                    ]))
+                    .status()
+                    .ok();
                     break;
                 };
                 if window_now.swap(c.id(), Ordering::SeqCst) == 1 {

@@ -233,7 +233,11 @@ impl Library {
     /// What the owner should know about the last scan
     pub fn told(&self) -> Vec<String> {
         let left = |p: &PathBuf| {
-            format!("{} (left alone, because the server stopped twice while reading it; scan again to try once more)", p.display())
+            format!(
+                "{} (left alone, because the server stopped twice while reading it; scan \
+                again to try once more)",
+                p.display()
+            )
         };
         let mut v: Vec<_> = self.left.iter().filter(|_| !self.later).map(left).collect();
         v.sort();
@@ -804,7 +808,17 @@ impl<'a> Scan<'a> {
             log(format!(
                 "from now on {p} is left alone: the server stopped twice while reading it"
             ));
-            store.note("FileSkipped", &format!("{} is left alone: the server stopped twice while reading it. Scan again to try once more.", file(Path::new(&p))), &p, crate::api::NOBODY, "Warning");
+            store.note(
+                "FileSkipped",
+                &format!(
+                    "{} is left alone: the server stopped twice while reading it. Scan again to \
+                try once more.",
+                    file(Path::new(&p))
+                ),
+                &p,
+                crate::api::NOBODY,
+                "Warning",
+            );
         }
         let s = Self {
             old: store.probes(),
@@ -1501,7 +1515,19 @@ mod tests {
         dies();
         // Its real state now, as a scan sees it: listed without details, and the owner is told
         let m = fs::metadata(&film).unwrap();
-        store.set_meta("hard", Some(&serde_json::json!({ film.display().to_string(): [format!("{}:{}", env!("CARGO_PKG_VERSION"), stamp(&m)), 2, now()] }).to_string()));
+        store.set_meta(
+            "hard",
+            Some(
+                &serde_json::json!({
+                    film.display().to_string(): [
+                        format!("{}:{}", env!("CARGO_PKG_VERSION"), stamp(&m)),
+                        2,
+                        now(),
+                    ],
+                })
+                .to_string(),
+            ),
+        );
         store.reading.end();
         let l = scan(&libs, &store, false, &|| false).unwrap();
         assert_eq!(

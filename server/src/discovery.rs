@@ -41,7 +41,18 @@ pub async fn run(app: Arc<App>) {
             let c = app.config();
             (c.server_name.clone(), c.port)
         };
-        let _ = s.send_to(json!({ "Address": format!("http://{}", SocketAddr::new(ip, port)), "Id": app.store.server_id, "Name": name }).to_string().as_bytes(), from).await;
+        let _ = s
+            .send_to(
+                json!({
+                    "Address": format!("http://{}", SocketAddr::new(ip, port)),
+                    "Id": app.store.server_id,
+                    "Name": name,
+                })
+                .to_string()
+                .as_bytes(),
+                from,
+            )
+            .await;
     }
 }
 /// The address of this device as seen by `to`
