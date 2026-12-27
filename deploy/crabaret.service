@@ -1,0 +1,12 @@
+# For one person's own systemd: ~/.config/systemd/user/crabaret.service
+[Unit]
+Description=Crabaret media server
+
+[Service]
+ExecStart=/usr/local/bin/media-server --data %h/.local/share/crabaret --web /usr/local/share/crabaret/web
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

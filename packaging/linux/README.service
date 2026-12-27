@@ -1,0 +1,17 @@
+Crabaret Server
+
+For yourself: open "Crabaret Server" in your list of apps. It runs while its window is open.
+
+For the whole computer, also when nobody is signed in:
+  sudo crabaret-server --add-user anna          (asks for a password)
+  sudo systemctl enable --now crabaret-server
+Then open http://localhost:16192. Stop it for good: sudo systemctl disable --now crabaret-server
+
+The service runs as its own user, crabaret-server, and can read only what everybody on this computer may read.
+Films in your home folder are usually closed to it. Give it the right to read them, for example:
+  sudo setfacl -m u:crabaret-server:x /home/anna
+  sudo setfacl -R -m u:crabaret-server:rX -m d:u:crabaret-server:rX /home/anna/Videos
+
+Settings and users of the service: /var/lib/crabaret-server
+Your own, from the app: ~/.local/share/crabaret
+Both stay when the package is removed. "apt purge" deletes those of the service.

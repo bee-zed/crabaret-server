@@ -1,0 +1,118 @@
+# Builds and tests the packages for computers. The release itself is made in the repository crabaret, with the same scripts. Started by hand, or by pushing to the branch "desktop-ci". Publishes nothing.
+name: Desktop packages
+on:
+  workflow_dispatch:
+  push:
+    branches: [desktop-ci]
+permissions:
+  contents: read
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_INCREMENTAL: 0
+defaults:
+  run:
+    shell: bash
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - id: at
+        run: grep -E '^WEB_' packaging/tools.env >> "$GITHUB_OUTPUT"
+      - id: kept
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: web.tgz
+          key: webtgz-${{ steps.at.outputs.WEB_COMMIT }}-${{ hashFiles('scripts/web-files.sh') }}
+      - if: steps.kept.outputs.cache-hit != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24 }
+      - if: steps.kept.outputs.cache-hit != 'true'
+        env:
+          REPO: ${{ steps.at.outputs.WEB_REPO }}
+          COMMIT: ${{ steps.at.outputs.WEB_COMMIT }}
+        run: |
+          mkdir ../src && cd ../src && git init -q && git fetch -q --depth 1 "https://github.com/$REPO" "$COMMIT" && git checkout -q FETCH_HEAD
+          JELLYFIN_VERSION=$COMMIT "$GITHUB_WORKSPACE/packaging/ci.sh" web . "$GITHUB_WORKSPACE/web.tgz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: web, path: web.tgz, retention-days: 3, compression-level: 0 }
+
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, os: ubuntu-24.04 }
+          - { arch: aarch64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: linux-${{ matrix.arch }}-${{ hashFiles('Cargo.lock', 'packaging/tools.env') }}
+      - run: packaging/ci.sh programs ${{ matrix.arch }} out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: "programs-${{ matrix.arch }}", path: out, retention-days: 3 }
+
+  linux-packages:
+    needs: [web, linux]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: in }
+      - run: packaging/ci.sh packages in/web/web.tgz in out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: linux, path: out, retention-days: 7, compression-level: 0 }
+      - run: packaging/ci.sh try x86_64 out pictures
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: picture-linux, path: pictures, retention-days: 3, if-no-files-found: ignore }
+
+  linux-arm-try:
+    needs: linux-packages
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: linux, path: out }
+      - run: packaging/ci.sh try aarch64 out
+
+  windows:
+    needs: web
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock', 'packaging/tools.env') }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: web }
+      - shell: pwsh
+        run: ./packaging/windows/ci.ps1 web.tgz out pictures
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: windows, path: out, retention-days: 7, compression-level: 0 }
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: pictures-windows, path: pictures, retention-days: 3, if-no-files-found: ignore }

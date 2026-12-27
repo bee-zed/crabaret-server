@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Crabaret Server
+Comment=Share your films and series with your devices at home
+Exec=crabaret-server
+Icon=crabaret-server
+Terminal=false
+Categories=AudioVideo;Video;
+Keywords=media;films;series;jellyfin;
+Actions=stop;
+
+[Desktop Action stop]
+Name=Stop the server
+Exec=crabaret-server --stop

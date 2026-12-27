@@ -1,0 +1,559 @@
+//! Reads what a player needs to know from the header of an MP4 or MKV file, and the length of some others. No FFmpeg.
+use serde::{Deserialize, Serialize};
+use std::fs::File;
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    /// "Video", "Audio" or "Subtitle"
+    pub kind: String,
+    pub codec: String,
+    pub lang: Option<String>,
+    pub title: Option<String>,
+    pub default: bool,
+    pub forced: bool,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub channels: u32,
+    pub rate: u32,
+    pub profile: Option<String>,
+    pub level: u32,
+    pub bit_depth: u32,
+    /// The track's own number inside the file
+    #[serde(default)]
+    pub number: u64,
+}
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Probe {
+    pub container: String,
+    pub seconds: f64,
+    pub tracks: Vec<Track>,
+    /// All pieces together, for a film cut into pieces; otherwise 0
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub chapters: Vec<Chapter>,
+}
+/// `at` is in ticks (100 ns)
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Chapter { pub at: i64, pub name: String }
+
+/// Never fails: a file that cannot be read still gets its container from the extension.
+pub fn probe(path: &Path) -> Probe {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let read = || -> Option<Probe> {
+        let mut f = File::open(path).ok()?;
+        let mut head = [0u8; 12];
+        f.read_exact(&mut head).ok()?;
+        f.seek(SeekFrom::Start(0)).ok()?;
+        if &head[4..8] == b"ftyp" {
+            mp4(&mut f)
+        } else if head[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
+            mkv(&mut f)
+        } else {
+            // Of these only the length
+            let seconds = if &head[..4] == b"RIFF" && &head[8..] == b"AVI " { crate::length::avi(&mut f) } else if matches!(ext.as_str(), "ts" | "m2ts" | "mts") { crate::length::ts(&mut f) } else { None };
+            seconds.map(|seconds| Probe { seconds, ..Default::default() })
+        }
+    };
+    let mut p = read().unwrap_or_default();
+    order(&mut p);
+    p.container = match ext.as_str() {
+        "m4v" => "mp4".into(),
+        // The names players know these by
+        "mts" => "m2ts".into(),
+        "divx" => "avi".into(),
+        "" => "unknown".into(),
+        e => e.into(),
+    };
+    p
+}
+
+/// Chapters in the order of the film, each with a name
+fn order(p: &mut Probe) {
+    let end = (p.seconds * crate::util::TICKS as f64) as i64;
+    let c = &mut p.chapters;
+    c.retain(|c| c.at >= 0 && (end <= 0 || c.at < end));
+    c.sort_by_key(|c| c.at);
+    c.dedup_by_key(|c| c.at);
+    c.truncate(1000);
+    for (n, c) in c.iter_mut().enumerate() {
+        c.name = c.name.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
+        if c.name.is_empty() { c.name = format!("Chapter {}", n + 1) }
+    }
+}
+pub fn be(b: &[u8]) -> u64 {
+    b.iter().fold(0, |a, x| a << 8 | *x as u64)
+}
+fn lang(s: &str) -> Option<String> {
+    let s = s.trim_matches('\0');
+    (!s.is_empty() && s != "und").then(|| s.to_string())
+}
+
+// ---- MP4 ----
+// Files are written by strangers, so what one may ask for is limited: far above any real film, and little enough for a phone.
+const MOOV: u64 = 64 << 20;
+const HEADERS: u64 = 16 << 20;
+const TRACKS: usize = 200;
+const BOXES: usize = 10_000;
+const ELEMENTS: usize = 500_000;
+/// (type, body) of each box in a buffer
+pub fn boxes(mut b: &[u8]) -> Vec<(&[u8], &[u8])> {
+    let mut out = vec![];
+    while b.len() >= 8 && out.len() < BOXES {
+        let (mut size, mut h) = (be(&b[..4]) as usize, 8);
+        if size == 1 && b.len() >= 16 {
+            size = be(&b[8..16]) as usize;
+            h = 16;
+        } else if size == 0 {
+            size = b.len();
+        }
+        if size < h || size > b.len() {
+            break;
+        }
+        out.push((&b[4..8], &b[h..size]));
+        b = &b[size..];
+    }
+    out
+}
+pub fn find<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> {
+    path.iter().try_fold(b, |b, t| boxes(b).into_iter().find(|x| x.0 == *t).map(|x| x.1))
+}
+/// The part of an MP4 file that describes the tracks
+pub fn moov(f: &mut File) -> Option<Vec<u8>> {
+    let len = f.metadata().ok()?.len();
+    let mut pos = 0;
+    for _ in 0..BOXES * 10 {
+        if pos + 8 > len {
+            return None;
+        }
+        f.seek(SeekFrom::Start(pos)).ok()?;
+        let mut h = [0u8; 16];
+        let n = f.read(&mut h).ok()?;
+        let (mut size, mut hl) = (be(&h[..4]), 8);
+        if size == 1 && n == 16 {
+            size = be(&h[8..16]);
+            hl = 16;
+        } else if size == 0 {
+            size = len - pos;
+        }
+        if size < hl {
+            return None;
+        }
+        if &h[4..8] == b"moov" {
+            if size > MOOV || pos.checked_add(size)? > len {
+                return None;
+            }
+            let mut b = vec![0; (size - hl) as usize];
+            f.seek(SeekFrom::Start(pos + hl)).ok()?;
+            f.read_exact(&mut b).ok()?;
+            return Some(b);
+        }
+        pos = pos.checked_add(size)?;
+    }
+    None
+}
+/// time scale, length, where the fields after them start. Version 0 has 32-bit times, version 1 has 64-bit ones.
+pub fn timing(b: &[u8]) -> Option<(u64, u64, usize)> {
+    if *b.first()? == 1 {
+        Some((be(b.get(20..24)?), be(b.get(24..32)?), 32))
+    } else {
+        Some((be(b.get(12..16)?), be(b.get(16..20)?), 20))
+    }
+}
+pub fn mp4_number(trak: &[u8]) -> u64 {
+    find(trak, &[b"tkhd"]).and_then(|h| if h.first() == Some(&1) { h.get(20..24) } else { h.get(12..16) }).map_or(0, be)
+}
+fn mp4(f: &mut File) -> Option<Probe> {
+    let moov = moov(f)?;
+    let mut p = Probe::default();
+    if let Some((scale, dur, _)) = find(&moov, &[b"mvhd"]).and_then(timing) {
+        p.seconds = dur as f64 / scale.max(1) as f64;
+    }
+    let traks: Vec<_> = boxes(&moov).into_iter().filter(|b| b.0 == b"trak").map(|b| b.1).take(TRACKS).collect();
+    // Chapter names are stored like subtitles; the other tracks point at them
+    let chapters: Vec<u64> = traks.iter().filter_map(|t| find(t, &[b"tref", b"chap"])).flat_map(|b| b.chunks_exact(4).map(be)).collect();
+    // Two ways to keep chapters: as a track of text, or as a list
+    let words = |t: &[u8]| find(t, &[b"mdia", b"hdlr"]).is_some_and(|h| matches!(h.get(8..12), Some(b"text" | b"sbtl")));
+    p.chapters = traks.iter().find(|t| chapters.contains(&mp4_number(t)) && words(t)).and_then(|t| crate::embedded::mp4_track(f, t, find(&moov, &[b"mvhd"]).and_then(timing)?.0.max(1), &mut (4 << 20)))
+        .map(|c| c.into_iter().map(|c| Chapter { at: c.from, name: c.text }).collect::<Vec<_>>()).filter(|c| !c.is_empty())
+        .or_else(|| find(&moov, &[b"udta", b"chpl"]).map(chpl)).unwrap_or_default();
+    for trak in traks {
+        if let Some(t) = mp4_track(trak).filter(|t| t.kind != "Subtitle" || !chapters.contains(&t.number)) {
+            p.tracks.push(t);
+        }
+    }
+    Some(p)
+}
+/// Nero's list: a time and a name each
+fn chpl(b: &[u8]) -> Vec<Chapter> {
+    let mut b = b.get(if b.first() == Some(&0) { 4 } else { 8 }..).unwrap_or(&[]);
+    let n = b.first().copied().unwrap_or(0);
+    b = b.get(1..).unwrap_or(&[]);
+    let mut out = vec![];
+    for _ in 0..n {
+        let Some(name) = b.get(8).and_then(|l| b.get(9..9 + *l as usize)) else { break };
+        out.push(Chapter { at: be(&b[..8]) as i64, name: String::from_utf8_lossy(name).into_owned() });
+        b = &b[9 + name.len()..];
+    }
+    out
+}
+fn mp4_track(trak: &[u8]) -> Option<Track> {
+    let mdia = find(trak, &[b"mdia"])?;
+    let kind = match find(mdia, &[b"hdlr"])?.get(8..12)? {
+        b"vide" => "Video",
+        b"soun" => "Audio",
+        b"sbtl" | b"text" | b"subt" => "Subtitle",
+        _ => return None,
+    };
+    let mut t = Track { kind: kind.into(), default: true, number: mp4_number(trak), ..Default::default() };
+    if let Some(h) = find(trak, &[b"tkhd"]) {
+        t.default = h.get(3).is_some_and(|x| x & 1 == 1);
+    }
+    let (scale, dur, at) = find(mdia, &[b"mdhd"]).and_then(timing)?;
+    if let Some(l) = find(mdia, &[b"mdhd"])?.get(at..at + 2) {
+        let l = be(l) as u16;
+        let s: String = [10, 5, 0].iter().map(|s| ((l >> s & 31) as u8 + 0x60) as char).collect();
+        t.lang = lang(&s);
+    }
+    let stbl = find(mdia, &[b"minf", b"stbl"])?;
+    let (kind4, e) = *boxes(find(stbl, &[b"stsd"])?.get(8..)?).first()?;
+    t.codec = match kind4 {
+        b"avc1" | b"avc3" => "h264",
+        b"hvc1" | b"hev1" | b"dvh1" | b"dvhe" => "hevc",
+        b"av01" => "av1",
+        b"vp09" => "vp9",
+        b"vp08" => "vp8",
+        b"mp4v" => "mpeg4",
+        b"mp4a" => "aac",
+        b"ac-3" => "ac3",
+        b"ec-3" => "eac3",
+        b"Opus" => "opus",
+        b"fLaC" => "flac",
+        b"alac" => "alac",
+        b".mp3" => "mp3",
+        b"tx3g" => "mov_text",
+        b"dtsc" | b"dtsh" | b"dtsl" => "dts",
+        _ => "unknown",
+    }
+    .into();
+    if t.kind == "Video" {
+        t.width = be(e.get(24..26)?) as u32;
+        t.height = be(e.get(26..28)?) as u32;
+        let sub = boxes(e.get(78..).unwrap_or(&[]));
+        if let Some((_, c)) = sub.iter().find(|x| x.0 == b"avcC") {
+            avc(c, &mut t);
+        }
+        if let Some((_, c)) = sub.iter().find(|x| x.0 == b"hvcC") {
+            hevc(c, &mut t);
+        }
+        if let Some(s) = find(stbl, &[b"stts"]) {
+            let n: u64 = s.get(8..).unwrap_or(&[]).chunks_exact(8).map(|c| be(&c[..4])).sum();
+            if dur > 0 {
+                t.fps = (n as f64 * scale as f64 / dur as f64 * 1000.0).round() / 1000.0;
+            }
+        }
+    } else if t.kind == "Audio" {
+        t.channels = be(e.get(16..18)?) as u32;
+        t.rate = be(e.get(24..26)?) as u32;
+        if kind4 == b"mp4a" {
+            // object type 0x6B and 0x69 inside esds mean MP3
+            if let Some((_, d)) = boxes(e.get(28..).unwrap_or(&[])).iter().find(|x| x.0 == b"esds") {
+                if let Some(i) = d.iter().position(|x| *x == 4) {
+                    let mut j = i + 1;
+                    while d.get(j).is_some_and(|x| *x == 0x80) {
+                        j += 1;
+                    }
+                    if matches!(d.get(j + 1), Some(0x6B | 0x69)) {
+                        t.codec = "mp3".into();
+                    }
+                }
+            }
+        }
+    }
+    Some(t)
+}
+fn avc(c: &[u8], t: &mut Track) {
+    if c.len() < 4 {
+        return;
+    }
+    t.level = c[3] as u32;
+    t.bit_depth = 8;
+    let name = match (c[1], c[2] & 0x40 != 0) {
+        (66, true) => "Constrained Baseline",
+        (66, _) => "Baseline",
+        (77, _) => "Main",
+        (88, _) => "Extended",
+        (100, _) => "High",
+        (110, _) => "High 10",
+        (122, _) => "High 4:2:2",
+        (244, _) => "High 4:4:4",
+        _ => return,
+    };
+    if c[1] == 110 {
+        t.bit_depth = 10;
+    }
+    t.profile = Some(name.into());
+}
+fn hevc(c: &[u8], t: &mut Track) {
+    if c.len() < 18 {
+        return;
+    }
+    t.profile = match c[1] & 31 {
+        1 => Some("Main".into()),
+        2 => Some("Main 10".into()),
+        _ => None,
+    };
+    t.level = c[12] as u32;
+    t.bit_depth = (c[17] & 7) as u32 + 8;
+}
+
+// ---- MKV and WebM ----
+/// id, body start, body length (None = not stated, as live recordings do)
+fn ebml_head(f: &mut File) -> Option<(u32, Option<u64>)> {
+    let mut b = [0u8; 8];
+    f.read_exact(&mut b[..1]).ok()?;
+    let n = b[0].leading_zeros() as usize + 1;
+    if n > 4 {
+        return None;
+    }
+    f.read_exact(&mut b[1..n]).ok()?;
+    let id = be(&b[..n]) as u32;
+    f.read_exact(&mut b[..1]).ok()?;
+    let n = b[0].leading_zeros() as usize + 1;
+    if n > 8 {
+        return None;
+    }
+    f.read_exact(&mut b[1..n]).ok()?;
+    let raw = be(&b[..n]);
+    let mask = (1u64 << (7 * n)) - 1;
+    Some((id, (raw & mask != mask).then_some(raw & mask)))
+}
+/// A number of one to eight bytes and how many bytes it took. None inside = not stated.
+pub fn vint(b: &[u8]) -> Option<(Option<u64>, usize)> {
+    let n = b.first()?.leading_zeros() as usize + 1;
+    if n > 8 {
+        return None;
+    }
+    let (raw, mask) = (be(b.get(..n)?), (1u64 << (7 * n)) - 1);
+    Some(((raw & mask != mask).then_some(raw & mask), n))
+}
+pub fn is_mkv(p: &Path) -> bool {
+    let mut b = [0u8; 4];
+    File::open(p).and_then(|mut f| f.read_exact(&mut b)).is_ok() && b == [0x1A, 0x45, 0xDF, 0xA3]
+}
+pub fn ebml(mut b: &[u8]) -> Vec<(u32, &[u8])> {
+    let mut out = vec![];
+    while !b.is_empty() && out.len() < ELEMENTS {
+        let n = b[0].leading_zeros() as usize + 1;
+        if n > 4 || b.len() <= n {
+            break;
+        }
+        let id = be(&b[..n]) as u32;
+        let m = b[n].leading_zeros() as usize + 1;
+        if m > 8 || b.len() < n + m {
+            break;
+        }
+        let size = (be(&b[n..n + m]) & ((1u64 << (7 * m)) - 1)) as usize;
+        let Some(body) = b.get(n + m..(n + m).saturating_add(size)) else { break };
+        out.push((id, body));
+        b = &b[n + m + size..];
+    }
+    out
+}
+fn float(b: &[u8]) -> f64 {
+    match b.len() {
+        4 => f32::from_bits(be(b) as u32) as f64,
+        8 => f64::from_bits(be(b)),
+        _ => 0.0,
+    }
+}
+fn mkv(f: &mut File) -> Option<Probe> {
+    let len = f.metadata().ok()?.len();
+    let (_, n) = ebml_head(f)?;
+    f.seek(SeekFrom::Current(n? as i64)).ok()?;
+    let (id, _) = ebml_head(f)?;
+    if id != 0x1853_8067 {
+        return None;
+    }
+    let (mut p, mut info, mut tracks) = (Probe::default(), false, false);
+    // The chapters often come after the film itself; the list at the front says where
+    let start = f.stream_position().ok()?;
+    let (mut far, mut named) = (None, false);
+    let mut left = 3 * HEADERS;
+    for _ in 0..100_000 {
+        if info && tracks || f.stream_position().ok()? >= len { break }
+        let Some((id, size)) = ebml_head(f) else { break };
+        let Some(size) = size else { break };
+        if matches!(id, 0x1549_A966 | 0x1654_AE6B | CHAPTERS | 0x114D_9B74) && size <= HEADERS && size <= len && size <= left {
+            left -= size;
+            let mut b = vec![0; size as usize];
+            f.read_exact(&mut b).ok()?;
+            if id == 0x1549_A966 {
+                let e = ebml(&b);
+                let scale = e.iter().find(|x| x.0 == 0x2AD7B1).map_or(1_000_000, |x| be(x.1));
+                p.seconds = e.iter().find(|x| x.0 == 0x4489).map_or(0.0, |x| float(x.1)) * scale as f64 / 1e9;
+                info = true;
+            } else if id == CHAPTERS {
+                p.chapters = mkv_chapters(&b);
+                named = true;
+            } else if id == 0x114D_9B74 {
+                far = ebml(&b).into_iter().filter(|x| x.0 == 0x4DBB).map(|x| ebml(x.1)).find(|s| s.iter().any(|x| x.0 == 0x53AB && be(x.1) == CHAPTERS as u64)).and_then(|s| s.iter().find(|x| x.0 == 0x53AC).map(|x| be(x.1))).or(far);
+            } else {
+                p.tracks = ebml(&b).into_iter().filter(|x| x.0 == 0xAE).filter_map(|x| mkv_track(x.1)).take(TRACKS).collect();
+                tracks = true;
+            }
+        } else {
+            f.seek(SeekFrom::Current(i64::try_from(size).ok()?)).ok()?;
+        }
+    }
+    if let Some(at) = far.filter(|_| tracks && !named).and_then(|n| start.checked_add(n)) {
+        // A film without readable chapters is still a film
+        p.chapters = (|| {
+            f.seek(SeekFrom::Start(at)).ok()?;
+            let (id, size) = ebml_head(f)?;
+            let size = size.filter(|s| id == CHAPTERS && *s < 16 << 20 && *s <= len)?;
+            let mut b = vec![0; size as usize];
+            f.read_exact(&mut b).ok()?;
+            Some(mkv_chapters(&b))
+        })().unwrap_or_default();
+    }
+    tracks.then_some(p)
+}
+const CHAPTERS: u32 = 0x1043_A770;
+/// One of the lists a file may hold: the one it marks as the usual one, or else the first. Hidden chapters stay hidden.
+fn mkv_chapters(b: &[u8]) -> Vec<Chapter> {
+    let on = |e: &[(u32, &[u8])], id| e.iter().any(|x| x.0 == id && be(x.1) == 1);
+    let all: Vec<_> = ebml(b).into_iter().filter(|x| x.0 == 0x45B9).map(|x| x.1).take(TRACKS).collect();
+    let Some(e) = all.iter().find(|e| on(&ebml(e), 0x45DB)).or(all.first()).map(|e| ebml(e)) else { return vec![] };
+    e.iter().filter(|x| x.0 == 0xB6).map(|x| ebml(x.1)).filter(|a| !on(a, 0x98)).filter_map(|a| {
+        let at = a.iter().find(|x| x.0 == 0x91).map(|x| be(x.1))?;
+        let name = a.iter().find(|x| x.0 == 0x80).and_then(|d| ebml(d.1).into_iter().find(|x| x.0 == 0x85)).map(|x| String::from_utf8_lossy(x.1).trim_matches('\0').to_string());
+        Some(Chapter { at: i64::try_from(at / 100).ok()?, name: name.unwrap_or_default() })
+    }).take(5000).collect()
+}
+fn mkv_track(b: &[u8]) -> Option<Track> {
+    let e = ebml(b);
+    let get = |id| e.iter().find(|x| x.0 == id).map(|x| x.1);
+    let text = |id| get(id).map(|b| String::from_utf8_lossy(&b[..b.len().min(800)]).trim_matches('\0').chars().take(200).collect::<String>());
+    let kind = match be(get(0x83)?) {
+        1 => "Video",
+        2 => "Audio",
+        17 => "Subtitle",
+        _ => return None,
+    };
+    let codec_id = text(0x86)?;
+    let mut t = Track {
+        kind: kind.into(),
+        lang: lang(&text(0x22B59C).unwrap_or_else(|| "eng".into())),
+        title: text(0x536E),
+        default: get(0x88).map_or(true, |b| be(b) == 1),
+        number: be(get(0xD7)?),
+        forced: get(0x55AA).is_some_and(|b| be(b) == 1),
+        ..Default::default()
+    };
+    t.codec = match codec_id.as_str() {
+        "V_MPEG4/ISO/AVC" => "h264",
+        "V_MPEGH/ISO/HEVC" => "hevc",
+        "V_AV1" => "av1",
+        "V_VP9" => "vp9",
+        "V_VP8" => "vp8",
+        "V_MPEG2" => "mpeg2video",
+        "A_AC3" => "ac3",
+        "A_EAC3" => "eac3",
+        "A_OPUS" => "opus",
+        "A_VORBIS" => "vorbis",
+        "A_FLAC" => "flac",
+        "A_MPEG/L3" => "mp3",
+        "A_TRUEHD" => "truehd",
+        "S_TEXT/UTF8" => "subrip",
+        "S_TEXT/ASCII" => "subrip",
+        "S_TEXT/ASS" | "S_TEXT/SSA" | "S_ASS" | "S_SSA" => "ass",
+        "S_TEXT/WEBVTT" => "webvtt",
+        "S_HDMV/PGS" => "pgssub",
+        "S_VOBSUB" => "dvdsub",
+        c if c.starts_with("A_AAC") => "aac",
+        c if c.starts_with("A_DTS") => "dts",
+        c if c.starts_with("A_PCM") => "pcm",
+        c if c.starts_with("V_MPEG4") => "mpeg4",
+        _ => "unknown",
+    }
+    .into();
+    if let Some(v) = get(0xE0).map(ebml) {
+        let n = |id| v.iter().find(|x| x.0 == id).map_or(0, |x| be(x.1) as u32);
+        (t.width, t.height) = (n(0xB0), n(0xBA));
+    }
+    if let Some(a) = get(0xE1).map(ebml) {
+        t.channels = a.iter().find(|x| x.0 == 0x9F).map_or(1, |x| be(x.1) as u32);
+        t.rate = a.iter().find(|x| x.0 == 0xB5).map_or(8000.0, |x| float(x.1)) as u32;
+    }
+    if let Some(d) = get(0x23E383).map(be).filter(|d| *d > 0 && kind == "Video") {
+        t.fps = (1e12 / d as f64).round() / 1000.0;
+    }
+    match (t.codec.as_str(), get(0x63A2)) {
+        ("h264", Some(c)) => avc(c, &mut t),
+        ("hevc", Some(c)) => hevc(c, &mut t),
+        _ => {}
+    }
+    Some(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn chapters_of_both_kinds() {
+        let mut b = vec![1, 0, 0, 0, 0, 0, 0, 0, 2];
+        for (t, n) in [(0u64, "Start"), (300_000_000, "")] { b.extend(t.to_be_bytes()); b.push(n.len() as u8); b.extend(n.as_bytes()); }
+        let mut p = Probe { seconds: 60.0, chapters: chpl(&b), ..Default::default() };
+        order(&mut p);
+        assert_eq!(p.chapters, [Chapter { at: 0, name: "Start".into() }, Chapter { at: 300_000_000, name: "Chapter 2".into() }]);
+        assert!(chpl(&b[..15]).is_empty());
+        let el = |id: &[u8], b: Vec<u8>| [id.to_vec(), vec![0x80 | b.len() as u8], b].concat();
+        let atom = |ns: u32, hidden: u8, name: &str| el(&[0xB6], [el(&[0x91], ns.to_be_bytes().to_vec()), el(&[0x98], vec![hidden]), el(&[0x80], el(&[0x85], name.as_bytes().to_vec()))].concat());
+        let list = |usual: u8, atoms: Vec<Vec<u8>>| el(&[0x45, 0xB9], [el(&[0x45, 0xDB], vec![usual]), atoms.concat()].concat());
+        let b = [list(0, vec![atom(0, 0, "No")]), list(1, vec![atom(2_000_000_000, 0, "Two"), atom(1, 1, "Hidden"), atom(1_000_000_000, 0, "One")])].concat();
+        let mut p = Probe { seconds: 60.0, chapters: mkv_chapters(&b), ..Default::default() };
+        order(&mut p);
+        assert_eq!(p.chapters, [Chapter { at: 10_000_000, name: "One".into() }, Chapter { at: 20_000_000, name: "Two".into() }]);
+    }
+    #[test]
+    fn chapters_after_the_film() {
+        let el = |id: u32, b: Vec<u8>| [id.to_be_bytes().into_iter().skip_while(|x| *x == 0).collect(), (0x4000u16 | b.len() as u16).to_be_bytes().to_vec(), b].concat();
+        let rest = [
+            el(0x1549_A966, el(0x4489, 90_000f64.to_be_bytes().to_vec())),
+            el(0x1654_AE6B, el(0xAE, [el(0xD7, vec![1]), el(0x83, vec![1]), el(0x86, b"V_VP9".to_vec())].concat())),
+            el(0x1F43_B675, vec![0; 3000]),
+        ].concat();
+        let head = |at: u32| el(0x114D_9B74, el(0x4DBB, [el(0x53AB, CHAPTERS.to_be_bytes().to_vec()), el(0x53AC, at.to_be_bytes().to_vec())].concat()));
+        let far = (head(0).len() + rest.len()) as u32;
+        let late = el(CHAPTERS, el(0x45B9, el(0xB6, [el(0x91, 5_000_000_000u64.to_be_bytes().to_vec()), el(0x80, el(0x85, b"Late".to_vec()))].concat())));
+        let f = std::env::temp_dir().join(format!("late-{}.mkv", std::process::id()));
+        for (at, want) in [(far, 1), (far + 9, 0), (u32::MAX, 0)] {
+            std::fs::write(&f, [el(0x1A45_DFA3, vec![]), el(0x1853_8067, [head(at), rest.clone(), late.clone()].concat())].concat()).unwrap();
+            let p = probe(&f);
+            assert_eq!((p.seconds, p.tracks.len(), p.chapters.len()), (90.0, 1, want));
+        }
+        std::fs::remove_file(f).unwrap();
+    }
+    #[test]
+    fn broken_files_do_not_panic() {
+        let d = std::env::temp_dir().join(format!("probe-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let mut seed = 7u32;
+        for n in 0..400usize {
+            let mut b: Vec<u8> = (0..n).map(|_| { seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); (seed >> 24) as u8 }).collect();
+            if n % 2 == 0 && n > 16 { b[4..8].copy_from_slice(b"ftyp"); b[..4].copy_from_slice(&[0, 0, 0, 8]); b[8..16].copy_from_slice(&[0, 0, 0, (n - 8) as u8, b'm', b'o', b'o', b'v']); }
+            else if n > 8 { b[..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]); }
+            let f = d.join("x.mp4");
+            std::fs::write(&f, &b).unwrap();
+            let p = probe(&f);
+            crate::embedded::extract(&f, &p.tracks);
+            let t = [Track { number: 1, codec: "subrip".into(), ..Default::default() }];
+            crate::embedded::extract(&f, &t);
+        }
+        std::fs::remove_dir_all(d).unwrap();
+    }
+}

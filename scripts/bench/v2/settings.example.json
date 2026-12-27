@@ -1,0 +1,17 @@
+{
+ "device": "adb:SERIAL", "model": "SM-G781B", "address": "PHONE_ADDRESS",
+ "folder": "~/.local/share/jellyfin-dev/bench/v2/s20fe", "tools": "~/.local/share/jellyfin-dev/bench/v2", "node_modules_in": "~/.local/share/jellyfin-dev/tools",
+ "own_app": "com.crabaret.hub", "own_port": 8096,
+ "versions": { "com.crabaret.hub.bench": "0.1.0", "dev.homedroid": "1.2.0" },
+ "parts": { "A": { "com.crabaret.hub.bench": "0.1.0", "dev.homedroid": "1.2.0" }, "B": { "com.crabaret.hub.bench": "0.1.0", "dev.homedroid": "2.1.0" } },
+ "order": ["crabaret", "jellyfin"], "pairs": 12,
+ "servers": {
+  "crabaret": { "name": "Crabaret", "package": "com.crabaret.hub.bench", "port": 8099, "user": "bench", "server_name": "Crabaret Bench", "password_in": "BENCH_PW", "start": [ { "do": "launch" } ] },
+  "jellyfin": { "name": "Jellyfin in HomeDroid", "package": "dev.homedroid", "port": 8097, "user": "bench", "server_name": "Jellyfin Bench", "password_in": "BENCH_PW", "start": [ { "do": "launch" }, { "do": "tap", "text": "Start server", "timer": true } ] }
+ },
+ "films": ["Big Buck Bunny", "Caminandes Gran Dillama", "Tears of Steel"], "film": "Big Buck Bunny", "convert_film": "Big Buck Bunny HEVC", "poster": false,
+ "viewers": [1, 2, 4, 8], "ramp": { "bits": 8000000, "viewers": [1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 32, 40] }, "battery_bits": 3500000,
+ "recording": { "size": "720x1600", "bits": 8000000 },
+ "times": { "quiet": 30, "quiet_at_most": 900, "baseline": 60, "wifi": 8, "start_at_most": 240, "tasks_at_most": 180, "settle": 20, "rest": 120, "times_each": 50, "step": 25, "ramp_step": 8, "viewers_at_most": 600 },
+ "rules": { "battery_at_least": 50, "heat_at_most": 38, "thermal_status_at_most": 0, "thermal_status_end": 1, "quiet_percent": 6, "quiet_spike_percent": 25, "laptop_percent_at_most": 20, "laptop_playing_at_most": 70, "percent": 5, "seconds": 5, "allowed": ["^com\\.sec\\.android\\.app\\.launcher", "^com\\.android\\.systemui"], "pause_ms": 500, "behind_s": 1 }
+}

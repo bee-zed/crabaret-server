@@ -1,0 +1,155 @@
+# Modules
+
+A module is a server program plus a description. The phone app reads the description and runs the program. The module shows its own settings, as pages of its web app. The app has no code for any particular module.
+
+## Adding one
+1. Build the program for Android and put it in `android/app/src/main/jniLibs/<abi>/lib<name>.so`. It is a normal program; the name is only so that Android unpacks it as a file that may be started.
+2. Add `android/app/src/main/assets/modules/<id>/module.json`.
+
+In this version modules are part of the app package. Installing them separately is not built yet.
+
+## module.json
+| Field | Meaning |
+| --- | --- |
+| `id`, `name`, `description`, `version` | Shown to the owner. `id` is also the folder name for its data. |
+| `program` | File name in `jniLibs` |
+| `arguments` | `{data}`, `{config}` and `{web}` are replaced by paths private to the module |
+| `web` | Optional zip next to `module.json`, unpacked to `{web}` when the app version changes |
+| `open` | Address opened by the Open button |
+| `exits` | Meaning of exit codes. `port-in-use` stops the retries and tells the owner. `restart` starts the module again at once: it asked for that itself. |
+| `settingsPages` | Addresses in the module's own web app: `all` (its settings), `folders` and `convert`. The app opens them in a window that has no access to the phone. |
+| `extras` | Ready-made screens the module supports: `users`, `scan`, `libraries`, `metrics`, `activity` |
+| `discovery` | Name of the switch that needs network broadcasts to reach the phone |
+| `convert` | Name of the switch that lets the phone convert films for this module, see below |
+| `settings` | List of `key`, `type` (`text`, `number`, `switch`, `folders`), `label`, `help`, `default`, `min`, `max`, `kinds`. `optional` lets a text be empty. `live` means the setting counts after `reload`, without a restart. `recommend` is a line on the first screen while the setting is empty. A setting named `port` is required. |
+
+Settings live in `{config}` as JSON, and only there. The app writes the file before a start, with defaults for what is missing. While the module runs, both may change it: change only the keys you mean to, write a new file and rename it over the old one.
+
+## What the program must do
+- Listen on the `port` from its settings.
+- Answer `GET /_module/health` with `{"ok": true}` once ready.
+- Accept other `/_module/` addresses only from the device itself and with `Authorization: Bearer <MODULE_TOKEN>`. The token is in the environment and changes at every start.
+- Offer only folders inside the places in `MODULE_ROOTS` (one per line): the phone's storage.
+- After changing its own settings, print the line `@settings` on standard output. The app then reads them again.
+- Never write a password or key plainly. `MODULE_SECRET` in the environment is 64 hexadecimal digits (32 bytes) to encrypt them with. The app keeps it encrypted by a key in Android's Keystore. It is missing when the Keystore does not work: then keep what is already encrypted as it is.
+- End within five seconds of a TERM signal, or when standard input closes (the app has gone).
+- Write messages to standard error, one per line. They are shown in the log and nothing else. Standard output is only for the lines that begin with `@`, so nothing that a message quotes from outside can pass for one. Anything else there is ignored.
+- Use no processor time while nobody uses it.
+
+Other programs than the phone app can run the server too. With `--restarts` it knows that code 10 starts it again, also without `MODULE_TOKEN`. Leave that token out when nothing converts films: with it the server tells players that it can.
+
+| Address | Needed for |
+| --- | --- |
+| `GET /_module/status` | Numbers on the first screen |
+| `POST /_module/update` | The switch `checkUpdates`: looks for a newer version now, see Updates |
+| `POST /_module/reload` | Settings marked `live` |
+| `POST /_module/sign-in` | Signs the owner in to the module's settings pages: `token`, `user`, `server`, `name` |
+| `POST /_module/scan` | `scan` |
+| `GET /_module/metrics` | `metrics`: `upSeconds`, `memoryBytes`, `cores`, `minutes` (the last hour, only minutes in which something happened: `at` in ms, `bytes`, `requests`, `cpuMs`), `plays` (times in ms, 7 days), `storage` (`name`, `bytes`) |
+| `GET /_module/activity` | `activity`: newest first, `at` in ms, `text`, `severity` |
+| `GET`, `POST /_module/users`, `DELETE /_module/users/{id}`, `POST /_module/users/{id}/password` | `users`. `POST` takes `username`, `name`, `email`, `password`; the first one becomes administrator. `GET` also gives `admin`, `allFolders` and `folders` (ids) |
+| `POST /_module/users/{id}/folders` | `EnableAllFolders`, `EnabledFolders`: what this person sees |
+| `GET /_module/waiting`, `POST`, `DELETE /_module/waiting/{id}` | People who wait for approval. `POST` approves, with the same two fields; `DELETE` removes the account |
+| `POST /_module/settings` | Sign-up settings on the users page. The same as `POST /Crabaret/Settings` |
+
+## Converting films (`convert`)
+The app can make smaller versions of videos with the phone's own video chip. It works on one at a time, while the phone is charging and below 40 °C, and only while the switch is on. The module decides what is converted.
+
+| Address | Meaning |
+| --- | --- |
+| `GET /_module/convert/next` | The next job, or `null`. The same job is given again until it is finished: the app goes on where it stopped. |
+| `POST /_module/convert/{id}` | `{"done": true, "report": "..."}`, or `{"error": "...", "final": true}`. Without `final` it may be tried again. |
+| `GET /_module/convert` | `on`, `ready`, `bytes`, `waiting`, `full`, `refused` (`name`, `reason`) |
+| `DELETE /_module/convert` | Deletes everything that was made |
+| `POST /_module/convert/now` | What the phone is doing: `name`, `percent`, `why` (the reason for waiting), or `null` |
+
+A job has `id`, `name`, `input` (file), `output` (folder, made by the app), `seconds`, `fps`, `width`, `height`, `videoBitsPerSecond`, `pieceSeconds` and `audio` (`index`, `mime`, `language`). The result is an HLS package: `master.m3u8` is written last, and `tracks.json` names the sounds that are in it, by their `index`.
+
+If the program ends by itself it is started again after 2, 5, 15, 60 and then every 300 seconds.
+
+## Converting while somebody watches (`@live`)
+
+For a film that a player cannot play as it is. The module promises the player the whole film as pieces of equal length, and the app makes the pieces the player asks for, starting anywhere. This needs neither the charger nor the switch for converting in advance; that work waits while somebody watches.
+
+The module prints the line `@live` on standard output whenever there is something new to ask for. The app then asks:
+
+| Address | |
+|---|---|
+| `GET /_module/live` | `null` when nobody is watching. Otherwise a job as above, with `pieceSeconds` (whole pictures), `count` (pieces in the film), at most one `audio` (`mime`, `codec`, `language`, `sameBefore`: tracks of the same kind before it, `place`: sounds of any kind before it, `sounds`: how many there are), and `run`, `from`, `until`, `busy`. |
+| `POST /_module/live/{run}` | The run is over: `{"report": "..."}`, or `{"error": "...", "final": true}`. `final`: this phone can never convert the film. |
+
+A new number in `run` means: leave the present work and begin at piece `from`. The app stops after piece `until` and goes on when it grows. After 30 seconds without a new wish it gives the video chip back and reports the run as over; the module starts a new run when the viewer needs more. `busy` is false while nothing is to be made.
+
+Piece `n` holds the film from `n * pieceSeconds` on. The files are `v-start.mp4`, `v-00000.m4s` and so on for the picture, and `a-...` for the sound. Each file appears complete or not at all. The module deletes them.
+
+## Accounts without anybody signed in
+
+A setting with `"people": "first"` in `module.json` is a switch under Phone options, Users, as long as there is no administrator (`administrator` in `status`). After that the page Users has the people, those who wait, and the switches for sign-up. `status` has what it needs: `waiting` (a number), `signUp` (`open`, `approval`, `allFolders`, `folders`) and the `id` of each folder in `libraries`.
+
+| Setting | Meaning |
+| --- | --- |
+| `setUpFromOtherDevices` | Off at first. The first administrator may be created from the web app or another device. Works only while there is none, and turns itself off once there is one, however that one was made. On a computer or in a container the start option `--allow-set-up` does the same without writing it down. Narrower, and what the packages for computers use: a program that starts the server gives it 32 characters or more in `SET_UP_KEY`, new each time, and opens `/Crabaret/Start/<key>` in the browser of the same computer. Only that browser may then create the first administrator |
+| `openSignUp` | Off at first. People may make an account of their own. Never as administrators, and only when there is an administrator |
+| `signUpApproval` | New accounts wait for an administrator. Goes on each time `openSignUp` is turned on, unless the same request says otherwise. Turning it off approves nobody who waits already |
+| `signUpAllFolders`, `signUpFolders` | What new people see without approval. Nothing, until an administrator chooses |
+
+| Address, no sign-in needed | |
+| --- | --- |
+| `GET /Crabaret/Welcome` | `HasAdministrator`, `MaySetUp`, `MaySignUp`, all true or false. Nothing else |
+| `POST /Crabaret/SetUp`, `POST /Crabaret/SignUp` | `Username`, `Password` (4 characters or more), optional `Name` and `Email`. Answers 200 with `Id`, `Username`, `Name`, `IsAdministrator`, `Waiting`. When `Waiting` is true the account needs approval, and the app says so; otherwise it signs in as usual. Otherwise a sentence as plain text with 400 (something to correct), 403 (not allowed) or 429 (too often) |
+
+One address can make 5 accounts in 24 hours and try 30 times in an hour. The counts start again when the server does. Behind a reverse proxy everybody has the proxy's address and shares them, unless the proxy is named in `trustedProxies` (see `running.md`). At most 20 people can wait at the same time; after that sign-up is refused until an administrator has decided about some.
+
+Signing in to a waiting account answers 403 with a sentence, and only after the right password. A wrong password gets the usual 401.
+
+| Address, for administrators | |
+| --- | --- |
+| `GET /Crabaret/Waiting` | A list with `Id`, `Username`, `Name`, `Email`, `Since` |
+| `POST /Crabaret/Waiting/{id}` | Approves: `EnableAllFolders` (needed), `EnabledFolders` |
+| `DELETE /Crabaret/Waiting/{id}` | Refuses: the account is removed |
+
+## Identify
+
+Only for administrators, with the addresses and forms Jellyfin uses, for films and series. For anything else the answer is 400 with a sentence.
+
+| Address | |
+| --- | --- |
+| `GET /Items/{id}/ExternalIdInfos` | The kinds of number that can be searched for: `Tmdb` and `Imdb` |
+| `POST /Items/RemoteSearch/Movie`, `.../Series` | `SearchInfo` with `Name`, `Year`, `ProviderIds`. A number counts more than a name. An empty list: nothing found |
+| `POST /Items/RemoteSearch/Apply/{id}?replaceAllImages=` | One of the results. Answers 204 when the new details can be seen |
+| `GET /Crabaret/Own/{id}` | `Fields`: what comes from the folder itself and stays. `Below`: whether seasons or episodes have something of their own |
+| `GET /Crabaret/Found/{name}` | A small picture for a result, fetched by the server. Only addresses from a search are answered |
+
+When it fails, the answer is a sentence as plain text: 400 (no key, or something to correct), 502 (key refused, no connection, busy), 503 (somebody else is saving), 504 (too slow). A search takes 20 seconds at most, saving 45. The key is never in an answer or a log.
+
+A chosen title is marked as chosen in the table `details`, and the automatic search never replaces it. Seasons and episodes, also new ones, are looked up by the number that was chosen. This happens after the answer. `scripts/check-identify.mjs` tests it with a stand-in for The Movie Database.
+
+## Updates
+
+`GET /Crabaret/Version` needs no sign-in: `Version`, `Api`, `OldestApi`, `Platform`. An app looks there first, to know whether it and the server fit together. `server/src/brand.rs` says when to raise the two numbers.
+
+The setting `checkUpdates` (on by default) lets the server ask for `latest.json` in the newest release on GitHub: the first time 5 to 15 minutes after starting, then every 24 to 26 hours. It asks for nothing else and sends nothing about itself. The result is kept in `update.json` in the data folder, so that a new start does not ask again.
+
+| Address | For administrators |
+| --- | --- |
+| `GET /Crabaret/Update` | `Supported`, `On`, `Version`, `Platform`, `CheckedAt` (ms), `IsNewer`; only when newer: `Newest`, `Notes` (a page), `File` (for phones). The same is in `status` as `update` |
+| `POST /Crabaret/Update` | Looks now and answers the same, with `Problem` in words when that failed |
+
+The file is used as a whole or not at all: versions are three numbers, and every address has to begin with the project's releases on GitHub. Redirects are followed only to `github.com` and `*.githubusercontent.com`.
+
+Only the phone app installs, and only after a press (`android/app/src/updates`). It reads the file again itself, so this works also when the server does not start. Before Android's installer gets the download, the app checks its size, SHA-256, package name, version code and that it is signed with the app's own key.
+
+`-Pstore` builds the app without any of this, and without the permission `REQUEST_INSTALL_PACKAGES`. It starts the server with `UPDATE_CHECK=off`. The test copy (`-Pbench`) has none of it either. For tests, `UPDATE_FILE` names another address and `UPDATE_WAIT` the seconds until the first look.
+
+## Folders per person
+
+The policy of a user has `EnableAllFolders` and `EnabledFolders`, as in Jellyfin. The ids are those of `/UserViews`, and `libraries` in `/Crabaret/Settings` has them too. Administrators always see everything.
+
+- The rule is in one place, `server/src/access.rs`: each request gets a library made for the person behind it, in which other folders do not exist. So every address answers as it does for an unknown id, and a new address follows the rule by itself, as long as it uses the library of the request.
+- The id of a folder comes from its path and its kind. Another name changes nothing. Another path, or a folder that was removed and added again, is a new folder, and limited people do not see it until an administrator chooses it for them.
+- A film that is in two folders is there for somebody who may see one of them.
+- Changes count at once, also for tokens and tickets given out before. A film that is being sent stops.
+- Pictures are fetched without a sign-in, as in Jellyfin. Their tag has a mark that says for whom it was made, so apps must send tags as they got them.
+- With `mediaSignIn` off, files without a sign-in come only from folders that everybody may see.
+
+`scripts/check-folder-limits.mjs` walks through every address in `api.rs` as a limited person. `scripts/check-people.mjs` tests the screens.

@@ -1,0 +1,96 @@
+{
+ "server": "crabaret",
+ "name": "Crabaret",
+ "recording": false,
+ "when": "2026-12-27 06:10:46",
+ "device": "SM-A202K",
+ "versions": {
+  "com.crabaret.hub.bench": "0.4.2",
+  "dev.homedroid": "1.2.0"
+ },
+ "numbers": {
+  "start": {
+   "ready_s": 2.4,
+   "first_answer_s": 2.4
+  },
+  "memory_app_open": {
+   "programs": {
+    "libmedia_server.so": 3.9,
+    "com.crabaret.hub.bench": 83.1,
+    "com.google.android.webview": 41.7
+   },
+   "total_mb": 128.7,
+   "processes": 3
+  },
+  "memory_at_rest": {
+   "programs": {
+    "libmedia_server.so": 3.9,
+    "com.crabaret.hub.bench": 72.6,
+    "com.google.android.webview": 49.9
+   },
+   "total_mb": 126.4,
+   "processes": 3
+  },
+  "size_mb": 12.0,
+  "use": {
+   "Nothing runs (baseline)": {
+    "seconds": 60.0,
+    "whole_cpu_percent": 6.05,
+    "server_cpu_s": 0.0,
+    "server_cpu_core_percent": 0.0,
+    "free_mb": 805,
+    "server_rss_mb": 0.0
+   },
+   "Start": {
+    "note": "too short to measure",
+    "server_cpu_s": 1.15
+   },
+   "At rest": {
+    "seconds": 120.0,
+    "whole_cpu_percent": 7.68,
+    "server_cpu_s": 0.2,
+    "server_cpu_core_percent": 0.17,
+    "free_mb": 715,
+    "server_rss_mb": 208.4
+   }
+  },
+  "more_than_baseline": {
+   "cpu_percent": 1.63,
+   "memory_taken_mb": 90
+  }
+ },
+ "spoiled": [],
+ "before": {
+  "model": "SM-A202K",
+  "battery": 100,
+  "charging": true,
+  "temperature": 27.8,
+  "thermal": 0,
+  "locked": false,
+  "speed_limit_percent": [
+   100,
+   100
+  ],
+  "free_gb": 3.7
+ },
+ "quiet": {
+  "laptop_percent": 16.8,
+  "temperature": 27.9,
+  "thermal": 0,
+  "waited_s": 38
+ },
+ "server_version": "12.4.0",
+ "after": {
+  "model": "SM-A202K",
+  "battery": 100,
+  "charging": true,
+  "temperature": 27.8,
+  "thermal": 0,
+  "locked": false,
+  "speed_limit_percent": [
+   100,
+   100
+  ],
+  "free_gb": 3.6
+ }
+}

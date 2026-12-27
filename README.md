@@ -1,0 +1,68 @@
+# Crabaret
+
+Turns a phone you no longer use into a media server. It serves films and series to any app made for [Jellyfin](https://jellyfin.org).
+
+Crabaret is a separate project and is not made or endorsed by the Jellyfin team. It uses a changed version of Jellyfin Web, and the media server follows the Jellyfin API. 
+
+**Licence:** GNU General Public License, version 2 or (at your option) any later version, see `LICENSE`. The finished programs also contain parts under the Apache License 2.0, which fits with version 3 but not with version 2, so they are shared under version 3 (`LICENSE-GPL-3`). The files in `source/` were made from Jellyfin's own server and keep its licence; they are for reference and are not part of the program.
+
+**State: early version, 0.3.2.** Tested on a Linux laptop, and on a phone for basic use. It keeps sending in the phone's deep sleep. Long runs, battery use over a day and starting with the phone are not tested yet.
+
+## What works
+- Sign-in, users, administrators, changing passwords
+- Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them
+- Browsing, search, filters, similar titles, resume, next up, watched, favourites
+- Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files
+- Subtitles inside MKV and MP4 files (SRT, WebVTT, ASS and MP4 text). They are taken out the first time somebody chooses one, and kept. ASS is shown as plain text, unless the player reads it from the film itself.
+- The audio and subtitles a person chose for each film and episode, also in the next episode
+- Films that are already cut into pieces: HLS (`.m3u8`) and DASH (`.mpd`, MP4 pieces). Nothing is converted. For DASH the server writes matching HLS lists, so apps made for Jellyfin play both. Put each film in its own folder, for example `Film (2020)/master.m3u8` or `Film (2020)/hls/master.m3u8`.
+- Converting a film while it is watched, with the phone's own video chip, when the player cannot play it as it is: 720p at most, for one viewer at a time. It starts at the point where the viewer is and stays a little ahead. It can be turned off.
+- One set of settings: folders, users, posters and prepared films are changed in the web app's Settings, from any device. The phone app opens the same Settings, and keeps only what belongs to the phone.
+- Playing in another app (such as MX Player or VLC) from the Jellyfin app: the link opens that one film without a sign-in, for twelve hours or until the device that made it signs out
+- Finding the server on the home network, and live updates in open apps
+- Posters and descriptions from The Movie Database, if you add your own free key. Titles and years are then sent there. Names, pictures and `.nfo` files next to your films always win.
+- Preparing films, if you switch it on: the phone's own video chip makes a 720p version (H.264 and stereo AAC) of films that some players or slow Wi-Fi cannot manage. Only while charging and below 40 °C, one at a time, within the space you allow (10 GB unless you change it). Your own files stay as they are. There is no FFmpeg in the app.
+- Telling an administrator when there is a newer version. The server asks GitHub once a day, sends nothing about itself, and can be told not to. The phone app downloads and installs it when somebody presses the button.
+- In the phone app: a Monitor page (data sent, processor, memory, plays, storage, recent activity, battery level and heat), and a pause when the phone gets too hot or nearly empty
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+## What does not, yet
+- DASH with WebM pieces, in several parts (periods), copy-protected or live; subtitles listed inside HLS or DASH lists (`.srt` and `.vtt` files beside them work)
+- Converting in 10-bit or HDR, or while more than one person watches a film that needs it. Converting works in the phone app only, not when the server runs on a computer.
+- Subtitles made of pictures (PGS from Blu-ray, VobSub from DVD), except in players that read them from the film itself; the look of styled subtitles (ASS) in the web app
+- Music, photos, books, live TV, collections, playlists, watching together, plugins
+- Limits per user (libraries, age ratings, disabling). The server refuses them instead of pretending.
+- Choosing another audio track in browsers that can only play the first one, when the server runs on a computer (on a phone the film is converted for it)
+- HTTPS and access from outside the home network. See "Limits, and a reverse proxy" in `docs/running.md`
+
+## Layout
+| Where | What |
+| --- | --- |
+| `server/` | The media server, in Rust |
+| `desktop/`, `packaging/` | What people start on a computer, and the packages for Windows and Linux: see `docs/on-a-computer.md` |
+| `android/` | The phone app (Java, no libraries). Screens are in `app/src/main/assets/ui`, modules in `assets/modules` |
+| `docs/modules.md` | How to make a module |
+| `scripts/` | Build scripts |
+| `spec/`, `.se/`, `source/`, `tools/` | The Jellyfin API spec: see `docs/api-spec.md` |
+
+## Building
+Needs Rust with the targets `aarch64-linux-android` and `armv7-linux-androideabi`, the Android SDK (platform 36) and NDK 28, JDK 21 and Gradle 8.14.
+
+```
+cargo test
+cargo build --release                          # for this computer
+scripts/build-android-server.sh                # for phones
+scripts/pack-web.sh <production web build>     # the web app
+scripts/build-apk.sh                           # the phone app
+```
+
+`build-apk.sh` works offline and expects the needed Gradle files to be in the local cache. The signing key is read from `~/.local/share/crabaret-signing/signing.properties`, or the file named in `CRABARET_SIGNING`. Without one the app is not signed.
+
+For the Play Store, which updates its apps itself: `scripts/build-apk.sh -Pstore :app:assembleRelease`. That build does not look for updates and cannot install any.
+
+For step by step instructions see `docs/running.md`. By hand, on a computer: `media-server --data <folder> --add-user <name>` (password on standard input), write `<folder>/config.json`, then `media-server --data <folder> --web <web build>`.
+
+```json
+{ "serverName": "Living room", "port": 16192, "libraries": [{ "name": "Films", "kind": "movies", "path": "/media/films" }] }
+```

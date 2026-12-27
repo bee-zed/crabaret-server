@@ -1,0 +1,107 @@
+{
+ "label": "crabaret-a20",
+ "when": "2026-12-25 02:31",
+ "phone": "SM-A202K",
+ "free_memory_before_mb": {
+  "start": 1168,
+  "idle": 1148,
+  "requests": 1140,
+  "one, as fast as possible": 1144,
+  "10 viewers at 8 Mbit/s": 1144
+ },
+ "ready_after_s": 0.64,
+ "ram_screen_open_mb": 94.8,
+ "processes": 2,
+ "ram_idle_mb": 85.5,
+ "ram_by_program_mb": {
+  "com.crabaret.hub": 81.5,
+  "libmedia_server.so": 3.8
+ },
+ "cpu_idle_percent": 0.0,
+ "library": {
+  "MovieCount": 13,
+  "EpisodeCount": 0,
+  "SeriesCount": 0
+ },
+ "cpu_ms_per_request": 1.18,
+ "requests": {
+  "server information": {
+   "ok": "100/100",
+   "bytes": 206,
+   "p50_ms": 0.9,
+   "p95_ms": 1.31,
+   "max_ms": 1.46
+  },
+  "libraries": {
+   "ok": "100/100",
+   "bytes": 1163,
+   "p50_ms": 0.9,
+   "p95_ms": 1.34,
+   "max_ms": 1.5
+  },
+  "home: continue watching": {
+   "ok": "100/100",
+   "bytes": 685,
+   "p50_ms": 0.5,
+   "p95_ms": 0.73,
+   "max_ms": 0.84
+  },
+  "home: newest": {
+   "ok": "100/100",
+   "bytes": 4219,
+   "p50_ms": 0.88,
+   "p95_ms": 1.12,
+   "max_ms": 1.45
+  },
+  "list of 10 films": {
+   "ok": "100/100",
+   "bytes": 6308,
+   "p50_ms": 1.88,
+   "p95_ms": 2.1,
+   "max_ms": 3.54
+  },
+  "search": {
+   "ok": "100/100",
+   "bytes": 4362,
+   "p50_ms": 1.57,
+   "p95_ms": 1.82,
+   "max_ms": 3.06
+  },
+  "one film": {
+   "ok": "100/100",
+   "bytes": 4080,
+   "p50_ms": 1.26,
+   "p95_ms": 1.51,
+   "max_ms": 1.77
+  },
+  "ready to play": {
+   "ok": "100/100",
+   "bytes": 1870,
+   "p50_ms": 1.16,
+   "p95_ms": 1.5,
+   "max_ms": 2.0
+  },
+  "poster": {
+   "ok": "100/100",
+   "bytes": 238185,
+   "p50_ms": 5.04,
+   "p95_ms": 7.83,
+   "max_ms": 9.96
+  }
+ },
+ "ram_after_requests_mb": 86.7,
+ "stream": {
+  "one, as fast as possible": {
+   "result": "viewers 1\tMB/s 200.3\tslowest first byte ms 4.4\tmost behind s 0.00\tbytes 1001461670",
+   "cpu_s_per_gb": 6.49,
+   "ram_mb": null
+  },
+  "10 viewers at 8 Mbit/s": {
+   "result": "viewers 10\tMB/s 10.0\tslowest first byte ms 65.3\tmost behind s 0.01\tbytes 120586187",
+   "cpu_s_per_gb": 14.43,
+   "ram_mb": 96.8
+  }
+ },
+ "apk_mb": 11.6,
+ "temperature_c": 33.2
+}

@@ -1,0 +1,23 @@
+# The Crabaret server. Create the first user once, before the first start:
+#   docker compose run --rm -T crabaret --add-user anna
+# (type a password and press Enter). Then: docker compose up -d
+services:
+  crabaret:
+    image: crabaret-server:local
+    container_name: crabaret
+    # Needed for apps to find the server by themselves. Without it, take this line away and add
+    #   ports: ["16192:16192"]
+    network_mode: host
+    volumes:
+      - crabaret-data:/data
+      # Your films and series, read only
+      - /path/to/your/films:/media:ro
+    # Fedora and other systems with SELinux: take the # away from the next two lines
+    # security_opt:
+    #   - label=disable
+    read_only: true
+    cap_drop: [ALL]
+    restart: unless-stopped
+volumes:
+  crabaret-data:
+    name: crabaret-data

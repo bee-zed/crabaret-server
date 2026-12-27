@@ -1,0 +1,15 @@
+Crabaret Server @VERSION@, portable
+
+1. Unpack the whole zip file into a folder of your choice.
+2. Double-click "Crabaret Server". Your browser opens. The first time you create your user there.
+   Windows may say "Windows protected your PC", because this program is not signed. "More info", then "Run anyway" starts it.
+   Windows may also ask about the network. Allow private networks, or your other devices cannot reach the server.
+3. A blue icon appears near the clock, perhaps behind the small arrow. Click it to open the server, right-click it to stop.
+   "Stop Crabaret Server" does the same.
+
+Settings and users are kept in the folder "data". Your films are never changed.
+A newer version: stop the server, then copy the new files over the old ones. Keep "data".
+Remove it: stop the server, then delete this folder.
+
+Crabaret is a separate project, not made or endorsed by the Jellyfin team.
+Licences are in the folder "licences".

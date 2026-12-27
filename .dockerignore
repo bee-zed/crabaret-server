@@ -1,0 +1,10 @@
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!LICENSE-GPL-3
+!server
+!desktop
+!packaging/licences.py
+!packaging/INTER-LICENSE.txt
+!deploy/web

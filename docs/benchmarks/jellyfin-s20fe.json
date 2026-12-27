@@ -1,0 +1,109 @@
+{
+ "label": "jellyfin-s20fe",
+ "when": "2026-12-25 02:42",
+ "phone": "SM-G781B",
+ "free_memory_before_mb": {
+  "start": 2023,
+  "idle": 2008,
+  "requests": 2104,
+  "one, as fast as possible": 1962,
+  "10 viewers at 8 Mbit/s": 2064
+ },
+ "ram_screen_open_mb": null,
+ "processes": 5,
+ "ram_idle_mb": 375.9,
+ "ram_by_program_mb": {
+  "libcaddy.so": 35.2,
+  "libsshd.so": 5.1,
+  "libproot.so": 1.3,
+  "jellyfin": 284.7,
+  "dev.homedroid": 53.9
+ },
+ "cpu_idle_percent": 0.48,
+ "library": {
+  "MovieCount": 2,
+  "EpisodeCount": 0,
+  "SeriesCount": 0
+ },
+ "cpu_ms_per_request": 97.62,
+ "requests": {
+  "server information": {
+   "ok": "25/25",
+   "bytes": 209,
+   "p50_ms": 23.91,
+   "p95_ms": 31.19,
+   "max_ms": 34.35
+  },
+  "libraries": {
+   "ok": "25/25",
+   "bytes": 1170,
+   "p50_ms": 112.67,
+   "p95_ms": 118.83,
+   "max_ms": 121.36
+  },
+  "home: continue watching": {
+   "ok": "25/25",
+   "bytes": 48,
+   "p50_ms": 114.1,
+   "p95_ms": 121.93,
+   "max_ms": 122.97
+  },
+  "home: newest": {
+   "ok": "25/25",
+   "bytes": 1424,
+   "p50_ms": 73.12,
+   "p95_ms": 77.55,
+   "max_ms": 83.31
+  },
+  "list of 10 films": {
+   "ok": "25/25",
+   "bytes": 1530,
+   "p50_ms": 116.61,
+   "p95_ms": 129.32,
+   "max_ms": 133.32
+  },
+  "search": {
+   "ok": "25/25",
+   "bytes": 1440,
+   "p50_ms": 72.59,
+   "p95_ms": 105.47,
+   "max_ms": 495.95
+  },
+  "one film": {
+   "ok": "25/25",
+   "bytes": 4863,
+   "p50_ms": 47.1,
+   "p95_ms": 52.41,
+   "max_ms": 56.62
+  },
+  "ready to play": {
+   "ok": "25/25",
+   "bytes": 2158,
+   "p50_ms": 68.78,
+   "p95_ms": 71.11,
+   "max_ms": 74.62
+  },
+  "poster": {
+   "ok": "25/25",
+   "bytes": 54917,
+   "p50_ms": 46.68,
+   "p95_ms": 52.94,
+   "max_ms": 54.12
+  }
+ },
+ "ram_after_requests_mb": 387.6,
+ "stream": {
+  "one, as fast as possible": {
+   "result": "viewers 1\tMB/s 103.9\tslowest first byte ms 109.3\tmost behind s 0.00\tbytes 519614495",
+   "cpu_s_per_gb": 26.44,
+   "ram_mb": null
+  },
+  "10 viewers at 8 Mbit/s": {
+   "result": "viewers 10\tMB/s 10.0\tslowest first byte ms 163.6\tmost behind s 0.14\tbytes 120438413",
+   "cpu_s_per_gb": 45.25,
+   "ram_mb": 391.9
+  }
+ },
+ "apk_mb": 52.3,
+ "temperature_c": 35.0
+}

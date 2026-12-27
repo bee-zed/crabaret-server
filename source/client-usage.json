@@ -1,0 +1,1397 @@
+{
+ "used": {
+  "DELETE /Audio/{itemId}/Lyrics": {
+   "web": [
+    "sdk deleteLyrics"
+   ]
+  },
+  "DELETE /Auth/Keys/{key}": {
+   "web": [
+    "sdk revokeKey"
+   ]
+  },
+  "DELETE /Branding/Splashscreen": {
+   "web": [
+    "sdk deleteCustomSplashscreen"
+   ]
+  },
+  "DELETE /Collections/{collectionId}/Items": {
+   "web": [
+    "sdk removeFromCollection"
+   ]
+  },
+  "DELETE /Devices": {
+   "web": [
+    "apiclient deleteDevice",
+    "sdk deleteDevice"
+   ]
+  },
+  "DELETE /Items/{itemId}": {
+   "web": [
+    "apiclient deleteItem",
+    "sdk deleteItem"
+   ]
+  },
+  "DELETE /Items/{itemId}/Images/{imageType}": {
+   "web": [
+    "sdk deleteItemImage"
+   ]
+  },
+  "DELETE /Library/VirtualFolders": {
+   "web": [
+    "sdk removeVirtualFolder"
+   ]
+  },
+  "DELETE /Library/VirtualFolders/Paths": {
+   "web": [
+    "sdk removeMediaPath"
+   ]
+  },
+  "DELETE /LiveTv/ListingProviders": {
+   "web": [
+    "sdk deleteListingProvider"
+   ]
+  },
+  "DELETE /LiveTv/SeriesTimers/{timerId}": {
+   "web": [
+    "apiclient cancelLiveTvSeriesTimer"
+   ]
+  },
+  "DELETE /LiveTv/Timers/{timerId}": {
+   "web": [
+    "apiclient cancelLiveTvTimer",
+    "sdk cancelTimer"
+   ]
+  },
+  "DELETE /LiveTv/TunerHosts": {
+   "web": [
+    "sdk deleteTunerHost"
+   ]
+  },
+  "DELETE /Playlists/{playlistId}/Items": {
+   "web": [
+    "sdk removeItemFromPlaylist"
+   ]
+  },
+  "DELETE /Plugins/{pluginId}/{version}": {
+   "web": [
+    "apiclient uninstallPluginByVersion",
+    "sdk uninstallPluginByVersion"
+   ]
+  },
+  "DELETE /ScheduledTasks/Running/{taskId}": {
+   "web": [
+    "sdk stopTask"
+   ]
+  },
+  "DELETE /UserFavoriteItems/{itemId}": {
+   "web": [
+    "sdk unmarkFavoriteItem"
+   ]
+  },
+  "DELETE /UserImage": {
+   "web": [
+    "sdk deleteUserImage"
+   ]
+  },
+  "DELETE /UserPlayedItems/{itemId}": {
+   "web": [
+    "sdk markUnplayedItem"
+   ]
+  },
+  "DELETE /Users/{userId}": {
+   "web": [
+    "apiclient deleteUser",
+    "sdk deleteUser"
+   ]
+  },
+  "DELETE /Users/{userId}/Images/{imageType}": {
+   "web": [
+    "apiclient deleteUserImage"
+   ]
+  },
+  "DELETE /Users/{userId}/PlayedItems/{itemId}": {
+   "web": [
+    "apiclient markUnplayed"
+   ]
+  },
+  "DELETE /Videos/ActiveEncodings": {
+   "web": [
+    "apiclient stopActiveEncodings"
+   ],
+   "android": [
+    "sdk stopEncodingProcess"
+   ]
+  },
+  "DELETE /Videos/{itemId}/AlternateSources": {
+   "web": [
+    "sdk deleteAlternateSources"
+   ]
+  },
+  "DELETE /Videos/{itemId}/Subtitles/{index}": {
+   "web": [
+    "sdk deleteSubtitle"
+   ]
+  },
+  "GET /Artists": {
+   "android": [
+    "sdk getArtists"
+   ]
+  },
+  "GET /Audio/{itemId}/Lyrics": {
+   "web": [
+    "sdk getLyrics"
+   ]
+  },
+  "GET /Audio/{itemId}/RemoteSearch/Lyrics": {
+   "web": [
+    "sdk searchRemoteLyrics"
+   ]
+  },
+  "GET /Audio/{itemId}/universal": {
+   "android": [
+    "sdk getUniversalAudioStreamUrl"
+   ]
+  },
+  "GET /Auth/Keys": {
+   "web": [
+    "sdk getKeys"
+   ]
+  },
+  "GET /Auth/PasswordResetProviders": {
+   "web": [
+    "sdk getPasswordResetProviders"
+   ]
+  },
+  "GET /Auth/Providers": {
+   "web": [
+    "sdk getAuthProviders"
+   ]
+  },
+  "GET /Backup": {
+   "web": [
+    "sdk listBackups"
+   ]
+  },
+  "GET /Branding/Configuration": {
+   "web": [
+    "sdk getBrandingOptions"
+   ]
+  },
+  "GET /Channels": {
+   "web": [
+    "sdk getChannels"
+   ]
+  },
+  "GET /Devices": {
+   "web": [
+    "sdk getDevices"
+   ]
+  },
+  "GET /DisplayPreferences/{displayPreferencesId}": {
+   "web": [
+    "apiclient getDisplayPreferences",
+    "sdk getDisplayPreferences"
+   ],
+   "android": [
+    "sdk getDisplayPreferences"
+   ]
+  },
+  "GET /Environment/DefaultDirectoryBrowser": {
+   "web": [
+    "sdk getDefaultDirectoryBrowser"
+   ]
+  },
+  "GET /Environment/DirectoryContents": {
+   "web": [
+    "apiclient getDirectoryContents",
+    "sdk getDirectoryContents"
+   ]
+  },
+  "GET /Environment/Drives": {
+   "web": [
+    "apiclient getDrives",
+    "sdk getDrives"
+   ]
+  },
+  "GET /Environment/ParentPath": {
+   "web": [
+    "apiclient getParentPath",
+    "sdk getParentPath"
+   ]
+  },
+  "GET /FallbackFont/Fonts": {
+   "web": [
+    "sdk getFallbackFontList"
+   ]
+  },
+  "GET /Genres": {
+   "web": [
+    "apiclient getGenres",
+    "sdk getGenres"
+   ],
+   "android": [
+    "sdk getGenres"
+   ]
+  },
+  "GET /Genres/{genreName}": {
+   "web": [
+    "apiclient getGenre",
+    "sdk getGenre"
+   ]
+  },
+  "GET /GetUtcTime": {
+   "web": [
+    "apiclient getServerTime"
+   ]
+  },
+  "GET /Items": {
+   "web": [
+    "apiclient getItems",
+    "sdk getItems"
+   ],
+   "android": [
+    "sdk getItems"
+   ]
+  },
+  "GET /Items/Counts": {
+   "web": [
+    "apiclient getItemCounts",
+    "sdk getItemCounts"
+   ]
+  },
+  "GET /Items/Filters": {
+   "web": [
+    "sdk getQueryFiltersLegacy"
+   ]
+  },
+  "GET /Items/Filters2": {
+   "web": [
+    "apiclient getFilters",
+    "sdk getQueryFilters"
+   ]
+  },
+  "GET /Items/Latest": {
+   "web": [
+    "sdk getLatestMedia"
+   ]
+  },
+  "GET /Items/Root": {
+   "web": [
+    "sdk getRootFolder"
+   ]
+  },
+  "GET /Items/{itemId}": {
+   "web": [
+    "apiclient getItem",
+    "sdk getItem"
+   ],
+   "android": [
+    "sdk getItem"
+   ]
+  },
+  "GET /Items/{itemId}/Ancestors": {
+   "web": [
+    "apiclient getAncestorItems",
+    "sdk getAncestors"
+   ]
+  },
+  "GET /Items/{itemId}/Collections": {
+   "web": [
+    "sdk getItemCollections"
+   ]
+  },
+  "GET /Items/{itemId}/Download": {
+   "android": [
+    "sdk getDownloadUrl"
+   ]
+  },
+  "GET /Items/{itemId}/ExternalIdInfos": {
+   "web": [
+    "sdk getExternalIdInfos"
+   ]
+  },
+  "GET /Items/{itemId}/Images": {
+   "web": [
+    "apiclient getItemImageInfos",
+    "sdk getItemImageInfos"
+   ]
+  },
+  "GET /Items/{itemId}/Images/{imageType}": {
+   "android": [
+    "sdk getItemImageUrl"
+   ]
+  },
+  "GET /Items/{itemId}/InstantMix": {
+   "web": [
+    "apiclient getInstantMixFromItem",
+    "sdk getInstantMixFromItem"
+   ]
+  },
+  "GET /Items/{itemId}/Intros": {
+   "web": [
+    "sdk getIntros"
+   ]
+  },
+  "GET /Items/{itemId}/LocalTrailers": {
+   "web": [
+    "sdk getLocalTrailers"
+   ]
+  },
+  "GET /Items/{itemId}/MetadataEditor": {
+   "web": [
+    "sdk getMetadataEditorInfo"
+   ]
+  },
+  "GET /Items/{itemId}/RemoteImages/Providers": {
+   "web": [
+    "sdk getRemoteImageProviders"
+   ]
+  },
+  "GET /Items/{itemId}/RemoteSearch/Subtitles/{language}": {
+   "web": [
+    "sdk searchRemoteSubtitles"
+   ]
+  },
+  "GET /Items/{itemId}/Similar": {
+   "web": [
+    "apiclient getSimilarItems",
+    "sdk getSimilarItems"
+   ]
+  },
+  "GET /Items/{itemId}/SpecialFeatures": {
+   "web": [
+    "sdk getSpecialFeatures"
+   ]
+  },
+  "GET /Items/{itemId}/ThemeMedia": {
+   "web": [
+    "apiclient getThemeMedia",
+    "sdk getThemeMedia"
+   ]
+  },
+  "GET /Libraries/AvailableOptions": {
+   "web": [
+    "sdk getLibraryOptionsInfo"
+   ]
+  },
+  "GET /Library/MediaFolders": {
+   "web": [
+    "sdk getMediaFolders"
+   ]
+  },
+  "GET /Library/VirtualFolders": {
+   "web": [
+    "sdk getVirtualFolders"
+   ]
+  },
+  "GET /LiveTv/ChannelMappingOptions": {
+   "web": [
+    "sdk getChannelMappingOptions"
+   ]
+  },
+  "GET /LiveTv/Channels": {
+   "web": [
+    "apiclient getLiveTvChannels",
+    "sdk getLiveTvChannels"
+   ]
+  },
+  "GET /LiveTv/Channels/{channelId}": {
+   "web": [
+    "apiclient getLiveTvChannel"
+   ]
+  },
+  "GET /LiveTv/GuideInfo": {
+   "web": [
+    "apiclient getLiveTvGuideInfo"
+   ]
+  },
+  "GET /LiveTv/ListingProviders/Default": {
+   "web": [
+    "sdk getDefaultListingProvider"
+   ]
+  },
+  "GET /LiveTv/ListingProviders/Lineups": {
+   "web": [
+    "sdk getLineups"
+   ]
+  },
+  "GET /LiveTv/ListingProviders/SchedulesDirect/Countries": {
+   "web": [
+    "sdk getSchedulesDirectCountries"
+   ]
+  },
+  "GET /LiveTv/Programs": {
+   "web": [
+    "sdk getLiveTvPrograms"
+   ]
+  },
+  "GET /LiveTv/Programs/Recommended": {
+   "web": [
+    "apiclient getLiveTvRecommendedPrograms",
+    "sdk getRecommendedPrograms"
+   ]
+  },
+  "GET /LiveTv/Programs/{programId}": {
+   "web": [
+    "apiclient getLiveTvProgram"
+   ]
+  },
+  "GET /LiveTv/Recordings": {
+   "web": [
+    "apiclient getLiveTvRecordings",
+    "sdk getRecordings"
+   ]
+  },
+  "GET /LiveTv/Recordings/Folders": {
+   "web": [
+    "apiclient getRecordingFolders",
+    "sdk getRecordingFolders"
+   ]
+  },
+  "GET /LiveTv/SeriesTimers": {
+   "web": [
+    "apiclient getLiveTvSeriesTimers",
+    "sdk getSeriesTimers"
+   ]
+  },
+  "GET /LiveTv/SeriesTimers/{timerId}": {
+   "web": [
+    "apiclient getLiveTvSeriesTimer"
+   ]
+  },
+  "GET /LiveTv/Timers": {
+   "web": [
+    "apiclient getLiveTvTimers",
+    "sdk getTimers"
+   ]
+  },
+  "GET /LiveTv/Timers/Defaults": {
+   "web": [
+    "apiclient getNewLiveTvTimerDefaults"
+   ]
+  },
+  "GET /LiveTv/Timers/{timerId}": {
+   "web": [
+    "apiclient getLiveTvTimer"
+   ]
+  },
+  "GET /LiveTv/TunerHosts/Types": {
+   "web": [
+    "sdk getTunerHostTypes"
+   ]
+  },
+  "GET /LiveTv/Tuners/Discover": {
+   "web": [
+    "sdk discoverTuners"
+   ]
+  },
+  "GET /Localization/Countries": {
+   "web": [
+    "apiclient getCountries",
+    "sdk getCountries"
+   ]
+  },
+  "GET /Localization/Cultures": {
+   "web": [
+    "apiclient getCultures",
+    "sdk getCultures"
+   ]
+  },
+  "GET /Localization/Options": {
+   "web": [
+    "direct",
+    "sdk getLocalizationOptions"
+   ]
+  },
+  "GET /Localization/ParentalRatings": {
+   "web": [
+    "apiclient getParentalRatings",
+    "sdk getParentalRatings"
+   ]
+  },
+  "GET /MediaSegments/{itemId}": {
+   "web": [
+    "sdk getItemSegments"
+   ],
+   "android": [
+    "sdk getItemSegments"
+   ]
+  },
+  "GET /Movies/Recommendations": {
+   "web": [
+    "apiclient getMovieRecommendations",
+    "sdk getMovieRecommendations"
+   ]
+  },
+  "GET /MusicGenres/{genreName}": {
+   "web": [
+    "apiclient getMusicGenre",
+    "sdk getMusicGenre"
+   ]
+  },
+  "GET /Packages": {
+   "web": [
+    "sdk getPackages"
+   ]
+  },
+  "GET /Packages/{name}": {
+   "web": [
+    "apiclient getPackageInfo",
+    "sdk getPackageInfo"
+   ]
+  },
+  "GET /Persons": {
+   "web": [
+    "apiclient getPeople",
+    "sdk getPersons"
+   ]
+  },
+  "GET /Persons/{name}": {
+   "web": [
+    "apiclient getPerson",
+    "sdk getPerson"
+   ]
+  },
+  "GET /Playlists/{playlistId}": {
+   "web": [
+    "sdk getPlaylist"
+   ]
+  },
+  "GET /Playlists/{playlistId}/Items": {
+   "web": [
+    "sdk getPlaylistItems"
+   ]
+  },
+  "GET /Playlists/{playlistId}/Users/{userId}": {
+   "web": [
+    "sdk getPlaylistUser"
+   ]
+  },
+  "GET /Plugins": {
+   "web": [
+    "sdk getPlugins"
+   ]
+  },
+  "GET /QuickConnect/Connect": {
+   "web": [
+    "sdk getQuickConnectState"
+   ]
+  },
+  "GET /QuickConnect/Enabled": {
+   "web": [
+    "sdk getQuickConnectEnabled"
+   ]
+  },
+  "GET /Repositories": {
+   "web": [
+    "sdk getRepositories"
+   ]
+  },
+  "GET /ScheduledTasks": {
+   "web": [
+    "sdk getTasks"
+   ]
+  },
+  "GET /ScheduledTasks/{taskId}": {
+   "web": [
+    "sdk getTask"
+   ]
+  },
+  "GET /Sessions": {
+   "web": [
+    "apiclient getSessions",
+    "sdk getSessions"
+   ]
+  },
+  "GET /Shows/NextUp": {
+   "web": [
+    "apiclient getNextUpEpisodes",
+    "sdk getNextUp"
+   ]
+  },
+  "GET /Shows/Upcoming": {
+   "web": [
+    "apiclient getUpcomingEpisodes",
+    "sdk getUpcomingEpisodes"
+   ]
+  },
+  "GET /Shows/{seriesId}/Episodes": {
+   "web": [
+    "apiclient getEpisodes",
+    "sdk getEpisodes"
+   ]
+  },
+  "GET /Shows/{seriesId}/Seasons": {
+   "web": [
+    "apiclient getSeasons",
+    "sdk getSeasons"
+   ]
+  },
+  "GET /Startup/Configuration": {
+   "web": [
+    "direct"
+   ]
+  },
+  "GET /Startup/User": {
+   "web": [
+    "direct"
+   ]
+  },
+  "GET /Studios": {
+   "web": [
+    "apiclient getStudios",
+    "sdk getStudios"
+   ]
+  },
+  "GET /SyncPlay/List": {
+   "web": [
+    "apiclient getSyncPlayGroups",
+    "sdk syncPlayGetGroups"
+   ]
+  },
+  "GET /System/ActivityLog/Entries": {
+   "web": [
+    "sdk getLogEntries"
+   ]
+  },
+  "GET /System/Configuration": {
+   "web": [
+    "sdk getConfiguration"
+   ]
+  },
+  "GET /System/Configuration/{key}": {
+   "web": [
+    "apiclient getNamedConfiguration",
+    "sdk getNamedConfiguration"
+   ]
+  },
+  "GET /System/Endpoint": {
+   "web": [
+    "apiclient getEndpointInfo",
+    "sdk getEndpointInfo"
+   ],
+   "android": [
+    "sdk getEndpointInfo"
+   ]
+  },
+  "GET /System/Info": {
+   "web": [
+    "apiclient getSystemInfo",
+    "sdk getSystemInfo"
+   ]
+  },
+  "GET /System/Info/Public": {
+   "web": [
+    "apiclient getPublicSystemInfo",
+    "sdk getPublicSystemInfo"
+   ]
+  },
+  "GET /System/Info/Storage": {
+   "web": [
+    "sdk getSystemStorage"
+   ]
+  },
+  "GET /System/Logs": {
+   "web": [
+    "sdk getServerLogs"
+   ]
+  },
+  "GET /System/Logs/Log": {
+   "web": [
+    "sdk getLogFile"
+   ]
+  },
+  "GET /UserItems/Resume": {
+   "web": [
+    "sdk getResumeItems"
+   ]
+  },
+  "GET /UserViews": {
+   "web": [
+    "sdk getUserViews"
+   ],
+   "android": [
+    "sdk getUserViews"
+   ]
+  },
+  "GET /UserViews/GroupingOptions": {
+   "web": [
+    "sdk getGroupingOptions"
+   ]
+  },
+  "GET /Users": {
+   "web": [
+    "apiclient getUsers",
+    "sdk getUsers"
+   ]
+  },
+  "GET /Users/Me": {
+   "web": [
+    "sdk getCurrentUser"
+   ],
+   "android": [
+    "sdk getCurrentUser"
+   ]
+  },
+  "GET /Users/Public": {
+   "web": [
+    "apiclient getPublicUsers",
+    "sdk getPublicUsers"
+   ]
+  },
+  "GET /Users/{userId}": {
+   "web": [
+    "apiclient getUser",
+    "sdk getUserById"
+   ]
+  },
+  "GET /Users/{userId}/Items": {
+   "web": [
+    "apiclient getItems"
+   ]
+  },
+  "GET /Users/{userId}/Items/Latest": {
+   "web": [
+    "apiclient getLatestItems"
+   ]
+  },
+  "GET /Users/{userId}/Items/Root": {
+   "web": [
+    "apiclient getRootFolder"
+   ]
+  },
+  "GET /Users/{userId}/Items/{itemId}": {
+   "web": [
+    "apiclient getItem"
+   ]
+  },
+  "GET /Users/{userId}/Items/{itemId}/Intros": {
+   "web": [
+    "apiclient getIntros"
+   ]
+  },
+  "GET /Users/{userId}/Items/{itemId}/LocalTrailers": {
+   "web": [
+    "apiclient getLocalTrailers"
+   ]
+  },
+  "GET /Users/{userId}/Items/{itemId}/SpecialFeatures": {
+   "web": [
+    "apiclient getSpecialFeatures"
+   ]
+  },
+  "GET /Users/{userId}/Views": {
+   "web": [
+    "apiclient getUserViews"
+   ]
+  },
+  "GET /Videos/{itemId}/AdditionalParts": {
+   "web": [
+    "apiclient getAdditionalVideoParts"
+   ]
+  },
+  "GET /Videos/{itemId}/stream": {
+   "android": [
+    "sdk getVideoStreamUrl"
+   ]
+  },
+  "GET /Videos/{itemId}/stream.{container}": {
+   "android": [
+    "sdk getVideoStreamByContainerUrl"
+   ]
+  },
+  "GET /web/ConfigurationPages": {
+   "web": [
+    "sdk getConfigurationPages"
+   ]
+  },
+  "HEAD /Audio/{itemId}/universal": {
+   "android": [
+    "sdk getUniversalAudioStreamUrl"
+   ]
+  },
+  "HEAD /Items/{itemId}/Images/{imageType}": {
+   "android": [
+    "sdk getItemImageUrl"
+   ]
+  },
+  "HEAD /Videos/{itemId}/stream": {
+   "android": [
+    "sdk getVideoStreamUrl"
+   ]
+  },
+  "HEAD /Videos/{itemId}/stream.{container}": {
+   "android": [
+    "sdk getVideoStreamByContainerUrl"
+   ]
+  },
+  "POST /Audio/{itemId}/Lyrics": {
+   "web": [
+    "sdk uploadLyrics"
+   ]
+  },
+  "POST /Audio/{itemId}/RemoteSearch/Lyrics/{lyricId}": {
+   "web": [
+    "sdk downloadRemoteLyrics"
+   ]
+  },
+  "POST /Auth/Keys": {
+   "web": [
+    "sdk createKey"
+   ]
+  },
+  "POST /Backup/Create": {
+   "web": [
+    "sdk createBackup"
+   ]
+  },
+  "POST /Backup/Restore": {
+   "web": [
+    "sdk startRestoreBackup"
+   ]
+  },
+  "POST /Branding/Splashscreen": {
+   "web": [
+    "sdk uploadCustomSplashscreen"
+   ]
+  },
+  "POST /Collections": {
+   "web": [
+    "sdk createCollection"
+   ]
+  },
+  "POST /Collections/{collectionId}/Items": {
+   "web": [
+    "sdk addToCollection"
+   ]
+  },
+  "POST /Devices/Options": {
+   "web": [
+    "sdk updateDeviceOptions"
+   ]
+  },
+  "POST /DisplayPreferences/{displayPreferencesId}": {
+   "web": [
+    "apiclient updateDisplayPreferences",
+    "sdk updateDisplayPreferences"
+   ]
+  },
+  "POST /Environment/ValidatePath": {
+   "web": [
+    "sdk validatePath"
+   ]
+  },
+  "POST /Items/RemoteSearch/Apply/{itemId}": {
+   "web": [
+    "sdk applySearchCriteria"
+   ]
+  },
+  "POST /Items/RemoteSearch/Book": {
+   "web": [
+    "sdk getBookRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/BoxSet": {
+   "web": [
+    "sdk getBoxSetRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/Movie": {
+   "web": [
+    "sdk getMovieRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/MusicAlbum": {
+   "web": [
+    "sdk getMusicAlbumRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/MusicArtist": {
+   "web": [
+    "sdk getMusicArtistRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/MusicVideo": {
+   "web": [
+    "sdk getMusicVideoRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/Person": {
+   "web": [
+    "sdk getPersonRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/Series": {
+   "web": [
+    "sdk getSeriesRemoteSearchResults"
+   ]
+  },
+  "POST /Items/RemoteSearch/Trailer": {
+   "web": [
+    "sdk getTrailerRemoteSearchResults"
+   ]
+  },
+  "POST /Items/{itemId}": {
+   "web": [
+    "apiclient updateItem",
+    "sdk updateItem"
+   ]
+  },
+  "POST /Items/{itemId}/ContentType": {
+   "web": [
+    "sdk updateItemContentType"
+   ]
+  },
+  "POST /Items/{itemId}/Images/{imageType}/{imageIndex}/Index": {
+   "web": [
+    "apiclient updateItemImageIndex",
+    "sdk updateItemImageIndex"
+   ]
+  },
+  "POST /Items/{itemId}/PlaybackInfo": {
+   "web": [
+    "sdk getPostedPlaybackInfo"
+   ],
+   "android": [
+    "sdk getPostedPlaybackInfo"
+   ]
+  },
+  "POST /Items/{itemId}/Refresh": {
+   "web": [
+    "apiclient refreshItem",
+    "sdk refreshItem"
+   ]
+  },
+  "POST /Items/{itemId}/RemoteImages/Download": {
+   "web": [
+    "sdk downloadRemoteImage"
+   ]
+  },
+  "POST /Items/{itemId}/RemoteSearch/Subtitles/{subtitleId}": {
+   "web": [
+    "sdk downloadRemoteSubtitles"
+   ]
+  },
+  "POST /Library/VirtualFolders": {
+   "web": [
+    "sdk addVirtualFolder"
+   ]
+  },
+  "POST /Library/VirtualFolders/Name": {
+   "web": [
+    "sdk renameVirtualFolder"
+   ]
+  },
+  "POST /Library/VirtualFolders/Paths": {
+   "web": [
+    "sdk addMediaPath"
+   ]
+  },
+  "POST /Library/VirtualFolders/Paths/Update": {
+   "web": [
+    "sdk updateMediaPath"
+   ]
+  },
+  "POST /LiveStreams/Open": {
+   "web": [
+    "sdk openLiveStream"
+   ]
+  },
+  "POST /LiveTv/ChannelMappings": {
+   "web": [
+    "sdk setChannelMapping"
+   ]
+  },
+  "POST /LiveTv/ListingProviders": {
+   "web": [
+    "sdk addListingProvider"
+   ]
+  },
+  "POST /LiveTv/Programs": {
+   "web": [
+    "apiclient getLiveTvPrograms"
+   ]
+  },
+  "POST /LiveTv/SeriesTimers": {
+   "web": [
+    "apiclient createLiveTvSeriesTimer"
+   ]
+  },
+  "POST /LiveTv/SeriesTimers/{timerId}": {
+   "web": [
+    "apiclient updateLiveTvSeriesTimer"
+   ]
+  },
+  "POST /LiveTv/Timers": {
+   "web": [
+    "apiclient createLiveTvTimer"
+   ]
+  },
+  "POST /LiveTv/Timers/{timerId}": {
+   "web": [
+    "apiclient updateLiveTvTimer"
+   ]
+  },
+  "POST /LiveTv/TunerHosts": {
+   "web": [
+    "sdk addTunerHost"
+   ]
+  },
+  "POST /Packages/Installed/{name}": {
+   "web": [
+    "sdk installPackage"
+   ]
+  },
+  "POST /Playlists": {
+   "web": [
+    "sdk createPlaylist"
+   ]
+  },
+  "POST /Playlists/{playlistId}": {
+   "web": [
+    "sdk updatePlaylist"
+   ]
+  },
+  "POST /Playlists/{playlistId}/Items": {
+   "web": [
+    "sdk addItemToPlaylist"
+   ]
+  },
+  "POST /Playlists/{playlistId}/Items/{itemId}/Move/{newIndex}": {
+   "web": [
+    "sdk moveItem"
+   ]
+  },
+  "POST /Plugins/{pluginId}/{version}/Disable": {
+   "web": [
+    "apiclient disablePlugin",
+    "sdk disablePlugin"
+   ]
+  },
+  "POST /Plugins/{pluginId}/{version}/Enable": {
+   "web": [
+    "apiclient enablePlugin",
+    "sdk enablePlugin"
+   ]
+  },
+  "POST /QuickConnect/Authorize": {
+   "web": [
+    "sdk authorizeQuickConnect"
+   ]
+  },
+  "POST /QuickConnect/Initiate": {
+   "web": [
+    "sdk initiateQuickConnect"
+   ]
+  },
+  "POST /Repositories": {
+   "web": [
+    "sdk setRepositories"
+   ]
+  },
+  "POST /ScheduledTasks/Running/{taskId}": {
+   "web": [
+    "apiclient startScheduledTask",
+    "sdk startTask"
+   ]
+  },
+  "POST /ScheduledTasks/{taskId}/Triggers": {
+   "web": [
+    "sdk updateTask"
+   ]
+  },
+  "POST /Sessions/Capabilities/Full": {
+   "web": [
+    "apiclient reportCapabilities"
+   ]
+  },
+  "POST /Sessions/Logout": {
+   "web": [
+    "apiclient logout",
+    "sdk reportSessionEnded"
+   ]
+  },
+  "POST /Sessions/Playing": {
+   "android": [
+    "sdk reportPlaybackStart"
+   ]
+  },
+  "POST /Sessions/Playing/Progress": {
+   "android": [
+    "sdk reportPlaybackProgress"
+   ]
+  },
+  "POST /Sessions/Playing/Stopped": {
+   "android": [
+    "sdk reportPlaybackStopped"
+   ]
+  },
+  "POST /Sessions/{sessionId}/Command": {
+   "web": [
+    "apiclient sendCommand"
+   ]
+  },
+  "POST /Sessions/{sessionId}/Message": {
+   "web": [
+    "apiclient sendMessageCommand",
+    "sdk sendMessageCommand"
+   ]
+  },
+  "POST /Sessions/{sessionId}/Playing": {
+   "web": [
+    "apiclient sendPlayCommand",
+    "sdk play"
+   ]
+  },
+  "POST /Sessions/{sessionId}/Playing/{command}": {
+   "web": [
+    "apiclient sendPlayStateCommand",
+    "sdk sendPlaystateCommand"
+   ]
+  },
+  "POST /Sessions/{sessionId}/Viewing": {
+   "web": [
+    "sdk displayContent"
+   ]
+  },
+  "POST /Startup/Complete": {
+   "web": [
+    "direct"
+   ]
+  },
+  "POST /Startup/Configuration": {
+   "web": [
+    "direct"
+   ]
+  },
+  "POST /Startup/RemoteAccess": {
+   "web": [
+    "direct"
+   ]
+  },
+  "POST /SyncPlay/Buffering": {
+   "web": [
+    "apiclient requestSyncPlayBuffering"
+   ]
+  },
+  "POST /SyncPlay/Join": {
+   "web": [
+    "apiclient joinSyncPlayGroup",
+    "sdk syncPlayJoinGroup"
+   ]
+  },
+  "POST /SyncPlay/Leave": {
+   "web": [
+    "apiclient leaveSyncPlayGroup",
+    "sdk syncPlayLeaveGroup"
+   ]
+  },
+  "POST /SyncPlay/MovePlaylistItem": {
+   "web": [
+    "apiclient requestSyncPlayMovePlaylistItem"
+   ]
+  },
+  "POST /SyncPlay/New": {
+   "web": [
+    "apiclient createSyncPlayGroup",
+    "sdk syncPlayCreateGroup"
+   ]
+  },
+  "POST /SyncPlay/NextItem": {
+   "web": [
+    "apiclient requestSyncPlayNextItem"
+   ]
+  },
+  "POST /SyncPlay/Pause": {
+   "web": [
+    "apiclient requestSyncPlayPause"
+   ]
+  },
+  "POST /SyncPlay/Ping": {
+   "web": [
+    "apiclient sendSyncPlayPing"
+   ]
+  },
+  "POST /SyncPlay/PreviousItem": {
+   "web": [
+    "apiclient requestSyncPlayPreviousItem"
+   ]
+  },
+  "POST /SyncPlay/Queue": {
+   "web": [
+    "apiclient requestSyncPlayQueue"
+   ]
+  },
+  "POST /SyncPlay/Ready": {
+   "web": [
+    "apiclient requestSyncPlayReady"
+   ]
+  },
+  "POST /SyncPlay/RemoveFromPlaylist": {
+   "web": [
+    "apiclient requestSyncPlayRemoveFromPlaylist"
+   ]
+  },
+  "POST /SyncPlay/Seek": {
+   "web": [
+    "apiclient requestSyncPlaySeek"
+   ]
+  },
+  "POST /SyncPlay/SetIgnoreWait": {
+   "web": [
+    "apiclient requestSyncPlaySetIgnoreWait"
+   ]
+  },
+  "POST /SyncPlay/SetNewQueue": {
+   "web": [
+    "apiclient requestSyncPlaySetNewQueue"
+   ]
+  },
+  "POST /SyncPlay/SetPlaylistItem": {
+   "web": [
+    "apiclient requestSyncPlaySetPlaylistItem"
+   ]
+  },
+  "POST /SyncPlay/SetRepeatMode": {
+   "web": [
+    "apiclient requestSyncPlaySetRepeatMode"
+   ]
+  },
+  "POST /SyncPlay/SetShuffleMode": {
+   "web": [
+    "apiclient requestSyncPlaySetShuffleMode"
+   ]
+  },
+  "POST /SyncPlay/Unpause": {
+   "web": [
+    "apiclient requestSyncPlayUnpause"
+   ]
+  },
+  "POST /System/Configuration": {
+   "web": [
+    "sdk updateConfiguration"
+   ]
+  },
+  "POST /System/Configuration/{key}": {
+   "web": [
+    "apiclient updateNamedConfiguration",
+    "sdk updateNamedConfiguration"
+   ]
+  },
+  "POST /System/Restart": {
+   "web": [
+    "sdk restartApplication"
+   ]
+  },
+  "POST /System/Shutdown": {
+   "web": [
+    "sdk shutdownApplication"
+   ]
+  },
+  "POST /UserFavoriteItems/{itemId}": {
+   "web": [
+    "sdk markFavoriteItem"
+   ]
+  },
+  "POST /UserImage": {
+   "web": [
+    "sdk postUserImage"
+   ]
+  },
+  "POST /UserPlayedItems/{itemId}": {
+   "web": [
+    "sdk markPlayedItem"
+   ],
+   "android": [
+    "sdk markPlayedItem"
+   ]
+  },
+  "POST /Users": {
+   "web": [
+    "sdk updateUser"
+   ]
+  },
+  "POST /Users/AuthenticateByName": {
+   "web": [
+    "apiclient authenticateUserByName",
+    "sdk authenticateUserByName"
+   ]
+  },
+  "POST /Users/AuthenticateWithQuickConnect": {
+   "web": [
+    "sdk authenticateWithQuickConnect"
+   ]
+  },
+  "POST /Users/Configuration": {
+   "web": [
+    "sdk updateUserConfiguration"
+   ]
+  },
+  "POST /Users/ForgotPassword": {
+   "web": [
+    "sdk forgotPassword"
+   ]
+  },
+  "POST /Users/ForgotPassword/Pin": {
+   "web": [
+    "sdk forgotPasswordPin"
+   ]
+  },
+  "POST /Users/New": {
+   "web": [
+    "sdk createUserByName"
+   ]
+  },
+  "POST /Users/Password": {
+   "web": [
+    "sdk updateUserPassword"
+   ]
+  },
+  "POST /Users/{userId}": {
+   "web": [
+    "apiclient updateUser"
+   ]
+  },
+  "POST /Users/{userId}/Configuration": {
+   "web": [
+    "apiclient updateUserConfiguration"
+   ]
+  },
+  "POST /Users/{userId}/Password": {
+   "web": [
+    "apiclient updateUserPassword"
+   ]
+  },
+  "POST /Users/{userId}/PlayedItems/{itemId}": {
+   "web": [
+    "apiclient markPlayed"
+   ]
+  },
+  "POST /Users/{userId}/Policy": {
+   "web": [
+    "apiclient updateUserPolicy",
+    "sdk updateUserPolicy"
+   ]
+  },
+  "POST /Videos/MergeVersions": {
+   "web": [
+    "sdk mergeVersions"
+   ]
+  },
+  "POST /Videos/{itemId}/Subtitles": {
+   "web": [
+    "sdk uploadSubtitle"
+   ]
+  }
+ },
+ "unmatched": [
+  "web DELETE Items/{}/Images (apiclient deleteItemImage)",
+  "web GET Users/{}/FavoriteItems/{} (apiclient updateFavoriteStatus)",
+  "web GET {}/RemoteImages (apiclient getAvailableRemoteImages)",
+  "web GET {}/RemoteImages/Providers (apiclient getRemoteImageProviders)",
+  "web POST Items/{}/Images (apiclient uploadItemImage)",
+  "web POST LiveStreams/MediaInfo (apiclient getLiveStreamMediaInfo)",
+  "web POST {}/RemoteImages/Download (apiclient downloadRemoteImage)"
+ ]
+}

@@ -1,0 +1,22 @@
+signed in as the ordinary user, asking with the administrator's userId:
+  200 /Users/{admin}
+  403 /Items?userId={admin}&limit=1
+  403 /Users/{admin}/Items?limit=1
+  403 /Items/{item}?userId={admin}
+  403 /Items/{item}/ThemeMedia?userId={admin}
+  403 /UserViews?userId={admin}
+  403 /UserItems/Resume?userId={admin}
+  403 /UserItems/{item}/UserData?userId={admin}
+  403 /Items/Latest?userId={admin}
+  403 /Shows/NextUp?userId={admin}
+  403 /DisplayPreferences/usersettings?userId={admin}&client=emby
+  403 /Persons?userId={admin}&limit=1
+  403 /Search/Hints?searchTerm=a&userId={admin}
+  403 /Genres?userId={admin}
+  403 /Channels?userId={admin}
+  403 /Items/Suggestions?userId={admin}
+  403 /Items/Filters?userId={admin}
+not signed in:
+  subtitle 200
+  attachment none on this server
+signed out 204 204

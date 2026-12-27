@@ -1,0 +1,26 @@
+#pragma code_page(65001)
+1 ICON "@ROOT@/packaging/icons/crabaret-server.ico"
+1 24 "@ROOT@/packaging/windows/app.manifest"
+1 VERSIONINFO
+FILEVERSION @NUMBERS@
+PRODUCTVERSION @NUMBERS@
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "ProductName", "Crabaret Server"
+      VALUE "FileDescription", "@TITLE@"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "ProductVersion", "@VERSION@"
+      VALUE "OriginalFilename", "@FILE@"
+      VALUE "LegalCopyright", "GNU General Public License, version 3 or later"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

@@ -1,0 +1,2222 @@
+{
+ "AccessSchedules": {
+  "purpose": "Hours in which a user may watch.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DayOfWeek",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "StartHour",
+    "type": "REAL",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "EndHour",
+    "type": "REAL",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "ActivityLogs": {
+  "purpose": "What happened on the server, for administrators.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Name",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Overview",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ShortOverview",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Type",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateCreated",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "LogSeverity",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RowVersion",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "AncestorIds": {
+  "purpose": "Which folders and series an item sits under.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ParentItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   }
+  ],
+  "links": [
+   {
+    "column": "ParentItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   },
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "ApiKeys": {
+  "purpose": "Keys that programs sign in with.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "DateCreated",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DateLastActivity",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Name",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "AccessToken",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "AttachmentStreamInfos": {
+  "purpose": "Files attached inside a video, such as fonts.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Index",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Codec",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CodecTag",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Comment",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Filename",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "MimeType",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "BaseItemImageInfos": {
+  "purpose": "Pictures belonging to an item.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Blurhash",
+    "type": "BLOB",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateModified",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Height",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ImageType",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Path",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Width",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "BaseItemMetadataFields": {
+  "purpose": "Fields of an item locked against automatic updates.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "BaseItemProviders": {
+  "purpose": "An item's ids at outside databases such as TMDb.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ProviderId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ProviderValue",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "BaseItemTrailerTypes": {
+  "purpose": "Kinds of trailer an item is.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "BaseItems": {
+  "purpose": "Everything in the library: films, series, seasons, episodes, music, books, photos, folders, collections, playlists.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Album",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "AlbumArtists",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Artists",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Audio",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ChannelId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CleanName",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CommunityRating",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CriticRating",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CustomRating",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Data",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateCreated",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateLastMediaAdded",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateLastRefreshed",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateLastSaved",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DateModified",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "EndDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "EpisodeTitle",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ExternalId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ExternalSeriesId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ExternalServiceId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ExtraType",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ForcedSortName",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Genres",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Height",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IndexNumber",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "InheritedParentalRatingSubValue",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "InheritedParentalRatingValue",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsFolder",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsInMixedFolder",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsLocked",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsMovie",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsRepeat",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsSeries",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsVirtualItem",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "LUFS",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "MediaType",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Name",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "NormalizationGain",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "OfficialRating",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "OriginalLanguage",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "OriginalTitle",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Overview",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "OwnerId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ParentId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ParentIndexNumber",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Path",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PreferredMetadataCountryCode",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PreferredMetadataLanguage",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PremiereDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PresentationUniqueKey",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PrimaryVersionId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ProductionLocations",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ProductionYear",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RunTimeTicks",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SeasonId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SeasonName",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SeriesId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SeriesName",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SeriesPresentationUniqueKey",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ShowId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Size",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SortName",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "StartDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Studios",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Tagline",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Tags",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "TopParentId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "TotalBitrate",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Type",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "UnratedType",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Width",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ParentId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   },
+   {
+    "column": "OwnerId",
+    "table": "BaseItems",
+    "on_delete": "NO ACTION"
+   }
+  ]
+ },
+ "Chapters": {
+  "purpose": "Chapter marks in a video.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ChapterIndex",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "StartPositionTicks",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Name",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ImagePath",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ImageDateModified",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "CustomItemDisplayPreferences": {
+  "purpose": "Extra display settings a client keeps per item.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Client",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Key",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Value",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "DeviceOptions": {
+  "purpose": "A custom name for a device.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "DeviceId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "CustomName",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "Devices": {
+  "purpose": "Signed-in devices and their tokens.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "AccessToken",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "AppName",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "AppVersion",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DeviceName",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DeviceId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsActive",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DateCreated",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DateModified",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DateLastActivity",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "DisplayPreferences": {
+  "purpose": "A user's display settings per client.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Client",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ShowSidebar",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ShowBackdrop",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ScrollDirection",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IndexBy",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SkipForwardLength",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "SkipBackwardLength",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ChromecastVersion",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "EnableNextVideoInfoOverlay",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DashboardTheme",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "TvHome",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "HomeSection": {
+  "purpose": "The order of rows on a user's home page.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "DisplayPreferencesId",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Order",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Type",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "DisplayPreferencesId",
+    "table": "DisplayPreferences",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "ImageInfos": {
+  "purpose": "A user's profile picture.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "LastModified",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Path",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "ItemDisplayPreferences": {
+  "purpose": "How a user views and sorts one library.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Client",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ViewType",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RememberIndexing",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IndexBy",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RememberSorting",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "SortBy",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "SortOrder",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "ItemValues": {
+  "purpose": "Distinct genres, studios, tags and artists.",
+  "columns": [
+   {
+    "name": "ItemValueId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Type",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Value",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "CleanValue",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "ItemValuesMap": {
+  "purpose": "Which items have which genre, studio, tag or artist.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ItemValueId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemValueId",
+    "table": "ItemValues",
+    "on_delete": "CASCADE"
+   },
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "KeyframeData": {
+  "purpose": "Keyframe positions, used to cut streams.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "TotalDuration",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "KeyframeTicks",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "LinkedChildren": {
+  "purpose": "Items inside playlists, collections and linked versions.",
+  "columns": [
+   {
+    "name": "ParentId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "SortOrder",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ChildId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ChildType",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ParentId",
+    "table": "BaseItems",
+    "on_delete": "NO ACTION"
+   },
+   {
+    "column": "ChildId",
+    "table": "BaseItems",
+    "on_delete": "NO ACTION"
+   }
+  ]
+ },
+ "MediaSegments": {
+  "purpose": "Intro, outro, recap and similar ranges.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "EndTicks",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "SegmentProviderId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "StartTicks",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Type",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "MediaStreamInfos": {
+  "purpose": "Video, audio and subtitle tracks in a file.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "StreamIndex",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "AspectRatio",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "AverageFrameRate",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "BitDepth",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "BitRate",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "BlPresentFlag",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ChannelLayout",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Channels",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Codec",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CodecTag",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "CodecTimeBase",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ColorPrimaries",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ColorSpace",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ColorTransfer",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Comment",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DvBlSignalCompatibilityId",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DvLevel",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DvProfile",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DvVersionMajor",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DvVersionMinor",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "ElPresentFlag",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Height",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsAnamorphic",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsAvc",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsDefault",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsExternal",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsForced",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "IsHearingImpaired",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsInterlaced",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "KeyFrames",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Language",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Level",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "NalLengthSize",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Path",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PixelFormat",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Profile",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RealFrameRate",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RefFrames",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Rotation",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RpuPresentFlag",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SampleRate",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "StreamType",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "TimeBase",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Title",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Width",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Hdr10PlusPresentFlag",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsOriginal",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "PeopleBaseItemMap": {
+  "purpose": "Who did what in an item.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "PeopleId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Role",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "ListOrder",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SortOrder",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "PeopleId",
+    "table": "Peoples",
+    "on_delete": "CASCADE"
+   },
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "Peoples": {
+  "purpose": "Actors, directors and other people.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Name",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "PersonType",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "Permissions": {
+  "purpose": "Rights switched on or off per user.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Kind",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RowVersion",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Value",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "Preferences": {
+  "purpose": "Per-user lists, such as blocked tags and allowed folders.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Kind",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RowVersion",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Value",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "TrickplayInfos": {
+  "purpose": "Preview thumbnail sheets for seeking.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Width",
+    "type": "INTEGER",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "Height",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "TileWidth",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "TileHeight",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "ThumbnailCount",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Interval",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Bandwidth",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": []
+ },
+ "UserData": {
+  "purpose": "A user's progress, watched state, favourites and ratings.",
+  "columns": [
+   {
+    "name": "ItemId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "UserId",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "CustomDataKey",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "AudioStreamIndex",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "IsFavorite",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "LastPlayedDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "Likes",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PlayCount",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "PlaybackPositionTicks",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Played",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Rating",
+    "type": "REAL",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SubtitleStreamIndex",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RetentionDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   }
+  ],
+  "links": [
+   {
+    "column": "UserId",
+    "table": "Users",
+    "on_delete": "CASCADE"
+   },
+   {
+    "column": "ItemId",
+    "table": "BaseItems",
+    "on_delete": "CASCADE"
+   }
+  ]
+ },
+ "Users": {
+  "purpose": "People who sign in.",
+  "columns": [
+   {
+    "name": "Id",
+    "type": "TEXT",
+    "required": true,
+    "key": true
+   },
+   {
+    "name": "AudioLanguagePreference",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "AuthenticationProviderId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "CastReceiverId",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "DisplayCollectionsView",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "DisplayMissingEpisodes",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "EnableAutoLogin",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "EnableLocalPassword",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "EnableNextEpisodeAutoPlay",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "EnableUserPreferenceAccess",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "HidePlayedInLatest",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "InternalId",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "InvalidLoginAttemptCount",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "LastActivityDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "LastLoginDate",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "LoginAttemptsBeforeLockout",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "MaxActiveSessions",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "MaxParentalRatingScore",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "MustUpdatePassword",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Password",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "PasswordResetProviderId",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "PlayDefaultAudioTrack",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RememberAudioSelections",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RememberSubtitleSelections",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "RemoteClientBitrateLimit",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "RowVersion",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "SubtitleLanguagePreference",
+    "type": "TEXT",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "SubtitleMode",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "SyncPlayAccess",
+    "type": "INTEGER",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "Username",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   },
+   {
+    "name": "MaxParentalRatingSubScore",
+    "type": "INTEGER",
+    "required": false,
+    "key": false
+   },
+   {
+    "name": "NormalizedUsername",
+    "type": "TEXT",
+    "required": true,
+    "key": false
+   }
+  ],
+  "links": []
+ }
+}

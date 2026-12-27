@@ -1,0 +1,2 @@
+While this file is here, Crabaret Server keeps its settings and users in the folder "data" beside it, and nothing anywhere else.
+Without it they would be kept in your user profile.

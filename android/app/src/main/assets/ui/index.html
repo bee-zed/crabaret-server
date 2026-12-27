@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Crabaret Server</title>
+<script>document.documentElement.classList.toggle('light', location.hash === '#light')</script>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<nav id="rail" aria-label="Places"></nav>
+<div id="content">
+<header id="bar"></header>
+<main id="page"></main>
+</div>
+<div id="sheet" hidden></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

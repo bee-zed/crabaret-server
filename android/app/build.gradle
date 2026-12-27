@@ -1,0 +1,36 @@
+plugins { id 'com.android.application' }
+
+// The signing key stays outside the project: a properties file with storeFile, storePassword, keyAlias, keyPassword
+def keyFile = file(System.getenv('CRABARET_SIGNING') ?: "${System.getProperty('user.home')}/.local/share/crabaret-signing/signing.properties")
+def key = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace 'com.crabaret.hub'
+    compileSdk 36
+    defaultConfig {
+        // -Pbench: a second copy with its own data, so that tests never touch somebody's own server
+        applicationId project.hasProperty('bench') ? 'com.crabaret.hub.bench' : 'com.crabaret.hub'
+        manifestPlaceholders = [label: project.findProperty('label') ?: (project.hasProperty('bench') ? 'Crabaret Bench' : '@string/app_name')]
+        minSdk 26
+        targetSdk 36
+        versionCode 5
+        versionName '0.4.2'
+    }
+    // -Pstore: for the Play Store, which updates its apps itself and forbids apps to do that. Leaves out the code and the permission.
+    // The test copy cannot be updated by the normal app's file, so it has none of this either.
+    def store = project.hasProperty('store') || project.hasProperty('bench')
+    sourceSets {
+        main.java.srcDir store ? 'src/store/java' : 'src/updates/java'
+        if (!store) { release.manifest.srcFile 'src/updates/AndroidManifest.xml'; debug.manifest.srcFile 'src/updates/AndroidManifest.xml' }
+    }
+    signingConfigs { if (key.storeFile) own { storeFile file(key.storeFile); storePassword key.storePassword; keyAlias key.keyAlias; keyPassword key.keyPassword } }
+    buildTypes { release { minifyEnabled false; if (key.storeFile) signingConfig signingConfigs.own } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    // Modules are programs, so they must be unpacked as files that can be started
+    packaging { jniLibs { useLegacyPackaging true; keepDebugSymbols += '**/*.so' } }
+    androidResources { noCompress += ['zip', 'woff2'] }
+    splits { abi { enable project.hasProperty('perAbi'); reset(); include 'arm64-v8a', 'armeabi-v7a'; universalApk false } }
+    dependenciesInfo { includeInApk false; includeInBundle false }
+    lint { checkReleaseBuilds false }
+}

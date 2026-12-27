@@ -1,0 +1,28 @@
+{
+  "id": "media",
+  "name": "Media",
+  "description": "Films and series, for any app made for Jellyfin",
+  "version": "0.3.0",
+  "program": "libmedia_server.so",
+  "arguments": ["--data", "{data}", "--config", "{config}", "--web", "{web}", "--stop-with-parent"],
+  "web": "web.zip",
+  "open": "/web/",
+  "discovery": "discovery",
+  "convert": "prepare",
+  "exits": { "3": "port-in-use", "10": "restart" },
+  "settingsPages": { "all": "/mypreferencesmenu", "folders": "/dashboard/libraries", "convert": "/dashboard/prepared" },
+  "extras": ["users", "scan", "libraries", "metrics", "activity"],
+  "settings": [
+    { "key": "libraries", "type": "folders", "label": "Folders", "live": true, "kinds": { "movies": "Films", "tvshows": "Series" }, "default": [] },
+    { "key": "serverName", "type": "text", "label": "Name on the network", "live": true, "default": "{device}" },
+    { "key": "tmdbKey", "type": "text", "label": "Key for posters and descriptions", "optional": true, "live": true, "recommend": "Get posters and descriptions", "help": "A free key from The Movie Database (themoviedb.org, under Settings, API). With it, the titles and years of your films and series are sent there. Without it, nothing is.", "default": "" },
+    { "key": "prepare", "type": "switch", "label": "Prepare films while charging", "help": "Makes a 720p version of films that some players or slow Wi-Fi cannot manage. Your own files stay as they are.", "live": true, "default": false },
+    { "key": "prepareGb", "type": "number", "label": "Space for prepared films, in GB", "help": "Two hours take about 2.4 GB.", "live": true, "min": 1, "max": 2000, "default": 10 },
+    { "key": "convertLive", "type": "switch", "label": "Convert while watching", "help": "For films that a player cannot play as they are.", "live": true, "default": true },
+    { "key": "setUpFromOtherDevices", "type": "switch", "label": "Allow the first user from another device", "help": "Anyone on your Wi-Fi could then become the administrator. Turns itself off once there is one.", "live": true, "default": false, "people": "first" },
+    { "key": "checkUpdates", "type": "switch", "label": "Look for updates", "help": "Once a day, on GitHub.", "live": true, "default": true },
+    { "key": "port", "type": "number", "label": "Port", "help": "Change this if another app on the phone already uses it.", "min": 1024, "max": 65535, "default": 16192, "defaultBefore": 8096 },
+    { "key": "discovery", "type": "switch", "label": "Let apps find this server", "help": "Apps on the same Wi-Fi find it without typing the address.", "default": true },
+    { "key": "mediaSignIn", "type": "switch", "label": "Sign-in needed for video files", "help": "Turn off only for a player that cannot sign in. Anyone on your network could then open files if they know their address.", "default": true }
+  ]
+}

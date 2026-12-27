@@ -1,0 +1,106 @@
+{
+ "server": "jellyfin",
+ "name": "Jellyfin in HomeDroid",
+ "recording": false,
+ "when": "2026-12-27 05:57:22",
+ "device": "SM-A202K",
+ "versions": {
+  "com.crabaret.hub.bench": "0.4.2",
+  "dev.homedroid": "1.2.0"
+ },
+ "numbers": {
+  "start": {
+   "ready_s": 72.44,
+   "first_answer_s": 8.66
+  },
+  "memory_app_open": {
+   "programs": {
+    "setsid": 2.4,
+    "libsshd.so": 4.5,
+    "libcaddy.so": 34.0,
+    "libproot.so": 1.1,
+    "jellyfin": 228.6,
+    "dev.homedroid": 49.8
+   },
+   "total_mb": 320.4,
+   "processes": 8
+  },
+  "memory_at_rest": {
+   "programs": {
+    "setsid": 2.4,
+    "libsshd.so": 4.5,
+    "libcaddy.so": 34.1,
+    "libproot.so": 1.1,
+    "jellyfin": 226.8,
+    "dev.homedroid": 39.0
+   },
+   "total_mb": 307.9,
+   "processes": 8
+  },
+  "size_mb": 52.3,
+  "use": {
+   "Nothing runs (baseline)": {
+    "seconds": 60.0,
+    "whole_cpu_percent": 6.46,
+    "server_cpu_s": 0.0,
+    "server_cpu_core_percent": 0.0,
+    "free_mb": 759,
+    "server_rss_mb": 0.0
+   },
+   "Start": {
+    "seconds": 76.0,
+    "whole_cpu_percent": 33.73,
+    "server_cpu_s": 174.31,
+    "server_cpu_core_percent": 229.36,
+    "free_mb": 626,
+    "server_rss_mb": 382.3
+   },
+   "At rest": {
+    "seconds": 120.0,
+    "whole_cpu_percent": 6.19,
+    "server_cpu_s": 0.47,
+    "server_cpu_core_percent": 0.39,
+    "free_mb": 609,
+    "server_rss_mb": 393.7
+   }
+  },
+  "more_than_baseline": {
+   "cpu_percent": -0.27,
+   "memory_taken_mb": 150
+  }
+ },
+ "spoiled": [],
+ "before": {
+  "model": "SM-A202K",
+  "battery": 100,
+  "charging": true,
+  "temperature": 27.9,
+  "thermal": 0,
+  "locked": false,
+  "speed_limit_percent": [
+   100,
+   100
+  ],
+  "free_gb": 3.7
+ },
+ "quiet": {
+  "laptop_percent": 14.1,
+  "temperature": 27.9,
+  "thermal": 0,
+  "waited_s": 37
+ },
+ "server_version": "10.11.11",
+ "after": {
+  "model": "SM-A202K",
+  "battery": 100,
+  "charging": true,
+  "temperature": 27.8,
+  "thermal": 0,
+  "locked": false,
+  "speed_limit_percent": [
+   100,
+   100
+  ],
+  "free_gb": 3.6
+ }
+}

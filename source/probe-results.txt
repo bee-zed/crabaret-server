@@ -1,0 +1,26 @@
+no sign-in: video file                       206 video/mp4                                        bytes 0-99/16287847  100 bytes
+no sign-in: download                         401                                                    0 bytes
+no sign-in: poster                           200 image/jpeg                                         5554 bytes
+no sign-in: HLS master                       401                                                    0 bytes
+no sign-in: item                             401                                                    0 bytes
+no sign-in: public users                     200 application/json; charset=utf-8                    []
+path in mixed case                           200 application/json; charset=utf-8                    {"LocalAddress":"http://127.0.0.1:8096","ServerName":"Home Server","Version":"13.0.0","Pro
+query names and enum in mixed case           200 application/json; charset=utf-8                    {"Items":[{"Name":"Agent 327: Operation Barbershop","ServerId":"a91c0c4c85bd4ed6b358fce997
+camelCase profile                            200 application/json; profile="CamelCase"; charset=u   {"localAddress":"http://127.0.0.1:8096","serverName":"Home Server","version":"13.0.0","pro
+header X-Emby-Token                          401                                                    0 bytes
+query api_key                                401                                                    0 bytes
+query ApiKey                                 200 application/json; charset=utf-8                    {"OperatingSystemDisplayName":"","HasPendingRestart":false,"IsShuttingDown":false,"Support
+unknown name in list                         200 application/json; charset=utf-8                    {"Items":[{"Name":"Agent 327: Operation Barbershop","ServerId":"a91c0c4c85bd4ed6b358fce997
+malformed id                                 400 application/json; charset=utf-8                    {"type":"https://tools.ietf.org/html/rfc9110#section-15.5.1","title":"One or more validati
+unknown id                                   404 application/json; charset=utf-8                    {"type":"https://tools.ietf.org/html/rfc9110#section-15.5.5","title":"Not Found","status":
+id with dashes                               200 application/json; charset=utf-8                    {"Name":"Agent 327: Operation Barbershop","OriginalTitle":"Agent 327: Operation Barbershop
+malformed number                             400 application/json; charset=utf-8                    {"type":"https://tools.ietf.org/html/rfc9110#section-15.5.1","title":"One or more validati
+hidden Users/{id}/Items                      200 application/json; charset=utf-8                    {"Items":[{"Name":"Movies","ServerId":"a91c0c4c85bd4ed6b358fce997b9d037","Id":"f137a2dd21b
+prefix /emby                                 404                                                    0 bytes
+prefix /mediabrowser                         404                                                    0 bytes
+/health                                      200 text/plain                                         Healthy
+/                                            302                                                   web/ 0 bytes
+/metrics                                     404                                                    0 bytes
+Items without limit: returned 43 of 43
+dates 2026-12-22T20:30:50.5558308Z 2017-05-11T22:00:00.0000000Z | nulls sent: 1 | keys 53
+signed out 204

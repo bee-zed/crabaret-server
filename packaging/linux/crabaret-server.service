@@ -1,0 +1,47 @@
+# The server for the whole computer, also when nobody is signed in. It is off until you turn it on:
+#   sudo crabaret-server --add-user anna
+#   sudo systemctl enable --now crabaret-server
+[Unit]
+Description=Crabaret media server
+Documentation=file:///usr/share/doc/crabaret-server/README
+After=network.target
+
+[Service]
+User=crabaret-server
+Group=crabaret-server
+ExecStart=/usr/lib/crabaret-server/media-server --data /var/lib/crabaret-server --web /usr/lib/crabaret-server/web --restarts
+StateDirectory=crabaret-server
+StateDirectoryMode=0700
+RuntimeDirectory=crabaret-server
+UMask=0077
+Restart=on-failure
+RestartSec=2
+# 10: it asks for a new start. 3 and 4: the port is taken, or the settings cannot be read, and trying again would not help
+RestartForceExitStatus=10
+RestartPreventExitStatus=2 3 4
+
+# It reads films and writes only its own folder
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

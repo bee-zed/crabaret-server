@@ -1,0 +1,32 @@
+name: crabaret-server
+arch: ${DEB}
+platform: linux
+version: ${VERSION}
+release: "1"
+section: video
+priority: optional
+maintainer: Crabaret <bee-zed@users.noreply.github.com>
+description: |
+  Media server for your films and series
+  Serves films and series to any app made for Jellyfin, and brings its own web app.
+  A separate project, not made or endorsed by the Jellyfin team.
+license: GPL-3.0-or-later
+contents:
+  - { src: "${T}/program/", dst: /usr/lib/crabaret-server, type: tree }
+  - { src: "${BIN}/crabaret-server", dst: /usr/lib/crabaret-server/crabaret-server, file_info: { mode: 0755 } }
+  - { src: /usr/lib/crabaret-server/crabaret-server, dst: /usr/bin/crabaret-server, type: symlink }
+  - { src: packaging/linux/crabaret-server.service, dst: /usr/lib/systemd/system/crabaret-server.service, file_info: { mode: 0644 } }
+  - { src: packaging/linux/sysusers.conf, dst: /usr/lib/sysusers.d/crabaret-server.conf, file_info: { mode: 0644 } }
+  - { src: packaging/linux/crabaret-server.desktop, dst: /usr/share/applications/crabaret-server.desktop, file_info: { mode: 0644 } }
+  - { src: packaging/icons/crabaret-server.png, dst: /usr/share/icons/hicolor/256x256/apps/crabaret-server.png, file_info: { mode: 0644 } }
+  - { src: packaging/linux/README.service, dst: /usr/share/doc/crabaret-server/README, file_info: { mode: 0644 } }
+  - { src: "${T}/licences/", dst: /usr/share/doc/crabaret-server/licences, type: tree }
+scripts:
+  postinstall: packaging/linux/after-install.sh
+  preremove: packaging/linux/before-remove.sh
+  postremove: packaging/linux/after-remove.sh
+overrides:
+  deb: { recommends: [zenity] }
+  rpm: { recommends: [zenity] }
+deb: { compression: xz }
+rpm: { compression: xz }

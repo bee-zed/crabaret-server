@@ -1,0 +1,15 @@
+target/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/assets/licences/
+android/app/src/main/assets/modules/media/web.zip
+/brand/out/
+scripts/bench/hit
+scripts/bench/hit-arm64
+/deploy/web/
+/deploy/out/
+__pycache__/
+/packaging/out/
