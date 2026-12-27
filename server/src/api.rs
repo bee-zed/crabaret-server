@@ -4,6 +4,7 @@ mod accounts;
 mod admin;
 mod files;
 mod items;
+mod module;
 mod playback_info;
 mod public;
 mod sessions;
@@ -21,14 +22,13 @@ use crate::{
     http::*,
     joining::What,
     library::*,
-    platform::memory,
-    prepare, query,
+    query,
     store::*,
     util::*,
     App,
 };
-use accounts::{decide, join, sign_in};
-use admin::{answer, apply, identify};
+use accounts::{join, sign_in};
+use admin::{apply, identify};
 use axum::{
     body::Body,
     extract::{ConnectInfo, FromRequestParts, Request, State},
@@ -42,7 +42,7 @@ use signed::Signed;
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tickets::{known_again, old_tickets, ticket_fits, ticket_in, ticket_opens};
 use web::web;
-use work::{heavy, too_many};
+use work::too_many;
 
 pub const SCAN_TASK: &str = "7738148ffcd07979c7ceb148e06b3aed";
 pub const NOBODY: &str = "00000000000000000000000000000000";
@@ -623,65 +623,31 @@ async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
         ),
     };
     match (m, s) {
-        ("GET", ["status"]) => {
-            let l = app.everything();
-            let n = |k| l.items().filter(|i| i.kind == k).count();
-            let playing: Vec<_> = store.sessions().iter().map(|x| dto::session(app, &l, x)).filter(|x| x.get("NowPlayingItem").is_some()).map(|x| json!({ "user": x["UserName"], "device": x["DeviceName"], "title": x["NowPlayingItem"]["Name"], "series": x["NowPlayingItem"]["SeriesName"], "paused": x["PlayState"]["IsPaused"] })).collect();
-            let update = crate::update::show(app, None);
-            let conf = app.config();
-            ok(json!({ "name": conf.server_name, "version": env!("CARGO_PKG_VERSION"), "update": update, "port": conf.port, "upSeconds": (now() - app.started) / TICKS, "memoryBytes": memory(), "movies": n(Kind::Movie), "series": n(Kind::Series), "episodes": n(Kind::Episode), "users": store.users().len(), "administrator": store.has_administrator(), "playing": playing,
-                "scan": { "running": app.scanning.load(std::sync::atomic::Ordering::Relaxed), "finishedAt": app.scanned.lock().unwrap().1 / (TICKS / 1000), "problems": l.told() }, "details": app.details.lock().unwrap().clone(), "waiting": store.waiting().len(), "signUp": { "open": conf.open_sign_up, "approval": conf.sign_up_approval, "allFolders": conf.sign_up_all_folders, "folders": conf.sign_up_folders }, "libraries": l.views().map(|v| json!({ "id": v.id, "name": v.name, "kind": v.collection, "path": v.path, "items": l.children(&v.id).count() })).collect::<Vec<_>>() }))
-        }
-        ("POST", ["scan"]) => { app.scan_all(); done() }
-        ("POST", ["reload"]) => { let _one = app.changing.lock().unwrap(); say(app.reload()) }
-        ("POST", ["settings"]) => { let (a, b) = (app.clone(), c.body.clone()); answer(tokio::task::spawn_blocking(move || crate::settings::change(&a, &b)).await) }
-        ("POST", ["update"]) => { let a = app.clone(); answer(tokio::task::spawn_blocking(move || crate::update::check_by_hand(&a)).await) }
-        ("GET", ["waiting"]) => ok(store.waiting().iter().map(|u| json!({ "id": u.id, "username": u.username, "name": u.name, "email": u.email, "since": u.waiting / (TICKS / 1000) })).collect::<Vec<_>>().into()),
-        ("POST" | "DELETE", ["waiting", _]) => say(decide(c, m == "POST", &norm_id(&raw[1]).unwrap_or_default(), "The owner").map_err(|e| if e.is_empty() { "This person is no longer waiting.".into() } else { e })),
-        ("POST", ["users", _, "folders"]) => say(store.edit(&norm_id(&raw[1]).unwrap_or_default(), |u, _| { u.folders = app.folders_in(&c.body, u.folders.take())?; Ok(()) }).map(|_| ())),
-        ("GET", ["convert"]) | ("GET", ["convert", "next"]) => {
-            let a = app.clone();
-            let next = s.len() == 2;
-            match tokio::task::spawn_blocking(move || prepare::look(&a.dir, &a.library(), &a.config().clone())).await { Ok((o, job)) => ok(if next { job.unwrap_or(Value::Null) } else { o }), _ => empty(StatusCode::INTERNAL_SERVER_ERROR) }
-        }
+        ("GET", ["status"]) => module::status(c),
+        ("POST", ["scan"]) => module::scan(c),
+        ("POST", ["reload"]) => module::reload(c),
+        ("POST", ["settings"]) => module::settings(c).await,
+        ("POST", ["update"]) => module::check_update(c).await,
+        ("GET", ["waiting"]) => module::waiting(c),
+        ("POST" | "DELETE", ["waiting", _]) => module::answer_waiting(c, m == "POST", &raw[1]),
+        ("POST", ["users", _, "folders"]) => module::folders(c, &raw[1]),
+        ("GET", ["convert"]) => module::look(c, false).await,
+        ("GET", ["convert", "next"]) => module::look(c, true).await,
         ("GET", ["live"]) => ok(crate::live::work(app)),
-        ("POST", ["live", n]) => { if let Ok(n) = n.parse() { crate::live::ended(app, n, &c.body) } done() }
-        ("POST", ["convert", "now"]) => { *app.converting.lock().unwrap() = c.body.clone(); done() }
+        ("POST", ["live", n]) => module::live_report(c, n),
+        ("POST", ["convert", "now"]) => module::converting(c),
         // The phone app shows the web app's settings to whoever holds the phone, as the first
         // administrator
-        ("POST", ["sign-in"]) => {
-            let Some(mut u) = store.users().into_iter().find(|u| u.admin) else { return say(Err("Create your user first.".into())) };
-            let s = store.sign_in(&mut u, "This phone", "crabaret-app", brand::NAME, env!("CARGO_PKG_VERSION"));
-            ok(json!({ "token": s.token, "user": u.id, "server": store.server_id, "name": app.config().server_name }))
-        }
-        ("POST", ["convert", _]) => {
-            let (a, id, b) = (app.clone(), norm_id(&raw[1]).unwrap_or_default(), c.body.clone());
-            say(tokio::task::spawn_blocking(move || prepare::result(&a.dir, &a.library(), &id, &b)).await.unwrap_or_else(|e| Err(e.to_string())))
-        }
-        ("DELETE", ["convert"]) => { let d = app.dir.clone(); say(tokio::task::spawn_blocking(move || prepare::clear(&d)).await.unwrap_or_else(|e| Err(e.to_string()))) }
-        ("GET", ["metrics"]) => {
-            let l = app.library();
-            let plays: Vec<_> = store.activity().iter().filter(|a| a.kind == "VideoPlayback" && a.at > now() - 7 * 86_400 * TICKS).map(|a| a.at / (TICKS / 1000)).collect();
-            let sizes: Vec<_> = l.views().map(|v| json!({ "name": v.name, "bytes": l.descendants(&v.id).iter().map(|i| i.size).sum::<u64>() })).collect();
-            let mut m = crate::metrics::report();
-            for (k, v) in [("plays", json!(plays)), ("storage", json!(sizes)), ("memoryBytes", json!(memory())), ("upSeconds", json!((now() - app.started) / TICKS))] { m[k] = v }
-            ok(m)
-        }
-        ("GET", ["activity"]) => ok(store.activity().into_iter().take(50).map(|a| json!({ "at": a.at / (TICKS / 1000), "text": a.name, "severity": a.severity })).collect::<Vec<_>>().into()),
-        ("GET", ["users"]) => ok(store.users().iter().map(|u| json!({ "id": u.id, "username": u.username, "name": u.name, "admin": u.admin, "allFolders": u.limits().is_none(), "folders": u.limits().unwrap_or(&[]), "lastLogin": u.last_login / (TICKS / 1000) })).collect::<Vec<_>>().into()),
-        ("POST", ["users"]) => {
-            let (a, n, name, mail, p) = (app.clone(), text("username"), text("name"), text("email"), text("password"));
-            let admin = !store.has_administrator() || c.body["admin"] == true;
-            match heavy(move || { a.store.add_user(&n, &name, &mail, &p, admin)?; if admin { crate::joining::close_set_up(&a) } Ok(()) }).await { Ok(x) => say(x), Err(r) => r }
-        }
-        ("DELETE", ["users", _]) => say(store.delete_user(&norm_id(&raw[1]).unwrap_or_default())),
-        ("POST", ["users", _, "password"]) => {
-            let Some(u) = store.user(&norm_id(&raw[1]).unwrap_or_default()) else { return missing() };
-            let p = text("password");
-            if let Err(e) = good_password(&p) { return say(Err(e)) }
-            match heavy(move || hash(&p)).await { Ok(Ok(h)) => { if store.edit(&u.id, |u, _| { u.hash = h; Ok(()) }).is_err() { return missing() } store.end_sessions(&u.id, None); store.password_changed(&u); done() } _ => empty(StatusCode::INTERNAL_SERVER_ERROR) }
-        }
-        ("POST", ["stop"]) => { app.stop.notify_one(); done() }
+        ("POST", ["sign-in"]) => module::sign_in(c),
+        ("POST", ["convert", _]) => module::conversion_result(c, &raw[1]).await,
+        ("DELETE", ["convert"]) => module::clear_conversions(c).await,
+        ("GET", ["metrics"]) => module::metrics(c),
+        ("GET", ["activity"]) => module::activity(c),
+        ("GET", ["users"]) => module::users(c),
+        ("POST", ["users"]) => module::add_user(c).await,
+        ("DELETE", ["users", _]) => module::delete_user(c, &raw[1]),
+        ("POST", ["users", _, "password"]) => module::set_password(c, &raw[1]).await,
+        ("POST", ["stop"]) => module::stop(c),
         _ => missing(),
     }
 }
