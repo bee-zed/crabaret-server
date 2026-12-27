@@ -1,6 +1,27 @@
 //! The Jellyfin API, as far as this server implements it. Every address is handled here, so what is missing is logged by name.
-use crate::{platform::{self, memory}, access::Seen, pack, brand, dto::{self, Want}, http::*, library::*, playback, prepare, probe::Track, query, store::*, subtitles, util::*, App, joining::{self, Door, Form, No, What}};
-use axum::{body::Body, extract::{ConnectInfo, FromRequestParts, Request, State}, http::{header, request::Parts, HeaderValue, Method, StatusCode}, response::Response};
+use crate::{
+    access::Seen,
+    brand,
+    dto::{self, Want},
+    http::*,
+    joining::{self, Door, Form, No, What},
+    library::*,
+    pack,
+    platform::{self, memory},
+    playback, prepare,
+    probe::Track,
+    query,
+    store::*,
+    subtitles,
+    util::*,
+    App,
+};
+use axum::{
+    body::Body,
+    extract::{ConnectInfo, FromRequestParts, Request, State},
+    http::{header, request::Parts, HeaderValue, Method, StatusCode},
+    response::Response,
+};
 use serde_json::{json, Map, Value};
 use std::{collections::HashSet, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
@@ -8,43 +29,109 @@ use tokio::sync::Semaphore;
 pub const SCAN_TASK: &str = "7738148ffcd07979c7ceb148e06b3aed";
 pub const NOBODY: &str = "00000000000000000000000000000000";
 /// The signed-in user behind a request
-pub struct Caller { pub user: User, pub session: Session }
+pub struct Caller {
+    pub user: User,
+    pub session: Session,
+}
 /// `l`: the library as the person behind the request sees it, and `who` that is (nothing without a sign-in). No route looks anywhere else.
-struct Ctx<'a> { app: &'a Arc<App>, l: Seen, who: String, parts: &'a Parts, q: Query, body: Value, addr: SocketAddr, me: Option<Caller>, token: String, /** the sign-in that a film being sent hangs on: the one behind the ticket, or their own */ by: String }
+struct Ctx<'a> {
+    app: &'a Arc<App>,
+    l: Seen,
+    who: String,
+    parts: &'a Parts,
+    q: Query,
+    body: Value,
+    addr: SocketAddr,
+    me: Option<Caller>,
+    token: String,
+    /** the sign-in that a film being sent hangs on: the one behind the ticket, or their own */
+    by: String,
+}
 
-pub async fn handle(State(app): State<Arc<App>>, ConnectInfo(addr): ConnectInfo<SocketAddr>, req: Request) -> Response {
+pub async fn handle(
+    State(app): State<Arc<App>>,
+    ConnectInfo(addr): ConnectInfo<SocketAddr>,
+    req: Request,
+) -> Response {
     let (mut parts, body) = req.into_parts();
     let addr = app.visitor(addr, &parts.headers);
-    if !parts.uri.path().starts_with("/_module") { crate::metrics::asked() }
-    let mut r = if parts.method == Method::OPTIONS { done() } else { route(&app, &mut parts, body, addr).await };
+    if !parts.uri.path().starts_with("/_module") {
+        crate::metrics::asked()
+    }
+    let mut r = if parts.method == Method::OPTIONS {
+        done()
+    } else {
+        route(&app, &mut parts, body, addr).await
+    };
     let h = r.headers_mut();
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     // Apps that are websites on other addresses may call the API, as with Jellyfin. Sign-in is by token, never by cookie, so this gives
     // nothing away. It does not hold for making accounts and for the program on this device: no website elsewhere has business there.
     let own = own_only(parts.uri.path());
-    let origin = if own { None } else { app.origin(parts.headers.get(header::ORIGIN)) };
-    if !own && origin.as_ref().is_none_or(|o| o != "*") { h.append(header::VARY, HeaderValue::from_static("origin")); }
-    if let Some(o) = origin { h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o); }
+    let origin = if own {
+        None
+    } else {
+        app.origin(parts.headers.get(header::ORIGIN))
+    };
+    if !own && origin.as_ref().is_none_or(|o| o != "*") {
+        h.append(header::VARY, HeaderValue::from_static("origin"));
+    }
+    if let Some(o) = origin {
+        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, o);
+    }
     if parts.method == Method::OPTIONS && h.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN) {
         h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, HeaderValue::from_static("authorization, content-type, range, x-emby-token, x-emby-authorization, x-mediabrowser-token"));
-        h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, DELETE, HEAD, OPTIONS"));
-        h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("86400"));
+        h.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, DELETE, HEAD, OPTIONS"),
+        );
+        h.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("86400"),
+        );
     }
     r
 }
 
 /// Addresses that only this server's own pages and the program that runs it may use
 fn own_only(path: &str) -> bool {
-    let p = percent_encoding::percent_decode_str(path).decode_utf8_lossy().to_lowercase();
-    let s: Vec<_> = p.split('/').filter(|s| !s.is_empty() && !matches!(*s, "emby" | "mediabrowser")).take(2).collect();
-    matches!(s[..], ["_module", ..] | ["crabaret", "setup" | "signup" | "start"])
+    let p = percent_encoding::percent_decode_str(path)
+        .decode_utf8_lossy()
+        .to_lowercase();
+    let s: Vec<_> = p
+        .split('/')
+        .filter(|s| !s.is_empty() && !matches!(*s, "emby" | "mediabrowser"))
+        .take(2)
+        .collect();
+    matches!(
+        s[..],
+        ["_module", ..] | ["crabaret", "setup" | "signup" | "start"]
+    )
 }
 async fn route(app: &Arc<App>, parts: &mut Parts, body: Body, addr: SocketAddr) -> Response {
-    let raw: Vec<String> = parts.uri.path().split('/').filter(|s| !s.is_empty()).map(|s| percent_encoding::percent_decode_str(s).decode_utf8_lossy().into_owned()).collect();
+    let raw: Vec<String> = parts
+        .uri
+        .path()
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            percent_encoding::percent_decode_str(s)
+                .decode_utf8_lossy()
+                .into_owned()
+        })
+        .collect();
     let mut low: Vec<String> = raw.iter().map(|s| s.to_lowercase()).collect();
     let mut raw = raw;
-    if low.first().map_or(true, |f| f == "web") { return web(app, parts, &raw).await }
-    if low.len() > 1 && (low[0] == "emby" || low[0] == "mediabrowser") { low.remove(0); raw.remove(0); }
+    if low.first().map_or(true, |f| f == "web") {
+        return web(app, parts, &raw).await;
+    }
+    if low.len() > 1 && (low[0] == "emby" || low[0] == "mediabrowser") {
+        low.remove(0);
+        raw.remove(0);
+    }
     let mut q = Query::parse(parts.uri.query().unwrap_or(""));
     // Older addresses put the user in the path: /Users/{id}/Items/... is /Items/...?userId={id}
     if low.len() > 2 && low[0] == "users" {
@@ -64,59 +151,168 @@ async fn route(app: &Arc<App>, parts: &mut Parts, body: Body, addr: SocketAddr) 
         }
     }
     let auth = auth_parts(&parts.headers);
-    let head = |k: &str| parts.headers.get(k).and_then(|v| v.to_str().ok()).map(String::from);
-    let token = auth.get("token").cloned().or_else(|| head("x-emby-token")).or_else(|| head("x-mediabrowser-token")).or_else(|| q.get("apikey").or(q.get("api_key")).map(String::from)).unwrap_or_default();
+    let head = |k: &str| {
+        parts
+            .headers
+            .get(k)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from)
+    };
+    let token = auth
+        .get("token")
+        .cloned()
+        .or_else(|| head("x-emby-token"))
+        .or_else(|| head("x-mediabrowser-token"))
+        .or_else(|| q.get("apikey").or(q.get("api_key")).map(String::from))
+        .unwrap_or_default();
     let visit = parts.extensions.get::<crate::connections::Visit>().cloned();
     old_tickets(app);
-    if low[0] == "videos" { if let Some(id) = low.get(1).and_then(|i| norm_id(i)) {
-        let t = if low.len() > 4 && matches!(low[2].as_str(), "pack" | "live") { Some(raw[3].as_str()) } else { q.get("playsessionid") };
-        if let Some(t) = t { known_again(app, t, &id) }
-    } }
-    let caller = || app.store.session(&token).and_then(|s| Some(Caller { user: app.store.user(&s.user)?, session: s }));
+    if low[0] == "videos" {
+        if let Some(id) = low.get(1).and_then(|i| norm_id(i)) {
+            let t = if low.len() > 4 && matches!(low[2].as_str(), "pack" | "live") {
+                Some(raw[3].as_str())
+            } else {
+                q.get("playsessionid")
+            };
+            if let Some(t) = t {
+                known_again(app, t, &id)
+            }
+        }
+    }
+    let caller = || {
+        app.store.session(&token).and_then(|s| {
+            Some(Caller {
+                user: app.store.user(&s.user)?,
+                session: s,
+            })
+        })
+    };
     let me = caller();
-    if me.is_some() { app.store.touch(&token) }
+    if me.is_some() {
+        app.store.touch(&token)
+    }
     if low[0] == "socket" {
         let Some(me) = me else { return unauthorized() };
-        let up = match axum::extract::ws::WebSocketUpgrade::from_request_parts(parts, &()).await { Ok(u) => u, Err(_) => return empty(StatusCode::BAD_REQUEST) };
-        if visit.is_some_and(|v| !v.socket(&me.user.id)) { return too_many("Too many connections at once.", 60) }
+        let up = match axum::extract::ws::WebSocketUpgrade::from_request_parts(parts, &()).await {
+            Ok(u) => u,
+            Err(_) => return empty(StatusCode::BAD_REQUEST),
+        };
+        if visit.is_some_and(|v| !v.socket(&me.user.id)) {
+            return too_many("Too many connections at once.", 60);
+        }
         let app = app.clone();
-        return up.max_message_size(1 << 20).on_upgrade(move |s| crate::socket::run(app, me, s));
+        return up
+            .max_message_size(1 << 20)
+            .on_upgrade(move |s| crate::socket::run(app, me, s));
     }
-    let method = if parts.method == Method::HEAD { "GET".to_string() } else { parts.method.to_string() };
+    let method = if parts.method == Method::HEAD {
+        "GET".to_string()
+    } else {
+        parts.method.to_string()
+    };
     let seg: Vec<&str> = low.iter().map(String::as_str).collect();
     // A ticket counts for the person who got it, and for nobody else
     let (who, by) = match ticket_in(&seg, &raw, &q, tick()) {
         Some(t) if me.is_none() || matches!(seg[..], ["videos", _, "pack" | "live", ..]) => t,
-        _ => me.as_ref().map(|m| (m.user.id.clone(), token.clone())).unwrap_or_default(),
+        _ => me
+            .as_ref()
+            .map(|m| (m.user.id.clone(), token.clone()))
+            .unwrap_or_default(),
     };
     // The turn comes before the body, so that those who wait hold no memory
     if let Some(v) = visit.filter(|_| !who.is_empty()) {
-        if !v.known(&who).await { return too_many("Too many requests at once.", 1) }
+        if !v.known(&who).await {
+            return too_many("Too many requests at once.", 1);
+        }
     }
     // What strangers may send is small, and it has to arrive in time
-    let most = if me.is_some() || !app.config().media_sign_in && low[0] == "videos" { 2 << 20 } else { 64 << 10 };
-    let bytes = match tokio::time::timeout(Duration::from_secs(30), axum::body::to_bytes(body, most)).await { Ok(Ok(b)) => b, Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE), Err(_) => return empty(StatusCode::REQUEST_TIMEOUT) };
-    let body = if bytes.is_empty() { Value::Null } else {
-        match serde_json::from_slice(&bytes) { Ok(v) => v, Err(_) if parts.method == Method::GET => Value::Null, Err(_) => return invalid("body", "") }
+    let most = if me.is_some() || !app.config().media_sign_in && low[0] == "videos" {
+        2 << 20
+    } else {
+        64 << 10
+    };
+    let bytes =
+        match tokio::time::timeout(Duration::from_secs(30), axum::body::to_bytes(body, most)).await
+        {
+            Ok(Ok(b)) => b,
+            Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
+            Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
+        };
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_slice(&bytes) {
+            Ok(v) => v,
+            Err(_) if parts.method == Method::GET => Value::Null,
+            Err(_) => return invalid("body", ""),
+        }
     };
     // The sign-in or a right may have ended while this one waited or its body was on the way
-    if !by.is_empty() && app.store.session(&by).is_none() { return unauthorized() }
+    if !by.is_empty() && app.store.session(&by).is_none() {
+        return unauthorized();
+    }
     let me = me.and_then(|_| caller());
     // Without a sign-in a picture is shown to the person for whom its address was made
-    let who = if !who.is_empty() || !matches!(seg[..], ["items", _, "images", ..]) { who } else { q.get("tag").and_then(|t| app.from_tag(t)).map_or(who, |u| u.id) };
-    let Some(l) = app.library_for(&who) else { return unauthorized() };
-    let c = Ctx { app, l, who, parts, q, body, addr, me, token, by };
-    if seg[0] == "_module" { return module(&c, &method, &seg[1..], &raw[1..]).await }
-    if let Some(r) = open(&c, &method, &seg, &auth).await { return r }
+    let who = if !who.is_empty() || !matches!(seg[..], ["items", _, "images", ..]) {
+        who
+    } else {
+        q.get("tag")
+            .and_then(|t| app.from_tag(t))
+            .map_or(who, |u| u.id)
+    };
+    let Some(l) = app.library_for(&who) else {
+        return unauthorized();
+    };
+    let c = Ctx {
+        app,
+        l,
+        who,
+        parts,
+        q,
+        body,
+        addr,
+        me,
+        token,
+        by,
+    };
+    if seg[0] == "_module" {
+        return module(&c, &method, &seg[1..], &raw[1..]).await;
+    }
+    if let Some(r) = open(&c, &method, &seg, &auth).await {
+        return r;
+    }
     if let ["videos", id, "pack", _, _, ..] = seg[..] {
         let film = norm_id(id).filter(|i| ticket_fits(&raw[3], i, tick()));
-        return match film.and_then(|i| c.l.get(&i).cloned()) { Some(i) if method == "GET" => pack_file(&c, &i, &raw[4..].join("/")).await, _ => unauthorized() };
+        return match film.and_then(|i| c.l.get(&i).cloned()) {
+            Some(i) if method == "GET" => pack_file(&c, &i, &raw[4..].join("/")).await,
+            _ => unauthorized(),
+        };
     }
     if let ["videos", id, "live", _, _] = seg[..] {
-        if method != "GET" || !norm_id(id).is_some_and(|i| ticket_fits(&raw[3], &i, tick()) && c.l.get(&i).is_some()) { return unauthorized() }
+        if method != "GET"
+            || !norm_id(id)
+                .is_some_and(|i| ticket_fits(&raw[3], &i, tick()) && c.l.get(&i).is_some())
+        {
+            return unauthorized();
+        }
         return match crate::live::get(app, &raw[3], &raw[4]).await {
-            crate::live::Answer::List(t) => reply(StatusCode::OK, "application/vnd.apple.mpegurl", t),
-            crate::live::Answer::File(p) => send_file(&p, Send { method: &c.parts.method, headers: &c.parts.headers, cache: "no-store", kind: Some("video/mp4"), download: None, still: None }).await,
+            crate::live::Answer::List(t) => {
+                reply(StatusCode::OK, "application/vnd.apple.mpegurl", t)
+            }
+            crate::live::Answer::File(p) => {
+                send_file(
+                    &p,
+                    Send {
+                        method: &c.parts.method,
+                        headers: &c.parts.headers,
+                        cache: "no-store",
+                        kind: Some("video/mp4"),
+                        download: None,
+                        still: None,
+                    },
+                )
+                .await
+            }
             crate::live::Answer::Missing => missing(),
             crate::live::Answer::Late => empty(StatusCode::SERVICE_UNAVAILABLE),
             crate::live::Answer::Broken => empty(StatusCode::INTERNAL_SERVER_ERROR),
@@ -124,48 +320,103 @@ async fn route(app: &Arc<App>, parts: &mut Parts, body: Body, addr: SocketAddr) 
     }
     if c.me.is_none() {
         // An open media door, when the owner has chosen it
-        let media = matches!(seg[..], ["videos", _, "stream" | "subtitles", ..]) || matches!(seg[..], ["videos", _, s, ..] if s.starts_with("stream.")) || matches!(seg[..], ["videos", _, _, "subtitles", ..]);
+        let media = matches!(seg[..], ["videos", _, "stream" | "subtitles", ..])
+            || matches!(seg[..], ["videos", _, s, ..] if s.starts_with("stream."))
+            || matches!(seg[..], ["videos", _, _, "subtitles", ..]);
         // Players outside the app cannot sign in, but bring the ticket that a signed-in app was given for this film
-        let ticket = c.q.get("playsessionid").is_some_and(|t| ticket_opens(&seg, t, tick()));
-        if !ticket && !(media && !app.config().media_sign_in) { return unauthorized() }
+        let ticket =
+            c.q.get("playsessionid")
+                .is_some_and(|t| ticket_opens(&seg, t, tick()));
+        if !ticket && !(media && !app.config().media_sign_in) {
+            return unauthorized();
+        }
         return media_file(&c, &seg, &raw).await.unwrap_or_else(missing);
     }
-    if let Some(r) = media_file(&c, &seg, &raw).await { return r }
+    if let Some(r) = media_file(&c, &seg, &raw).await {
+        return r;
+    }
     match signed_in(&c, &method, &seg, &raw).await {
         Ok(r) => r,
         Err(Some(r)) => r,
         Err(None) => {
-            log(format!("not supported: {} /{}", method, seg.iter().map(|s| if norm_id(s).is_some() { "{id}" } else { s }).collect::<Vec<_>>().join("/")));
+            log(format!(
+                "not supported: {} /{}",
+                method,
+                seg.iter()
+                    .map(|s| if norm_id(s).is_some() { "{id}" } else { s })
+                    .collect::<Vec<_>>()
+                    .join("/")
+            ));
             missing()
         }
     }
 }
 
 async fn web(app: &App, parts: &Parts, raw: &[String]) -> Response {
-    let Some(root) = &app.web else { return missing() };
+    let Some(root) = &app.web else {
+        return missing();
+    };
     if raw.is_empty() || (raw.len() == 1 && !parts.uri.path().ends_with('/')) {
         let mut r = empty(StatusCode::FOUND);
-        r.headers_mut().insert(header::LOCATION, HeaderValue::from_static("/web/"));
+        r.headers_mut()
+            .insert(header::LOCATION, HeaderValue::from_static("/web/"));
         return r;
     }
-    if raw[1..].iter().any(|s| s.starts_with('.') || s.contains(['/', '\\', '\0']) || platform::odd_name(s)) { return missing() }
-    let rel = if raw.len() == 1 { "index.html".into() } else { raw[1..].join("/") };
+    if raw[1..]
+        .iter()
+        .any(|s| s.starts_with('.') || s.contains(['/', '\\', '\0']) || platform::odd_name(s))
+    {
+        return missing();
+    }
+    let rel = if raw.len() == 1 {
+        "index.html".into()
+    } else {
+        raw[1..].join("/")
+    };
     let path = root.join(&rel);
     let hashed = rel.ends_with(".chunk.js") || rel.ends_with(".css") || rel.ends_with(".woff2");
-    let cache = if hashed { "public, max-age=31536000, immutable" } else { "no-cache" };
+    let cache = if hashed {
+        "public, max-age=31536000, immutable"
+    } else {
+        "no-cache"
+    };
     let gz = PathBuf::from(format!("{}.gz", path.display()));
-    let takes = parts.headers.get(header::ACCEPT_ENCODING).and_then(|v| v.to_str().ok()).is_some_and(|v| v.contains("gzip"));
+    let takes = parts
+        .headers
+        .get(header::ACCEPT_ENCODING)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("gzip"));
     // The phone app carries only the compressed copies
-    let small = tokio::fs::metadata(&gz).await.is_ok() && (takes || tokio::fs::metadata(&path).await.is_err());
-    let mut r = send_file(if small { &gz } else { &path }, Send { method: &parts.method, headers: &parts.headers, cache, kind: Some(mime(&path)), download: None, still: None }).await;
+    let small = tokio::fs::metadata(&gz).await.is_ok()
+        && (takes || tokio::fs::metadata(&path).await.is_err());
+    let mut r = send_file(
+        if small { &gz } else { &path },
+        Send {
+            method: &parts.method,
+            headers: &parts.headers,
+            cache,
+            kind: Some(mime(&path)),
+            download: None,
+            still: None,
+        },
+    )
+    .await;
     if small {
-        r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-        r.headers_mut().insert(header::VARY, HeaderValue::from_static("accept-encoding"));
+        r.headers_mut()
+            .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        r.headers_mut()
+            .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
     // Pages: what may run in them, and that no other website can show them inside its own to trick somebody into pressing something
     if rel.ends_with(".html") {
-        r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static(MAY));
-        r.headers_mut().insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
+        r.headers_mut().insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(MAY),
+        );
+        r.headers_mut().insert(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("SAMEORIGIN"),
+        );
     }
     r
 }
@@ -174,8 +425,18 @@ async fn web(app: &App, parts: &Parts, raw: &[String]) -> Response {
 const MAY: &str = "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval' https://www.gstatic.com https://www.youtube.com; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src * data: blob:; media-src * data: blob:; connect-src * data: blob:; worker-src 'self' blob:; frame-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 
 /// What anyone may ask for without signing in
-async fn open(c: &Ctx<'_>, m: &str, s: &[&str], auth: &std::collections::HashMap<String, String>) -> Option<Response> {
-    let host = c.parts.headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or("");
+async fn open(
+    c: &Ctx<'_>,
+    m: &str,
+    s: &[&str],
+    auth: &std::collections::HashMap<String, String>,
+) -> Option<Response> {
+    let host = c
+        .parts
+        .headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .unwrap_or("");
     Some(match (m, s) {
         ("GET", ["system", "info", "public"]) => ok(dto::public_info(c.app, host)),
         ("GET" | "POST", ["system", "ping"]) => ok(brand::PROTOCOL_PRODUCT.into()),
@@ -185,21 +446,57 @@ async fn open(c: &Ctx<'_>, m: &str, s: &[&str], auth: &std::collections::HashMap
         ("GET", ["users", "public"]) => ok(json!([])),
         ("GET", ["branding", "configuration"]) => ok(json!({ "SplashscreenEnabled": false })),
         ("GET", ["branding", "css" | "css.css"]) => reply(StatusCode::OK, "text/css", ""),
-        ("GET", ["getutctime"]) => ok(json!({ "RequestReceptionTime": iso(now()), "ResponseTransmissionTime": iso(now()) })),
+        ("GET", ["getutctime"]) => ok(
+            json!({ "RequestReceptionTime": iso(now()), "ResponseTransmissionTime": iso(now()) }),
+        ),
         // Pictures cannot bring a sign-in; the address is sealed instead
         ("GET", ["crabaret", "found", _]) => {
             static FEW: Semaphore = Semaphore::const_new(3);
-            let (a, n) = (c.app.clone(), c.parts.uri.path().rsplit('/').next().unwrap_or("").to_string());
-            match work(FEW.acquire().await.ok()?, move || crate::details::preview(&a, &n)).await { Some(Some((k, b))) => { let mut r = reply(StatusCode::OK, k, b); r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=86400")); r } _ => missing() }
+            let (a, n) = (
+                c.app.clone(),
+                c.parts
+                    .uri
+                    .path()
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or("")
+                    .to_string(),
+            );
+            match work(FEW.acquire().await.ok()?, move || {
+                crate::details::preview(&a, &n)
+            })
+            .await
+            {
+                Some(Some((k, b))) => {
+                    let mut r = reply(StatusCode::OK, k, b);
+                    r.headers_mut().insert(
+                        header::CACHE_CONTROL,
+                        HeaderValue::from_static("private, max-age=86400"),
+                    );
+                    r
+                }
+                _ => missing(),
+            }
         }
-        ("GET", ["crabaret", "welcome"]) => ok(Door::of(c.app, c.addr.ip(), joining::here(c.app, c.addr.ip(), &c.parts.headers)).welcome()),
+        ("GET", ["crabaret", "welcome"]) => ok(Door::of(
+            c.app,
+            c.addr.ip(),
+            joining::here(c.app, c.addr.ip(), &c.parts.headers),
+        )
+        .welcome()),
         // An app looks here first, to know whether it and this server fit together
         ("GET", ["crabaret", "version"]) => ok(brand::version()),
         ("GET", ["crabaret", "start", key]) => {
             let mut r = empty(StatusCode::FOUND);
-            r.headers_mut().insert(header::LOCATION, HeaderValue::from_static("/web/"));
-            r.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-            if let Some(v) = joining::pass(c.app, c.addr.ip(), key).and_then(|v| HeaderValue::from_str(&v).ok()) { r.headers_mut().insert(header::SET_COOKIE, v); }
+            r.headers_mut()
+                .insert(header::LOCATION, HeaderValue::from_static("/web/"));
+            r.headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            if let Some(v) =
+                joining::pass(c.app, c.addr.ip(), key).and_then(|v| HeaderValue::from_str(&v).ok())
+            {
+                r.headers_mut().insert(header::SET_COOKIE, v);
+            }
             r
         }
         ("POST", ["crabaret", "setup"]) => join(c, What::SetUp).await,
@@ -207,11 +504,39 @@ async fn open(c: &Ctx<'_>, m: &str, s: &[&str], auth: &std::collections::HashMap
         ("POST", ["users", "authenticatebyname"]) => sign_in(c, auth).await,
         ("GET", ["items", id, "images", kind]) | ("GET", ["items", id, "images", kind, _]) => {
             let i = norm_id(id).and_then(|i| c.l.get(&i));
-            let x = i.and_then(|i| match *kind { "primary" => i.primary.as_ref(), "backdrop" => i.backdrop.as_ref(), "logo" => i.logo.as_ref(), "thumb" => i.thumb.as_ref(), _ => None });
+            let x = i.and_then(|i| match *kind {
+                "primary" => i.primary.as_ref(),
+                "backdrop" => i.backdrop.as_ref(),
+                "logo" => i.logo.as_ref(),
+                "thumb" => i.thumb.as_ref(),
+                _ => None,
+            });
             let Some(x) = x else { return Some(missing()) };
-            let cache = if c.q.get("tag").is_some_and(|t| t.split('-').next() == Some(&x.tag)) { "private, max-age=31536000, immutable" } else { "private, max-age=3600" };
-            let Some(f) = opened(c.app, &x.path).await else { return Some(missing()) };
-            send_open(f, &x.path, Send { method: &c.parts.method, headers: &c.parts.headers, cache, kind: Some(mime(&x.path)), download: None, still: None }).await
+            let cache = if c
+                .q
+                .get("tag")
+                .is_some_and(|t| t.split('-').next() == Some(&x.tag))
+            {
+                "private, max-age=31536000, immutable"
+            } else {
+                "private, max-age=3600"
+            };
+            let Some(f) = opened(c.app, &x.path).await else {
+                return Some(missing());
+            };
+            send_open(
+                f,
+                &x.path,
+                Send {
+                    method: &c.parts.method,
+                    headers: &c.parts.headers,
+                    cache,
+                    kind: Some(mime(&x.path)),
+                    download: None,
+                    still: None,
+                },
+            )
+            .await
         }
         _ => return None,
     })
@@ -224,40 +549,110 @@ fn too_many(t: impl Into<String>, seconds: i64) -> Response {
 }
 type Place = tokio::sync::SemaphorePermit<'static>;
 /// Work outside the threads that answer. It keeps its place until it is really done: whoever asked for it may have hung up long before.
-async fn work<T: std::marker::Send + 'static>(place: Place, f: impl FnOnce() -> T + std::marker::Send + 'static) -> Option<T> {
-    tokio::task::spawn_blocking(move || { let _place = place; f() }).await.ok()
+async fn work<T: std::marker::Send + 'static>(
+    place: Place,
+    f: impl FnOnce() -> T + std::marker::Send + 'static,
+) -> Option<T> {
+    tokio::task::spawn_blocking(move || {
+        let _place = place;
+        f()
+    })
+    .await
+    .ok()
 }
 /// A place for the heavy work with passwords, which is done for two at a time. Err: so many wait already that it is better to say so.
 async fn turn() -> Result<Place, Response> {
     static TWO: Semaphore = Semaphore::const_new(2);
-    let busy = || too_many("Many people are signing in just now. Try again in a moment.", 5);
-    match tokio::time::timeout(Duration::from_secs(10), TWO.acquire()).await { Ok(Ok(p)) => Ok(p), _ => Err(busy()) }
+    let busy = || {
+        too_many(
+            "Many people are signing in just now. Try again in a moment.",
+            5,
+        )
+    };
+    match tokio::time::timeout(Duration::from_secs(10), TWO.acquire()).await {
+        Ok(Ok(p)) => Ok(p),
+        _ => Err(busy()),
+    }
 }
-async fn heavy<T: std::marker::Send + 'static>(f: impl FnOnce() -> T + std::marker::Send + 'static) -> Result<T, Response> {
-    work(turn().await?, f).await.ok_or_else(|| empty(StatusCode::INTERNAL_SERVER_ERROR))
+async fn heavy<T: std::marker::Send + 'static>(
+    f: impl FnOnce() -> T + std::marker::Send + 'static,
+) -> Result<T, Response> {
+    work(turn().await?, f)
+        .await
+        .ok_or_else(|| empty(StatusCode::INTERNAL_SERVER_ERROR))
 }
 /// The answer to somebody who has to wait
-fn wait(what: &str, n: i64) -> Response { too_many(format!("{what}. Try again in {}.", crate::tries::words(n)), n) }
+fn wait(what: &str, n: i64) -> Response {
+    too_many(
+        format!("{what}. Try again in {}.", crate::tries::words(n)),
+        n,
+    )
+}
 /// An account without anybody signed in. The app then signs in as usual.
 async fn join(c: &Ctx<'_>, what: What) -> Response {
     let no = |n: No| match n {
         No::Refused(t) => reply(StatusCode::FORBIDDEN, "text/plain", t),
-        No::Often => reply(StatusCode::TOO_MANY_REQUESTS, "text/plain", "Too many accounts or attempts from this device. Try again later."),
+        No::Often => reply(
+            StatusCode::TOO_MANY_REQUESTS,
+            "text/plain",
+            "Too many accounts or attempts from this device. Try again later.",
+        ),
         No::Wrong(t) => reply(StatusCode::BAD_REQUEST, "text/plain", t),
     };
     let from = c.addr.ip();
     let here = joining::here(c.app, from, &c.parts.headers);
     // A website elsewhere can send a form to this server from somebody's browser, but not one of this type
-    if !c.parts.headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.trim().to_ascii_lowercase().starts_with("application/json")) { return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE) }
-    if let Err(n) = Door::of(c.app, from, here).may(what) { return no(n) }
+    if !c
+        .parts
+        .headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| {
+            v.trim()
+                .to_ascii_lowercase()
+                .starts_with("application/json")
+        })
+    {
+        return empty(StatusCode::UNSUPPORTED_MEDIA_TYPE);
+    }
+    if let Err(n) = Door::of(c.app, from, here).may(what) {
+        return no(n);
+    }
     let text = |k: &str| c.body[k].as_str().unwrap_or("").to_string();
-    let f = Form { username: text("Username"), name: text("Name"), email: text("Email"), password: text("Password") };
+    let f = Form {
+        username: text("Username"),
+        name: text("Name"),
+        email: text("Email"),
+        password: text("Password"),
+    };
     let app = c.app.clone();
-    match heavy(move || { let r = Door::of(&app, from, here).join(what, &f); if r.is_ok() && what == What::SetUp { crate::joining::close_set_up(&app) } r }).await {
+    match heavy(move || {
+        let r = Door::of(&app, from, here).join(what, &f);
+        if r.is_ok() && what == What::SetUp {
+            crate::joining::close_set_up(&app)
+        }
+        r
+    })
+    .await
+    {
         Ok(Ok(u)) => {
-            let how = if what == What::SetUp { "set up this server" } else if u.waiting != 0 { "asked for an account" } else { "signed up" };
-            c.app.store.note("UserCreated", &format!("{} ({}) {how}", u.name, u.username), &format!("IP address: {}", from.to_canonical()), &u.id, "Information");
-            ok(json!({ "Id": u.id, "Username": u.username, "Name": u.name, "IsAdministrator": u.admin, "Waiting": u.waiting != 0 }))
+            let how = if what == What::SetUp {
+                "set up this server"
+            } else if u.waiting != 0 {
+                "asked for an account"
+            } else {
+                "signed up"
+            };
+            c.app.store.note(
+                "UserCreated",
+                &format!("{} ({}) {how}", u.name, u.username),
+                &format!("IP address: {}", from.to_canonical()),
+                &u.id,
+                "Information",
+            );
+            ok(
+                json!({ "Id": u.id, "Username": u.username, "Name": u.name, "IsAdministrator": u.admin, "Waiting": u.waiting != 0 }),
+            )
         }
         Ok(Err(n)) => no(n),
         Err(r) => r,
@@ -267,37 +662,106 @@ async fn join(c: &Ctx<'_>, what: What) -> Response {
 async fn sign_in(c: &Ctx<'_>, auth: &std::collections::HashMap<String, String>) -> Response {
     let text = |k: &str| c.body[k].as_str().unwrap_or("").to_string();
     let (name, pw) = (text("Username"), text("Pw"));
-    let part = |k: &str| auth.get(k).filter(|v| !v.is_empty()).map(|v| v.chars().take(200).collect::<String>());
-    let Some(((device, id), (client, version))) = part("device").zip(part("deviceid")).zip(part("client").zip(part("version"))) else { return empty(StatusCode::BAD_REQUEST) };
-    if name.is_empty() || name.len() > 200 || pw.len() > 1000 { return unauthorized() }
+    let part = |k: &str| {
+        auth.get(k)
+            .filter(|v| !v.is_empty())
+            .map(|v| v.chars().take(200).collect::<String>())
+    };
+    let Some(((device, id), (client, version))) = part("device")
+        .zip(part("deviceid"))
+        .zip(part("client").zip(part("version")))
+    else {
+        return empty(StatusCode::BAD_REQUEST);
+    };
+    if name.is_empty() || name.len() > 200 || pw.len() > 1000 {
+        return unauthorized();
+    }
     // Too many mistakes are answered before the heavy work, for names that nobody has just the same
     let from = c.addr.ip();
-    let (often, known) = ("Too many attempts to sign in", c.app.store.knows(&name, &id).then_some(&*id));
-    if let Some(n) = c.app.tries.wait(&name, from, known, tick()) { return wait(often, n) }
+    let (often, known) = (
+        "Too many attempts to sign in",
+        c.app.store.knows(&name, &id).then_some(&*id),
+    );
+    if let Some(n) = c.app.tries.wait(&name, from, known, tick()) {
+        return wait(often, n);
+    }
     // Counted only when it is this one's turn, so that "busy" is not taken for a wrong password
-    let place = match turn().await { Ok(p) => p, Err(r) => return r };
-    let count = match c.app.tries.begin(&name, from, known, tick()) { Ok(x) => x, Err(n) => return wait(often, n) };
+    let place = match turn().await {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
+    let count = match c.app.tries.begin(&name, from, known, tick()) {
+        Ok(x) => x,
+        Err(n) => return wait(often, n),
+    };
     let (app, n) = (c.app.clone(), name.clone());
-    let Some(user) = work(place, move || { let u = app.store.check(&n, &pw); if u.is_some() { app.tries.right(count) } u }).await else { return empty(StatusCode::INTERNAL_SERVER_ERROR) };
+    let Some(user) = work(place, move || {
+        let u = app.store.check(&n, &pw);
+        if u.is_some() {
+            app.tries.right(count)
+        }
+        u
+    })
+    .await
+    else {
+        return empty(StatusCode::INTERNAL_SERVER_ERROR);
+    };
     let Some(mut u) = user else {
         let who: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
-        c.app.store.note("AuthenticationFailed", &format!("Failed login attempt from {who}"), &format!("IP address: {}", c.addr.ip().to_canonical()), NOBODY, "Error");
+        c.app.store.note(
+            "AuthenticationFailed",
+            &format!("Failed login attempt from {who}"),
+            &format!("IP address: {}", c.addr.ip().to_canonical()),
+            NOBODY,
+            "Error",
+        );
         tokio::time::sleep(Duration::from_secs(1)).await;
         return unauthorized();
     };
     // Said only to somebody who knows the password. This is the one reason for this answer here.
-    if u.waiting != 0 { return reply(StatusCode::FORBIDDEN, "text/plain", "Your account is waiting for approval by an administrator.") }
+    if u.waiting != 0 {
+        return reply(
+            StatusCode::FORBIDDEN,
+            "text/plain",
+            "Your account is waiting for approval by an administrator.",
+        );
+    }
     let s = c.app.store.sign_in(&mut u, &device, &id, &client, &version);
-    { let known: HashSet<_> = c.app.store.sessions().into_iter().map(|s| s.token).collect(); c.app.live.write().unwrap().retain(|t, _| known.contains(t)); }
-    c.app.live.write().unwrap().entry(s.token.clone()).or_default().address = c.addr.ip().to_canonical().to_string();
-    c.app.store.note("SessionStarted", &format!("{} is online from {device}", u.name), &format!("IP address: {}", c.addr.ip().to_canonical()), &u.id, "Information");
+    {
+        let known: HashSet<_> = c
+            .app
+            .store
+            .sessions()
+            .into_iter()
+            .map(|s| s.token)
+            .collect();
+        c.app.live.write().unwrap().retain(|t, _| known.contains(t));
+    }
+    c.app
+        .live
+        .write()
+        .unwrap()
+        .entry(s.token.clone())
+        .or_default()
+        .address = c.addr.ip().to_canonical().to_string();
+    c.app.store.note(
+        "SessionStarted",
+        &format!("{} is online from {device}", u.name),
+        &format!("IP address: {}", c.addr.ip().to_canonical()),
+        &u.id,
+        "Information",
+    );
     c.app.tell("Sessions", Value::Null);
-    ok(json!({ "User": dto::user(c.app, &u), "SessionInfo": dto::session(c.app, &c.app.library_of(&u), &s), "AccessToken": s.token, "ServerId": c.app.store.server_id }))
+    ok(
+        json!({ "User": dto::user(c.app, &u), "SessionInfo": dto::session(c.app, &c.app.library_of(&u), &s), "AccessToken": s.token, "ServerId": c.app.store.server_id }),
+    )
 }
 
 async fn media_file(c: &Ctx<'_>, s: &[&str], raw: &[String]) -> Option<Response> {
     let get = c.parts.method == Method::GET || c.parts.method == Method::HEAD;
-    if !get { return None }
+    if !get {
+        return None;
+    }
     let l = &c.l;
     let (id, download) = match s {
         ["videos", id, x] if *x == "stream" || x.starts_with("stream.") => (id, false),
@@ -306,80 +770,186 @@ async fn media_file(c: &Ctx<'_>, s: &[&str], raw: &[String]) -> Option<Response>
         ["videos", id, _, "subtitles", n, rest @ ..] if matches!(rest.len(), 1 | 2) => {
             let format = rest.last()?.strip_prefix("stream.")?.to_string();
             let i = norm_id(id).and_then(|i| l.get(&i));
-            if let Some((i, n)) = i.zip(n.parse::<usize>().ok()).filter(|(i, n)| *n < i.probe.tracks.len()) {
+            if let Some((i, n)) = i
+                .zip(n.parse::<usize>().ok())
+                .filter(|(i, n)| *n < i.probe.tracks.len())
+            {
                 // One film at a time is read through, and those who wait must not take the threads that send files
                 static FEW: Semaphore = Semaphore::const_new(2);
                 let (app, i) = (c.app.clone(), i.clone());
                 let (a, k) = (app.clone(), i.clone());
                 // What was taken out before does not have to wait
-                let ready = tokio::task::spawn_blocking(move || crate::embedded::kept(&a.dir, &k.id, &a.real(&k.path)?, n)).await.ok().flatten();
-                let b = match ready { Some(b) => Some(b), None => work(FEW.acquire().await.ok()?, move || crate::embedded::get(&app.dir, &i.id, &app.real(&i.path)?, &i.probe.tracks, n)).await.flatten() };
-                return Some(b.and_then(|b| subtitles::write(&subtitles::read(&b), &format)).map_or_else(missing, |(k, t)| reply(StatusCode::OK, k, t)));
+                let ready = tokio::task::spawn_blocking(move || {
+                    crate::embedded::kept(&a.dir, &k.id, &a.real(&k.path)?, n)
+                })
+                .await
+                .ok()
+                .flatten();
+                let b = match ready {
+                    Some(b) => Some(b),
+                    None => work(FEW.acquire().await.ok()?, move || {
+                        crate::embedded::get(
+                            &app.dir,
+                            &i.id,
+                            &app.real(&i.path)?,
+                            &i.probe.tracks,
+                            n,
+                        )
+                    })
+                    .await
+                    .flatten(),
+                };
+                return Some(
+                    b.and_then(|b| subtitles::write(&subtitles::read(&b), &format))
+                        .map_or_else(missing, |(k, t)| reply(StatusCode::OK, k, t)),
+                );
             }
-            let sub = i.and_then(|i| i.subs.get(n.parse::<usize>().ok()?.checked_sub(i.probe.tracks.len())?));
-            let Some(sub) = sub else { return Some(missing()) };
-            let Some(b) = small(opened(c.app, &sub.path).await).await else { return Some(missing()) };
-            return Some(subtitles::write(&subtitles::read(&b), &format).map_or_else(missing, |(k, t)| reply(StatusCode::OK, k, t)));
+            let sub = i.and_then(|i| {
+                i.subs
+                    .get(n.parse::<usize>().ok()?.checked_sub(i.probe.tracks.len())?)
+            });
+            let Some(sub) = sub else {
+                return Some(missing());
+            };
+            let Some(b) = small(opened(c.app, &sub.path).await).await else {
+                return Some(missing());
+            };
+            return Some(
+                subtitles::write(&subtitles::read(&b), &format)
+                    .map_or_else(missing, |(k, t)| reply(StatusCode::OK, k, t)),
+            );
         }
         _ => return None,
     };
     let _ = raw;
     // mediaSourceId equals the item id here, because each item is one file
-    let Some(i) = norm_id(id).and_then(|i| l.get(&i)).filter(|i| !i.kind.folder()) else { return Some(missing()) };
+    let Some(i) = norm_id(id)
+        .and_then(|i| l.get(&i))
+        .filter(|i| !i.kind.folder())
+    else {
+        return Some(missing());
+    };
     if pack::is_list(&i.path) {
         // One file cannot hold it. A player that asks for one is sent to the first list, with a ticket for the pieces.
-        if download { return Some(missing()) }
-        let t = c.q.get("playsessionid").filter(|t| ticket_fits(t, &i.id, tick())).map_or_else(|| new_ticket(&i.id, c), String::from);
+        if download {
+            return Some(missing());
+        }
+        let t =
+            c.q.get("playsessionid")
+                .filter(|t| ticket_fits(t, &i.id, tick()))
+                .map_or_else(|| new_ticket(&i.id, c), String::from);
         let mut r = empty(StatusCode::FOUND);
-        r.headers_mut().insert(header::LOCATION, HeaderValue::from_str(&pack_address(c.app, i, &t, None)?).ok()?);
+        r.headers_mut().insert(
+            header::LOCATION,
+            HeaderValue::from_str(&pack_address(c.app, i, &t, None)?).ok()?,
+        );
         return Some(r);
     }
-    let name = download.then(|| i.path.file_name().unwrap_or_default().to_string_lossy().into_owned());
-    let Some(f) = opened(c.app, &i.path).await else { return Some(missing()) };
-    Some(send_open(f, &i.path, Send { method: &c.parts.method, headers: &c.parts.headers, cache: "private, no-cache", kind: Some(mime(&i.path)), download: name, still: Some(c.app.still(&c.who, &c.by, &i.id)) }).await)
+    let name = download.then(|| {
+        i.path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    });
+    let Some(f) = opened(c.app, &i.path).await else {
+        return Some(missing());
+    };
+    Some(
+        send_open(
+            f,
+            &i.path,
+            Send {
+                method: &c.parts.method,
+                headers: &c.parts.headers,
+                cache: "private, no-cache",
+                kind: Some(mime(&i.path)),
+                download: name,
+                still: Some(c.app.still(&c.who, &c.by, &i.id)),
+            },
+        )
+        .await,
+    )
 }
 
 /// See `App::open`
 async fn opened(app: &Arc<App>, p: &std::path::Path) -> Option<tokio::fs::File> {
     let (a, p) = (app.clone(), p.to_path_buf());
-    tokio::task::spawn_blocking(move || a.open(&p)).await.ok().flatten().map(Into::into)
+    tokio::task::spawn_blocking(move || a.open(&p))
+        .await
+        .ok()
+        .flatten()
+        .map(Into::into)
 }
 /// A text file as a whole, up to 10 MB
 async fn small(f: Option<tokio::fs::File>) -> Option<Vec<u8>> {
     use tokio::io::AsyncReadExt;
     let (f, mut b) = (f?, vec![]);
-    if !f.metadata().await.ok()?.is_file() { return None }
+    if !f.metadata().await.ok()?.is_file() {
+        return None;
+    }
     f.take((10 << 20) + 1).read_to_end(&mut b).await.ok()?;
     (b.len() <= 10 << 20).then_some(b)
 }
 
 type Out = Result<Response, Option<Response>>;
-fn no<T>(r: Response) -> Result<T, Option<Response>> { Err(Some(r)) }
+fn no<T>(r: Response) -> Result<T, Option<Response>> {
+    Err(Some(r))
+}
 
 async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
     let me = c.me.as_ref().unwrap();
     let (app, store) = (c.app, &c.app.store);
     let q = &c.q;
-    let admin = || if me.user.admin { Ok(()) } else { no(forbidden()) };
+    let admin = || {
+        if me.user.admin {
+            Ok(())
+        } else {
+            no(forbidden())
+        }
+    };
     let text = |k: &str| c.body[k].as_str().map(String::from);
     // Someone else's data is for administrators only
     let user = match q.get("userid").filter(|u| *u != "me") {
         None => me.user.clone(),
         Some(u) => {
-            let Some(id) = norm_id(u) else { return no(invalid("userId", u)) };
-            if id != me.user.id && !me.user.admin { return no(forbidden()) }
-            match store.user(&id) { Some(u) => u, None => return no(missing()) }
+            let Some(id) = norm_id(u) else {
+                return no(invalid("userId", u));
+            };
+            if id != me.user.id && !me.user.admin {
+                return no(forbidden());
+            }
+            match store.user(&id) {
+                Some(u) => u,
+                None => return no(missing()),
+            }
         }
     };
     // An administrator who asks for somebody else gets what that person sees
-    let l = if user.id == me.user.id { c.l.clone() } else { app.library_of(&user) };
+    let l = if user.id == me.user.id {
+        c.l.clone()
+    } else {
+        app.library_of(&user)
+    };
     let want = Want::some(q.list("fields"));
     let data = store.all_data(&user.id);
     let start = q.num("startindex").map_err(Some)?;
     let limit = q.num("limit").map_err(Some)?;
-    let list = |v: Vec<&Item>| { let (v, n, st) = query::page(v, start, limit); ok(dto::page(v.into_iter().map(|i| dto::item(app, &l, i, Some(&data), &want)).collect(), n, st)) };
+    let list = |v: Vec<&Item>| {
+        let (v, n, st) = query::page(v, start, limit);
+        ok(dto::page(
+            v.into_iter()
+                .map(|i| dto::item(app, &l, i, Some(&data), &want))
+                .collect(),
+            n,
+            st,
+        ))
+    };
     let none = || ok(dto::page(vec![], 0, 0));
-    let find = |id: &str| match norm_id(id) { Some(i) => l.get(&i).ok_or_else(|| Some(missing())), None => no(invalid("itemId", id)) };
+    let find = |id: &str| match norm_id(id) {
+        Some(i) => l.get(&i).ok_or_else(|| Some(missing())),
+        None => no(invalid("itemId", id)),
+    };
 
     Ok(match (m, s) {
         // people
@@ -713,47 +1283,157 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
     })
 }
 
-fn sorry(s: StatusCode, t: impl Into<String>) -> Response { reply(s, "text/plain", t.into()) }
+fn sorry(s: StatusCode, t: impl Into<String>) -> Response {
+    reply(s, "text/plain", t.into())
+}
 fn stopped(s: crate::details::Stop) -> Response {
     use crate::details::Stop::*;
-    sorry(match s { NoKey => StatusCode::BAD_REQUEST, Late => StatusCode::GATEWAY_TIMEOUT, Disk(_) => StatusCode::INTERNAL_SERVER_ERROR, _ => StatusCode::BAD_GATEWAY }, s.text())
+    sorry(
+        match s {
+            NoKey => StatusCode::BAD_REQUEST,
+            Late => StatusCode::GATEWAY_TIMEOUT,
+            Disk(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::BAD_GATEWAY,
+        },
+        s.text(),
+    )
 }
 async fn identify(c: &Ctx<'_>, kind: &str) -> Response {
-    let film = match kind { "movie" => true, "series" => false, _ => return sorry(StatusCode::BAD_REQUEST, "This server can only identify films and series.") };
+    let film = match kind {
+        "movie" => true,
+        "series" => false,
+        _ => {
+            return sorry(
+                StatusCode::BAD_REQUEST,
+                "This server can only identify films and series.",
+            )
+        }
+    };
     let i = &c.body["SearchInfo"];
-    let text = |v: &Value| v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from);
-    let (name, imdb) = (text(&i["Name"]).unwrap_or_default(), text(&i["ProviderIds"]["Imdb"]).map(|s| s.to_lowercase()));
-    let tmdb = match text(&i["ProviderIds"]["Tmdb"]).map(|s| s.parse::<i64>()) { None => None, Some(Ok(n)) if n > 0 => Some(n), _ => return sorry(StatusCode::BAD_REQUEST, "The TheMovieDb number has digits only.") };
-    if imdb.as_ref().is_some_and(|s| !s.strip_prefix("tt").is_some_and(|n| (5..12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))) { return sorry(StatusCode::BAD_REQUEST, "An IMDb number looks like tt0123456.") }
-    if name.is_empty() && tmdb.is_none() && imdb.is_none() || name.len() > 300 { return sorry(StatusCode::BAD_REQUEST, "Enter a name or a number.") }
+    let text = |v: &Value| {
+        v.as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    let (name, imdb) = (
+        text(&i["Name"]).unwrap_or_default(),
+        text(&i["ProviderIds"]["Imdb"]).map(|s| s.to_lowercase()),
+    );
+    let tmdb = match text(&i["ProviderIds"]["Tmdb"]).map(|s| s.parse::<i64>()) {
+        None => None,
+        Some(Ok(n)) if n > 0 => Some(n),
+        _ => {
+            return sorry(
+                StatusCode::BAD_REQUEST,
+                "The TheMovieDb number has digits only.",
+            )
+        }
+    };
+    if imdb.as_ref().is_some_and(|s| {
+        !s.strip_prefix("tt")
+            .is_some_and(|n| (5..12).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
+    }) {
+        return sorry(
+            StatusCode::BAD_REQUEST,
+            "An IMDb number looks like tt0123456.",
+        );
+    }
+    if name.is_empty() && tmdb.is_none() && imdb.is_none() || name.len() > 300 {
+        return sorry(StatusCode::BAD_REQUEST, "Enter a name or a number.");
+    }
     static FEW: Semaphore = Semaphore::const_new(2);
-    let Ok(Ok(few)) = tokio::time::timeout(Duration::from_secs(10), FEW.acquire()).await else { return sorry(StatusCode::SERVICE_UNAVAILABLE, "Others are searching too. Try again in a moment.") };
-    let (a, w) = (c.app.clone(), crate::details::Wish { film, name, year: i["Year"].as_i64().filter(|y| (1800..3000).contains(y)), tmdb, imdb });
-    match work(few, move || crate::details::search(&a, &w)).await { Some(Ok(v)) => ok(v.into()), Some(Err(s)) => stopped(s), None => empty(StatusCode::INTERNAL_SERVER_ERROR) }
+    let Ok(Ok(few)) = tokio::time::timeout(Duration::from_secs(10), FEW.acquire()).await else {
+        return sorry(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Others are searching too. Try again in a moment.",
+        );
+    };
+    let (a, w) = (
+        c.app.clone(),
+        crate::details::Wish {
+            film,
+            name,
+            year: i["Year"].as_i64().filter(|y| (1800..3000).contains(y)),
+            tmdb,
+            imdb,
+        },
+    );
+    match work(few, move || crate::details::search(&a, &w)).await {
+        Some(Ok(v)) => ok(v.into()),
+        Some(Err(s)) => stopped(s),
+        None => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 /// Takes a chosen title. The answer comes when the new details can be seen, or after 45 seconds at most.
 async fn apply(c: &Ctx<'_>, id: &str) -> Response {
-    let Some(i) = c.l.get(id) else { return missing() };
-    if !matches!(i.kind, Kind::Movie | Kind::Series) { return sorry(StatusCode::BAD_REQUEST, "This server can only identify films and series.") }
+    let Some(i) = c.l.get(id) else {
+        return missing();
+    };
+    if !matches!(i.kind, Kind::Movie | Kind::Series) {
+        return sorry(
+            StatusCode::BAD_REQUEST,
+            "This server can only identify films and series.",
+        );
+    }
     let n = &c.body["ProviderIds"]["Tmdb"];
-    let Some(n) = n.as_i64().or_else(|| n.as_str()?.trim().parse().ok()).filter(|n| *n > 0) else { return sorry(StatusCode::BAD_REQUEST, "This result has no TheMovieDb number.") };
+    let Some(n) = n
+        .as_i64()
+        .or_else(|| n.as_str()?.trim().parse().ok())
+        .filter(|n| *n > 0)
+    else {
+        return sorry(
+            StatusCode::BAD_REQUEST,
+            "This result has no TheMovieDb number.",
+        );
+    };
     static ONE: Semaphore = Semaphore::const_new(1);
-    let Ok(one) = ONE.try_acquire() else { return sorry(StatusCode::SERVICE_UNAVAILABLE, "Another title is being saved. Try again in a moment.") };
+    let Ok(one) = ONE.try_acquire() else {
+        return sorry(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Another title is being saved. Try again in a moment.",
+        );
+    };
     let (saved, chosen) = tokio::sync::oneshot::channel();
     let (read, seen) = tokio::sync::oneshot::channel();
-    let (app, id, replace) = (c.app.clone(), id.to_string(), c.q.flag("replaceallimages").unwrap_or(true));
+    let (app, id, replace) = (
+        c.app.clone(),
+        id.to_string(),
+        c.q.flag("replaceallimages").unwrap_or(true),
+    );
     tokio::task::spawn_blocking(move || {
         let r = crate::details::choose(&app, &id, n, replace);
         drop(one);
-        let old = match r { Ok(Some(old)) => { let _ = saved.send(Ok(true)); old } Ok(None) => { let _ = saved.send(Ok(false)); return } Err(e) => { let _ = saved.send(Err(e)); return } };
+        let old = match r {
+            Ok(Some(old)) => {
+                let _ = saved.send(Ok(true));
+                old
+            }
+            Ok(None) => {
+                let _ = saved.send(Ok(false));
+                return;
+            }
+            Err(e) => {
+                let _ = saved.send(Err(e));
+                return;
+            }
+        };
         app.read_folders();
-        for p in old { let _ = std::fs::remove_file(p); }
+        for p in old {
+            let _ = std::fs::remove_file(p);
+        }
         let _ = read.send(());
         app.look_up();
     });
     match chosen.await {
-        Ok(Ok(true)) => { let _ = tokio::time::timeout(Duration::from_secs(15), seen).await; done() }
-        Ok(Ok(false)) => sorry(StatusCode::BAD_REQUEST, "The Movie Database no longer has this title."),
+        Ok(Ok(true)) => {
+            let _ = tokio::time::timeout(Duration::from_secs(15), seen).await;
+            done()
+        }
+        Ok(Ok(false)) => sorry(
+            StatusCode::BAD_REQUEST,
+            "The Movie Database no longer has this title.",
+        ),
         Ok(Err(s)) => stopped(s),
         Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
     }
@@ -764,48 +1444,133 @@ fn decide(c: &Ctx, yes: bool, id: &str, by: &str) -> Result<(), String> {
     let store = &c.app.store;
     let u = store.waiting().into_iter().find(|u| u.id == id).ok_or("")?;
     if yes {
-        if c.body["EnableAllFolders"].as_bool().is_none() { return Err("Choose the folders for this person.".into()) }
-        store.approve(id, c.app.folders_in(&c.body, Some(vec![]))?).map_err(|_| "")?;
-    } else { store.refuse(id).map_err(|_| "")? }
-    store.note(if yes { "UserCreated" } else { "UserDeleted" }, &format!("{by} {} {} ({})", if yes { "let in" } else { "turned away" }, u.name, u.username), "", id, "Information");
+        if c.body["EnableAllFolders"].as_bool().is_none() {
+            return Err("Choose the folders for this person.".into());
+        }
+        store
+            .approve(id, c.app.folders_in(&c.body, Some(vec![]))?)
+            .map_err(|_| "")?;
+    } else {
+        store.refuse(id).map_err(|_| "")?
+    }
+    store.note(
+        if yes { "UserCreated" } else { "UserDeleted" },
+        &format!(
+            "{by} {} {} ({})",
+            if yes { "let in" } else { "turned away" },
+            u.name,
+            u.username
+        ),
+        "",
+        id,
+        "Information",
+    );
     Ok(())
 }
 fn answer(r: Result<Result<Value, String>, tokio::task::JoinError>) -> Response {
-    match r { Ok(Ok(v)) => ok(v), Ok(Err(e)) => reply(StatusCode::BAD_REQUEST, "application/json", json!({ "error": e }).to_string()), Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR) }
+    match r {
+        Ok(Ok(v)) => ok(v),
+        Ok(Err(e)) => reply(
+            StatusCode::BAD_REQUEST,
+            "application/json",
+            json!({ "error": e }).to_string(),
+        ),
+        Err(_) => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
 }
 /// Whether these user rights ask for a restriction that this server does not enforce
 fn limits(p: &Value) -> bool {
     let is = |k: &str, v: bool| p[k].as_bool() == Some(v);
     let any = |k: &str| p[k].as_array().is_some_and(|a| !a.is_empty());
-    is("IsDisabled", true) || ["EnableAllDevices", "EnableMediaPlayback", "EnableRemoteAccess", "EnableContentDownloading", "EnableUserPreferenceAccess"].iter().any(|k| is(k, false))
-        || ["BlockedTags", "AllowedTags", "AccessSchedules", "BlockUnratedItems", "BlockedMediaFolders"].iter().any(|k| any(k)) || p["MaxParentalRating"].as_i64().is_some() || ["MaxActiveSessions", "RemoteClientBitrateLimit", "LoginAttemptsBeforeLockout"].iter().any(|k| p[k].as_i64().unwrap_or(0) > 0)
+    is("IsDisabled", true)
+        || [
+            "EnableAllDevices",
+            "EnableMediaPlayback",
+            "EnableRemoteAccess",
+            "EnableContentDownloading",
+            "EnableUserPreferenceAccess",
+        ]
+        .iter()
+        .any(|k| is(k, false))
+        || [
+            "BlockedTags",
+            "AllowedTags",
+            "AccessSchedules",
+            "BlockUnratedItems",
+            "BlockedMediaFolders",
+        ]
+        .iter()
+        .any(|k| any(k))
+        || p["MaxParentalRating"].as_i64().is_some()
+        || [
+            "MaxActiveSessions",
+            "RemoteClientBitrateLimit",
+            "LoginAttemptsBeforeLockout",
+        ]
+        .iter()
+        .any(|k| p[k].as_i64().unwrap_or(0) > 0)
 }
 
 fn by_name(app: &App, kind: &str, name: &str, n: usize) -> Value {
     let id = dto::named_id(kind, name);
     let mut m = Map::new();
-    for (k, v) in [("Name", json!(name)), ("ServerId", json!(app.store.server_id)), ("Id", json!(id)), ("ChannelId", Value::Null), ("Type", json!(kind)), ("IsFolder", json!(false)), ("CanDelete", json!(false)), ("ImageTags", json!({})), ("BackdropImageTags", json!([])), ("ImageBlurHashes", json!({})), ("LocationType", json!("FileSystem")), ("MediaType", json!("Unknown")),
-        ("UserData", json!({ "PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": format!("{kind}-{name}"), "ItemId": id }))] { m.insert(k.into(), v); }
-    if n > 0 { m.insert("ChildCount".into(), n.into()); }
+    for (k, v) in [
+        ("Name", json!(name)),
+        ("ServerId", json!(app.store.server_id)),
+        ("Id", json!(id)),
+        ("ChannelId", Value::Null),
+        ("Type", json!(kind)),
+        ("IsFolder", json!(false)),
+        ("CanDelete", json!(false)),
+        ("ImageTags", json!({})),
+        ("BackdropImageTags", json!([])),
+        ("ImageBlurHashes", json!({})),
+        ("LocationType", json!("FileSystem")),
+        ("MediaType", json!("Unknown")),
+        (
+            "UserData",
+            json!({ "PlaybackPositionTicks": 0, "PlayCount": 0, "IsFavorite": false, "Played": false, "Key": format!("{kind}-{name}"), "ItemId": id }),
+        ),
+    ] {
+        m.insert(k.into(), v);
+    }
+    if n > 0 {
+        m.insert("ChildCount".into(), n.into());
+    }
     Value::Object(m)
 }
 fn changed(app: &App, l: &Library, user: &str, i: &Item) -> Response {
     let d = dto::user_data(l, &app.store.all_data(user), i);
-    app.tell("UserDataChanged", json!({ "UserId": user, "UserDataList": [d] }));
+    app.tell(
+        "UserDataChanged",
+        json!({ "UserId": user, "UserDataList": [d] }),
+    );
     ok(d)
 }
 fn at_home(ip: std::net::IpAddr) -> bool {
-    match ip { std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(), std::net::IpAddr::V6(v) => v.is_loopback() || (v.segments()[0] & 0xfe00) == 0xfc00 || (v.segments()[0] & 0xffc0) == 0xfe80 }
+    match ip {
+        std::net::IpAddr::V4(v) => v.is_loopback() || v.is_private() || v.is_link_local(),
+        std::net::IpAddr::V6(v) => {
+            v.is_loopback()
+                || (v.segments()[0] & 0xfe00) == 0xfc00
+                || (v.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
 }
 /// Tickets handed out with playback answers: ticket, film, time, for whom. Each opens one film for twelve hours, for reading only,
 /// and only as long as that person may see it.
 /// The last one is the sign-in it was given to, and ends with it.
-static TICKETS: std::sync::Mutex<Vec<(String, String, i64, String, String)>> = std::sync::Mutex::new(Vec::new());
+static TICKETS: std::sync::Mutex<Vec<(String, String, i64, String, String)>> =
+    std::sync::Mutex::new(Vec::new());
 /// Tickets one person can have at a time. More push out their own oldest one, never somebody else's.
 const TICKETS_EACH: usize = 200;
 const TICKET_LIFE: i64 = 12 * 3600 * 10_000_000; // ticks
 fn ticket_fits(ticket: &str, film: &str, now: i64) -> bool {
-    TICKETS.lock().unwrap().iter().any(|t| t.0 == ticket && t.1 == film && now - t.2 < TICKET_LIFE)
+    TICKETS
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|t| t.0 == ticket && t.1 == film && now - t.2 < TICKET_LIFE)
 }
 
 /// Takes back what was given to sign-ins that have ended since the last request
@@ -814,15 +1579,31 @@ fn old_tickets(app: &App) {
     let rights = app.store.rights.load(std::sync::atomic::Ordering::SeqCst);
     // Under the lock, so that no request looks at the tickets between this look and the end of the work
     let mut all = TICKETS.lock().unwrap();
-    if SEEN.swap(rights, std::sync::atomic::Ordering::SeqCst) != rights { let open = !app.config().media_sign_in; all.retain(|t| if t.4.is_empty() { open } else { app.store.session(&t.4).is_some() }) }
+    if SEEN.swap(rights, std::sync::atomic::Ordering::SeqCst) != rights {
+        let open = !app.config().media_sign_in;
+        all.retain(|t| {
+            if t.4.is_empty() {
+                open
+            } else {
+                app.store.session(&t.4).is_some()
+            }
+        })
+    }
 }
 /// For whom the ticket in this address was made, if it fits the film there, and the sign-in behind it
 fn ticket_in(seg: &[&str], raw: &[String], q: &Query, now: i64) -> Option<(String, String)> {
     let t = match seg {
-        ["videos", id, "pack" | "live", _, _, ..] => Some(raw[3].as_str()).filter(|t| norm_id(id).is_some_and(|i| ticket_fits(t, &i, now))),
+        ["videos", id, "pack" | "live", _, _, ..] => {
+            Some(raw[3].as_str()).filter(|t| norm_id(id).is_some_and(|i| ticket_fits(t, &i, now)))
+        }
         _ => q.get("playsessionid").filter(|t| ticket_opens(seg, t, now)),
     }?;
-    TICKETS.lock().unwrap().iter().find(|x| x.0 == t).map(|x| (x.3.clone(), x.4.clone()))
+    TICKETS
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|x| x.0 == t)
+        .map(|x| (x.3.clone(), x.4.clone()))
 }
 /// What a ticket opens without a sign-in: the film's file, and its subtitles
 fn ticket_opens(seg: &[&str], ticket: &str, now: i64) -> bool {
@@ -830,129 +1611,336 @@ fn ticket_opens(seg: &[&str], ticket: &str, now: i64) -> bool {
     match seg {
         ["videos", id, x] => (*x == "stream" || x.starts_with("stream.")) && fits(id),
         // Such an address names the film twice; both must be the film of the ticket
-        ["videos", id, source, "subtitles", _, rest @ ..] => matches!(rest.len(), 1 | 2) && fits(id) && fits(source),
+        ["videos", id, source, "subtitles", _, rest @ ..] => {
+            matches!(rest.len(), 1 | 2) && fits(id) && fits(source)
+        }
         _ => false,
     }
 }
 fn new_ticket(film: &str, c: &Ctx) -> String {
     let start = format!("{}{:08x}", random_hex(2), (now() / TICKS) as u32);
-    let t = (ticket_seal(c.app, &start, film, &c.by), film.to_string(), tick(), c.who.clone(), c.by.clone());
+    let t = (
+        ticket_seal(c.app, &start, film, &c.by),
+        film.to_string(),
+        tick(),
+        c.who.clone(),
+        c.by.clone(),
+    );
     let ticket = t.0.clone();
     keep_ticket(&mut TICKETS.lock().unwrap(), t);
     ticket
 }
 /// 32 letters, as apps know it from Jellyfin: some chance, the time, and a seal over both, the film and the sign-in
-fn ticket_seal(app: &App, start: &str, film: &str, by: &str) -> String { format!("{start}{}", &seal(&app.store.picture_key, &format!("ticket:{start}:{film}:{by}"))[..20]) }
+fn ticket_seal(app: &App, start: &str, film: &str, by: &str) -> String {
+    format!(
+        "{start}{}",
+        &seal(
+            &app.store.picture_key,
+            &format!("ticket:{start}:{film}:{by}")
+        )[..20]
+    )
+}
 /// A phone may stop and start the server in the middle of a film, and players go on asking with the addresses they have. So a ticket
 /// says itself, sealed, when and for which film and sign-in it was made: it holds again for as long as that sign-in lasts.
 fn known_again(app: &App, ticket: &str, film: &str) {
-    if ticket.len() != 32 || !ticket.is_ascii() || TICKETS.lock().unwrap().iter().any(|t| t.0 == ticket) { return }
-    let (start, Ok(made)) = (&ticket[..12], u32::from_str_radix(&ticket[4..12], 16)) else { return };
+    if ticket.len() != 32
+        || !ticket.is_ascii()
+        || TICKETS.lock().unwrap().iter().any(|t| t.0 == ticket)
+    {
+        return;
+    }
+    let (start, Ok(made)) = (&ticket[..12], u32::from_str_radix(&ticket[4..12], 16)) else {
+        return;
+    };
     let age = (now() / TICKS - made as i64).max(0) * TICKS;
-    if age >= TICKET_LIFE { return }
+    if age >= TICKET_LIFE {
+        return;
+    }
     let open = (!app.config().media_sign_in).then(Default::default);
-    let of = app.store.sessions().into_iter().map(|s| (s.user, s.token)).chain(open).find(|(_, by): &(String, String)| ticket_seal(app, start, film, by) == ticket);
-    if let Some((who, by)) = of { keep_ticket(&mut TICKETS.lock().unwrap(), (ticket.into(), film.into(), tick() - age, who, by)) }
+    let of = app
+        .store
+        .sessions()
+        .into_iter()
+        .map(|s| (s.user, s.token))
+        .chain(open)
+        .find(|(_, by): &(String, String)| ticket_seal(app, start, film, by) == ticket);
+    if let Some((who, by)) = of {
+        keep_ticket(
+            &mut TICKETS.lock().unwrap(),
+            (ticket.into(), film.into(), tick() - age, who, by),
+        )
+    }
 }
-fn keep_ticket(all: &mut Vec<(String, String, i64, String, String)>, new: (String, String, i64, String, String)) {
+fn keep_ticket(
+    all: &mut Vec<(String, String, i64, String, String)>,
+    new: (String, String, i64, String, String),
+) {
     all.retain(|t| new.2 - t.2 < TICKET_LIFE);
-    if all.iter().filter(|t| t.3 == new.3).count() >= TICKETS_EACH { if let Some(n) = all.iter().position(|t| t.3 == new.3) { all.remove(n); } }
+    if all.iter().filter(|t| t.3 == new.3).count() >= TICKETS_EACH {
+        if let Some(n) = all.iter().position(|t| t.3 == new.3) {
+            all.remove(n);
+        }
+    }
     all.push(new);
 }
 /// The film in pieces: either it came that way, or a smaller version was prepared
 /// A list during which the server has died is not read here either.
-fn pack_path(app: &App, i: &Item) -> Option<PathBuf> { if pack::is_list(&i.path) { (!app.library().left.contains(&i.path)).then(|| i.path.clone()) } else { prepare::ready(&app.dir, i) } }
+fn pack_path(app: &App, i: &Item) -> Option<PathBuf> {
+    if pack::is_list(&i.path) {
+        (!app.library().left.contains(&i.path)).then(|| i.path.clone())
+    } else {
+        prepare::ready(&app.dir, i)
+    }
+}
 fn pack_address(app: &App, i: &Item, ticket: &str, sound: Option<usize>) -> Option<String> {
-    let k = pack::cached(&pack_path(app, i)?).map_err(|x| log(format!("cannot play {}: {x}", i.path.display()))).ok()?;
-    Some(format!("/Videos/{}/pack/{ticket}/{}{}", dashed(&i.id), pack::address(&k.main), sound.map_or(String::new(), |n| format!("?sound={n}"))))
+    let k = pack::cached(&pack_path(app, i)?)
+        .map_err(|x| log(format!("cannot play {}: {x}", i.path.display())))
+        .ok()?;
+    Some(format!(
+        "/Videos/{}/pack/{ticket}/{}{}",
+        dashed(&i.id),
+        pack::address(&k.main),
+        sound.map_or(String::new(), |n| format!("?sound={n}"))
+    ))
 }
 /// A list or a piece of a film that is cut into pieces. Only what the film's own list names is sent.
 async fn pack_file(c: &Ctx<'_>, i: &Item, name: &str) -> Response {
-    let Some(path) = pack_path(c.app, i) else { return missing() };
-    let dir = path.parent().map(PathBuf::from);
-    let Ok(Ok(k)) = tokio::task::spawn_blocking(move || pack::cached(&path)).await else { return missing() };
-    let list = |t: String| {
-        let t = match c.q.get("sound").and_then(|n| n.parse().ok()) { Some(n) if name == k.main => pack::choose_sound(&t, n), _ => t };
-        reply(StatusCode::OK, "application/vnd.apple.mpegurl", pack::closed(t))
+    let Some(path) = pack_path(c.app, i) else {
+        return missing();
     };
-    if let Some(t) = k.lists.get(name) { return list(t.clone()) }
-    let Some(file) = k.files.contains(name).then(|| dir.map(|d| d.join(name))).flatten() else { return missing() };
+    let dir = path.parent().map(PathBuf::from);
+    let Ok(Ok(k)) = tokio::task::spawn_blocking(move || pack::cached(&path)).await else {
+        return missing();
+    };
+    let list = |t: String| {
+        let t = match c.q.get("sound").and_then(|n| n.parse().ok()) {
+            Some(n) if name == k.main => pack::choose_sound(&t, n),
+            _ => t,
+        };
+        reply(
+            StatusCode::OK,
+            "application/vnd.apple.mpegurl",
+            pack::closed(t),
+        )
+    };
+    if let Some(t) = k.lists.get(name) {
+        return list(t.clone());
+    }
+    let Some(file) = k
+        .files
+        .contains(name)
+        .then(|| dir.map(|d| d.join(name)))
+        .flatten()
+    else {
+        return missing();
+    };
     // Versions this server has made itself lie in its own folder
     let made = file.starts_with(c.app.dir.join("prepared"));
-    let Some(f) = (if made { tokio::fs::File::open(&file).await.ok() } else { opened(c.app, &file).await }) else { return missing() };
-    if name.to_lowercase().ends_with(".m3u8") { return small(Some(f)).await.map_or_else(missing, |b| list(String::from_utf8_lossy(&b).into_owned())) }
-    let kind = match std::path::Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase().as_str() { "ts" => "video/mp2t", "m4s" | "mp4" | "m4v" | "cmfv" => "video/mp4", "m4a" | "cmfa" => "audio/mp4", "aac" => "audio/aac", "mpd" => "application/dash+xml", "vtt" => "text/vtt", _ => "application/octet-stream" };
-    send_open(f, &file, Send { method: &c.parts.method, headers: &c.parts.headers, cache: "private, max-age=86400", kind: Some(kind), download: None, still: Some(c.app.still(&c.who, &c.by, &i.id)) }).await
+    let Some(f) = (if made {
+        tokio::fs::File::open(&file).await.ok()
+    } else {
+        opened(c.app, &file).await
+    }) else {
+        return missing();
+    };
+    if name.to_lowercase().ends_with(".m3u8") {
+        return small(Some(f))
+            .await
+            .map_or_else(missing, |b| list(String::from_utf8_lossy(&b).into_owned()));
+    }
+    let kind = match std::path::Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "ts" => "video/mp2t",
+        "m4s" | "mp4" | "m4v" | "cmfv" => "video/mp4",
+        "m4a" | "cmfa" => "audio/mp4",
+        "aac" => "audio/aac",
+        "mpd" => "application/dash+xml",
+        "vtt" => "text/vtt",
+        _ => "application/octet-stream",
+    };
+    send_open(
+        f,
+        &file,
+        Send {
+            method: &c.parts.method,
+            headers: &c.parts.headers,
+            cache: "private, max-age=86400",
+            kind: Some(kind),
+            download: None,
+            still: Some(c.app.still(&c.who, &c.by, &i.id)),
+        },
+    )
+    .await
 }
 
-fn playback_info(c: &Ctx, i: &Item, data: &std::collections::HashMap<String, UserData>) -> Response {
-    if i.kind.folder() { return missing() }
+fn playback_info(
+    c: &Ctx,
+    i: &Item,
+    data: &std::collections::HashMap<String, UserData>,
+) -> Response {
+    if i.kind.folder() {
+        return missing();
+    }
     let d = data.get(&i.id).cloned().unwrap_or_default();
     ok(plan(c, i, &d))
 }
 fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let mut src = dto::media_source(i, Some(d));
     let profile = &c.body["DeviceProfile"];
-    let number = |k: &str| c.body[k].as_i64().or_else(|| c.q.get(&k.to_lowercase()).and_then(|v| v.parse().ok()));
+    let number = |k: &str| {
+        c.body[k]
+            .as_i64()
+            .or_else(|| c.q.get(&k.to_lowercase()).and_then(|v| v.parse().ok()))
+    };
     // Asked for now, or remembered for this film: chosen either way, and nothing else is played in its place. One carried over from the episode before is only a wish.
-    let (kept, wish) = { let a = &src["TrackChoices"]["Audio"]; (a["Index"].as_i64(), a["Carried"] == true) };
-    let chosen = number("AudioStreamIndex").filter(|n| *n >= 0).or(kept.filter(|_| !wish));
+    let (kept, wish) = {
+        let a = &src["TrackChoices"]["Audio"];
+        (a["Index"].as_i64(), a["Carried"] == true)
+    };
+    let chosen = number("AudioStreamIndex")
+        .filter(|n| *n >= 0)
+        .or(kept.filter(|_| !wish));
     let carried = kept.filter(|_| chosen.is_none());
-    let place = |f: &dyn Fn(&Track) -> bool| i.probe.tracks.iter().position(|t| t.kind == "Audio" && f(t)).map(|n| n as i64);
+    let place = |f: &dyn Fn(&Track) -> bool| {
+        i.probe
+            .tracks
+            .iter()
+            .position(|t| t.kind == "Audio" && f(t))
+            .map(|n| n as i64)
+    };
     let first = place(&|_| true);
     let mut sound = chosen.or(carried);
     let mut direct = playback::can_play(i, profile, sound);
     // Nobody chose, and this player cannot have the sound it would get, but another: the usual one or else the first. A prepared version goes before that, and so does converting for one carried over.
     let ready = prepare::ready(&c.app.dir, i);
-    let prepared = || ready.as_ref().is_some_and(|m| src["DefaultAudioStreamIndex"].as_u64().is_some_and(|n| prepare::sounds(m).contains(&(n as usize))));
-    let convert = || carried.is_some() && crate::live::can(c.app, i) && playback::can_stream("h264", profile);
+    let prepared = || {
+        ready.as_ref().is_some_and(|m| {
+            src["DefaultAudioStreamIndex"]
+                .as_u64()
+                .is_some_and(|n| prepare::sounds(m).contains(&(n as usize)))
+        })
+    };
+    let convert =
+        || carried.is_some() && crate::live::can(c.app, i) && playback::can_stream("h264", profile);
     if chosen.is_none() && !direct && !pack::is_list(&i.path) && !prepared() && !convert() {
-        if let Some(n) = [place(&|t| t.default), first].into_iter().flatten().find(|n| playback::can_play(i, profile, Some(*n))) { (sound, direct) = (Some(n), true) }
+        if let Some(n) = [place(&|t| t.default), first]
+            .into_iter()
+            .flatten()
+            .find(|n| playback::can_play(i, profile, Some(*n)))
+        {
+            (sound, direct) = (Some(n), true)
+        }
     }
     // The prepared version is for players that do not manage the film itself: its kind, its size, or what they have just tried
-    let most = number("MaxStreamingBitrate").or_else(|| profile["MaxStreamingBitrate"].as_i64()).unwrap_or(i64::MAX);
+    let most = number("MaxStreamingBitrate")
+        .or_else(|| profile["MaxStreamingBitrate"].as_i64())
+        .unwrap_or(i64::MAX);
     let tried = c.body["EnableDirectPlay"] == false && c.body["EnableDirectStream"] == false;
     let small = ready.and_then(|m| {
-        if direct && !tried && src["Bitrate"].as_i64().unwrap_or(0) <= most || !playback::can_stream("h264", profile) { return None }
+        if direct && !tried && src["Bitrate"].as_i64().unwrap_or(0) <= most
+            || !playback::can_stream("h264", profile)
+        {
+            return None;
+        }
         let want = sound.or(src["DefaultAudioStreamIndex"].as_i64());
         // A sound that is not in it is no reason to play another language in its place
-        match want { Some(n) => prepare::sounds(&m).iter().position(|x| *x as i64 == n).map(Some), None => Some(None) }
+        match want {
+            Some(n) => prepare::sounds(&m)
+                .iter()
+                .position(|x| *x as i64 == n)
+                .map(Some),
+            None => Some(None),
+        }
     });
     let fine = direct && small.is_none();
     src["SupportsDirectPlay"] = fine.into();
     src["SupportsDirectStream"] = fine.into();
-    if let Some(n) = sound.filter(|n| i.probe.tracks.get(*n as usize).is_some_and(|t| t.kind == "Audio")) { src["DefaultAudioStreamIndex"] = n.into() }
+    if let Some(n) = sound.filter(|n| {
+        i.probe
+            .tracks
+            .get(*n as usize)
+            .is_some_and(|t| t.kind == "Audio")
+    }) {
+        src["DefaultAudioStreamIndex"] = n.into()
+    }
     let ticket = new_ticket(&i.id, c);
     // Subtitle files are sent separately, in a format the player knows. The ticket opens them, so the sign-in need not be in the address.
-    let format = profile["SubtitleProfiles"].as_array().into_iter().flatten().filter(|p| p["Method"] == "External").filter_map(|p| p["Format"].as_str()).find(|f| ["vtt", "srt", "subrip"].contains(f)).map_or("vtt", |f| if f == "vtt" { "vtt" } else { "srt" });
+    let format = profile["SubtitleProfiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["Method"] == "External")
+        .filter_map(|p| p["Format"].as_str())
+        .find(|f| ["vtt", "srt", "subrip"].contains(f))
+        .map_or("vtt", |f| if f == "vtt" { "vtt" } else { "srt" });
     let remembered = src["TrackChoices"]["Subtitle"]["Index"].as_i64();
     let list = src["MediaStreams"].as_array_mut().unwrap();
     // A player that reads the film itself finds the subtitles inside it, with their own look
-    let inside = |t: &Track| fine && profile["SubtitleProfiles"].as_array().into_iter().flatten().any(|p| p["Method"] == "Embed" && p["Format"].as_str().is_some_and(|f| match f { "srt" => "subrip", "ssa" => "ass", "vtt" => "webvtt", "pgs" => "pgssub", f => f } == t.codec) && playback::holds(&p["Container"], &i.probe.container));
-    for (n, t) in i.probe.tracks.iter().enumerate().filter(|(_, t)| t.kind == "Subtitle" && !crate::embedded::text(&t.codec) && inside(t)) {
-        let at = list.iter().position(|s| s["Index"].as_u64() > Some(n as u64)).unwrap_or(list.len());
+    let inside = |t: &Track| {
+        fine && profile["SubtitleProfiles"].as_array().into_iter().flatten().any(|p| p["Method"] == "Embed" && p["Format"].as_str().is_some_and(|f| match f { "srt" => "subrip", "ssa" => "ass", "vtt" => "webvtt", "pgs" => "pgssub", f => f } == t.codec) && playback::holds(&p["Container"], &i.probe.container))
+    };
+    for (n, t) in i
+        .probe
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.kind == "Subtitle" && !crate::embedded::text(&t.codec) && inside(t))
+    {
+        let at = list
+            .iter()
+            .position(|s| s["Index"].as_u64() > Some(n as u64))
+            .unwrap_or(list.len());
         list.insert(at, dto::subtitle(t, dto::track(t, n)));
     }
     // Asked for, or remembered and there for this player
     let there = |n: &i64| *n < 0 || list.iter().any(|s| s["Index"] == *n);
     let words = number("SubtitleStreamIndex").or_else(|| remembered.filter(there));
     for s in list.iter_mut().filter(|s| s["Type"] == "Subtitle") {
-        let own = s["Index"].as_u64().and_then(|n| i.probe.tracks.get(n as usize));
-        if own.is_some_and(inside) { s["DeliveryMethod"] = "Embed".into(); continue }
+        let own = s["Index"]
+            .as_u64()
+            .and_then(|n| i.probe.tracks.get(n as usize));
+        if own.is_some_and(inside) {
+            s["DeliveryMethod"] = "Embed".into();
+            continue;
+        }
         // Players choose how to draw by this name, and what is sent is plain text
-        if own.is_some() { s["Codec"] = "subrip".into() }
+        if own.is_some() {
+            s["Codec"] = "subrip".into()
+        }
         s["DeliveryMethod"] = "External".into();
-        s["DeliveryUrl"] = format!("/Videos/{}/{}/Subtitles/{}/0/Stream.{format}?PlaySessionId={ticket}", dashed(&i.id), i.id, s["Index"]).into();
+        s["DeliveryUrl"] = format!(
+            "/Videos/{}/{}/Subtitles/{}/0/Stream.{format}?PlaySessionId={ticket}",
+            dashed(&i.id),
+            i.id,
+            s["Index"]
+        )
+        .into();
         s["IsExternalUrl"] = false.into();
     }
     src["DefaultSubtitleStreamIndex"] = words.unwrap_or(-1).into();
     // Whether the viewer may choose a smaller version, even if the film can be played as it is. A field of our own: other apps pass over it.
-    src["CanConvert"] = (!pack::is_list(&i.path) && crate::live::can(c.app, i) && playback::can_stream("h264", profile)).into();
+    src["CanConvert"] = (!pack::is_list(&i.path)
+        && crate::live::can(c.app, i)
+        && playback::can_stream("h264", profile))
+    .into();
     let mut fine = fine;
     if pack::is_list(&i.path) || small.is_some() {
         let sound = small.unwrap_or_else(|| sound.filter(|n| *n > 0).map(|n| n as usize - 1));
         let url = pack_address(c.app, i, &ticket, sound);
-        let codec = if small.is_some() { "h264" } else { i.probe.tracks.iter().find(|t| t.kind == "Video").map_or("h264", |t| &t.codec) };
+        let codec = if small.is_some() {
+            "h264"
+        } else {
+            i.probe
+                .tracks
+                .iter()
+                .find(|t| t.kind == "Video")
+                .map_or("h264", |t| &t.codec)
+        };
         // Which versions the player can show, it finds out itself. Only a codec it does not know at all is refused here.
         fine = url.is_some() && playback::can_stream(codec, profile);
         src["SupportsDirectPlay"] = false.into();
@@ -965,21 +1953,45 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let mut why = "NoCompatibleStream";
     let mut never = None;
     // The last way: convert it while it is watched
-    if !pack::is_list(&i.path) && small.is_none() && (!direct || tried) && playback::can_stream("h264", profile) {
-        let sound = sound.or(src["DefaultAudioStreamIndex"].as_i64()).and_then(|n| usize::try_from(n).ok()).filter(|n| i.probe.tracks.get(*n).is_some_and(|t| t.kind == "Audio"));
+    if !pack::is_list(&i.path)
+        && small.is_none()
+        && (!direct || tried)
+        && playback::can_stream("h264", profile)
+    {
+        let sound = sound
+            .or(src["DefaultAudioStreamIndex"].as_i64())
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|n| i.probe.tracks.get(*n).is_some_and(|t| t.kind == "Audio"));
         let device = c.me.as_ref().map_or("", |m| m.session.device_id.as_str());
-        match crate::live::open(c.app, i, &c.token, device, &ticket, sound, most, number("StartTimeTicks").unwrap_or(0)) {
+        match crate::live::open(
+            c.app,
+            i,
+            &c.token,
+            device,
+            &ticket,
+            sound,
+            most,
+            number("StartTimeTicks").unwrap_or(0),
+        ) {
             Ok(url) => {
                 fine = true;
-                for k in ["SupportsDirectPlay", "SupportsDirectStream"] { src[k] = false.into() }
+                for k in ["SupportsDirectPlay", "SupportsDirectStream"] {
+                    src[k] = false.into()
+                }
                 src["SupportsTranscoding"] = true.into();
                 src["TranscodingUrl"] = url.into();
                 src["TranscodingSubProtocol"] = "hls".into();
                 src["TranscodingContainer"] = "mp4".into();
             }
             // A film that failed once in the player is still offered as it is when nothing better can be had
-            Err(crate::live::No::Busy) => { fine = false; why = "RateLimitExceeded" }
-            Err(crate::live::No::Never(x)) => { fine = fine && direct; never = Some(x) }
+            Err(crate::live::No::Busy) => {
+                fine = false;
+                why = "RateLimitExceeded"
+            }
+            Err(crate::live::No::Never(x)) => {
+                fine = fine && direct;
+                never = Some(x)
+            }
         }
     }
     // Said in place of "cannot play this film", where only the place of the chosen sound is in the way
@@ -990,29 +2002,73 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
         playback::only_its_place(i, profile, n).then_some(())?;
         Some(format!("This device can only play the first sound of a film, and the chosen one ({}) is not the first. Choose the first one ({}), or watch in an app that can switch sounds.", name(n)?, name(at)?))
     });
-    if !c.l.places { dto::hide_places(&mut src) }
+    if !c.l.places {
+        dto::hide_places(&mut src)
+    }
     let mut o = json!({ "MediaSources": [src], "PlaySessionId": ticket });
-    if !fine { o["ErrorCode"] = why.into() }
+    if !fine {
+        o["ErrorCode"] = why.into()
+    }
     // In words, for apps that show it: other apps pass over fields they do not know
-    if let Some(x) = never.filter(|_| !fine) { o["ErrorText"] = {
-        let heard = sound.or(o["MediaSources"][0]["DefaultAudioStreamIndex"].as_i64()).and_then(|n| usize::try_from(n).ok());
-        format!("This device cannot play {}, and the server cannot convert it: {x}.", playback::in_the_way(i, profile, heard).unwrap_or_else(|| kind_of(i, sound)))
-    }.into() }
-    if let Some(x) = misplaced { o["ErrorText"] = x.into() }
+    if let Some(x) = never.filter(|_| !fine) {
+        o["ErrorText"] = {
+            let heard = sound
+                .or(o["MediaSources"][0]["DefaultAudioStreamIndex"].as_i64())
+                .and_then(|n| usize::try_from(n).ok());
+            format!(
+                "This device cannot play {}, and the server cannot convert it: {x}.",
+                playback::in_the_way(i, profile, heard).unwrap_or_else(|| kind_of(i, sound))
+            )
+        }
+        .into()
+    }
+    if let Some(x) = misplaced {
+        o["ErrorText"] = x.into()
+    }
     o
 }
 
 /// "this film (HEVC 10-bit video, DTS sound)"
 fn kind_of(i: &Item, sound: Option<i64>) -> String {
-    let v = i.probe.tracks.iter().find(|t| t.kind == "Video").map(playback::name_of);
-    let a = sound.and_then(|n| i.probe.tracks.get(usize::try_from(n).ok()?)).filter(|t| t.kind == "Audio").or_else(|| i.probe.tracks.iter().find(|t| t.kind == "Audio" && t.default)).or_else(|| i.probe.tracks.iter().find(|t| t.kind == "Audio")).map(playback::name_of);
+    let v = i
+        .probe
+        .tracks
+        .iter()
+        .find(|t| t.kind == "Video")
+        .map(playback::name_of);
+    let a = sound
+        .and_then(|n| i.probe.tracks.get(usize::try_from(n).ok()?))
+        .filter(|t| t.kind == "Audio")
+        .or_else(|| {
+            i.probe
+                .tracks
+                .iter()
+                .find(|t| t.kind == "Audio" && t.default)
+        })
+        .or_else(|| i.probe.tracks.iter().find(|t| t.kind == "Audio"))
+        .map(playback::name_of);
     let all: Vec<_> = v.into_iter().chain(a).collect();
-    if all.is_empty() { "this film".into() } else { format!("this film ({})", all.join(", ")) }
+    if all.is_empty() {
+        "this film".into()
+    } else {
+        format!("this film ({})", all.join(", "))
+    }
 }
 
 /// Of what an app says about the film it plays, only what somebody else may see. Whole waiting lists stay out of memory.
 fn slim(mut body: Value) -> Value {
-    if let Some(o) = body.as_object_mut() { o.retain(|k, v| k != "NowPlayingQueue" && !v.is_object() && !v.is_array() && v.as_str().is_none_or(|s| s.len() < 200)); while o.len() > 60 { let k = o.keys().next().unwrap().clone(); o.remove(&k); } }
+    if let Some(o) = body.as_object_mut() {
+        o.retain(|k, v| {
+            k != "NowPlayingQueue"
+                && !v.is_object()
+                && !v.is_array()
+                && v.as_str().is_none_or(|s| s.len() < 200)
+        });
+        while o.len() > 60 {
+            let k = o.keys().next().unwrap().clone();
+            o.remove(&k);
+        }
+    }
     body
 }
 fn report(c: &Ctx, me: &Caller, l: &Seen, step: &str) {
@@ -1020,47 +2076,127 @@ fn report(c: &Ctx, me: &Caller, l: &Seen, step: &str) {
     let now = now();
     let mut live = app.live.write().unwrap();
     let e = live.entry(c.token.clone()).or_default();
-    let body = if c.body.is_object() { c.body.clone() } else { e.playing.clone().unwrap_or_default() };
-    let Some(i) = body["ItemId"].as_str().and_then(norm_id).and_then(|i| l.get(&i)) else { e.playing = None; return };
+    let body = if c.body.is_object() {
+        c.body.clone()
+    } else {
+        e.playing.clone().unwrap_or_default()
+    };
+    let Some(i) = body["ItemId"]
+        .as_str()
+        .and_then(norm_id)
+        .and_then(|i| l.get(&i))
+    else {
+        e.playing = None;
+        return;
+    };
     let mut d = app.store.data(&me.user.id, &i.id);
     let mut disk = step != "progress";
-    if step == "start" { d.count += 1; d.last_played = now }
-    if let Some(p) = body["PositionTicks"].as_i64().filter(|_| step != "start" && body["Failed"] != true) {
+    if step == "start" {
+        d.count += 1;
+        d.last_played = now
+    }
+    if let Some(p) = body["PositionTicks"]
+        .as_i64()
+        .filter(|_| step != "start" && body["Failed"] != true)
+    {
         let (at, seen) = playback::progress(p, i.ticks());
         d.position = at;
-        if seen { d.played = true }
+        if seen {
+            d.played = true
+        }
         d.last_played = now;
     }
     // Position reports come every few seconds. Once a minute, and on pause, is enough for the disk.
-    if step == "progress" && (now - e.saved > 60 * TICKS || body["IsPaused"] == true) { disk = true }
-    if disk { e.saved = now }
-    let shown = e.playing.as_ref().is_some_and(|p| p["ItemId"] == body["ItemId"] && p["IsPaused"] == body["IsPaused"]);
-    let was = e.playing.as_ref().filter(|p| step != "start" && p["ItemId"] == body["ItemId"]);
+    if step == "progress" && (now - e.saved > 60 * TICKS || body["IsPaused"] == true) {
+        disk = true
+    }
+    if disk {
+        e.saved = now
+    }
+    let shown = e
+        .playing
+        .as_ref()
+        .is_some_and(|p| p["ItemId"] == body["ItemId"] && p["IsPaused"] == body["IsPaused"]);
+    let was = e
+        .playing
+        .as_ref()
+        .filter(|p| step != "start" && p["ItemId"] == body["ItemId"]);
     let chosen = crate::tracks::learn(&me.user, i, &mut d, &body, was);
     e.reported = now;
     e.address = c.addr.ip().to_canonical().to_string();
     e.playing = (step != "stop").then(|| slim(body));
     drop(live);
     app.store.set_data(&me.user.id, &i.id, d, disk || chosen);
-    if step == "stop" { crate::live::stopped(app, &c.token, &i.id) }
-    let title = i.series.as_deref().and_then(|s| l.get(s)).map_or(i.name.clone(), |s| format!("{} - {}", s.name, i.name));
-    if step == "start" { app.store.note("VideoPlayback", &format!("{} is playing {title} on {}", me.user.name, me.session.device), "", &me.user.id, "Information") }
     if step == "stop" {
-        app.store.note("VideoPlaybackStopped", &format!("{} has finished playing {title} on {}", me.user.name, me.session.device), "", &me.user.id, "Information");
+        crate::live::stopped(app, &c.token, &i.id)
+    }
+    let title = i
+        .series
+        .as_deref()
+        .and_then(|s| l.get(s))
+        .map_or(i.name.clone(), |s| format!("{} - {}", s.name, i.name));
+    if step == "start" {
+        app.store.note(
+            "VideoPlayback",
+            &format!(
+                "{} is playing {title} on {}",
+                me.user.name, me.session.device
+            ),
+            "",
+            &me.user.id,
+            "Information",
+        )
+    }
+    if step == "stop" {
+        app.store.note(
+            "VideoPlaybackStopped",
+            &format!(
+                "{} has finished playing {title} on {}",
+                me.user.name, me.session.device
+            ),
+            "",
+            &me.user.id,
+            "Information",
+        );
         let _ = changed(app, l, &me.user.id, i);
     }
-    if !shown || step != "progress" { app.tell("Sessions", Value::Null) }
+    if !shown || step != "progress" {
+        app.tell("Sessions", Value::Null)
+    }
 }
 
 /// For the program that runs this module. Works only on the same device, with the token it was given.
 async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
     let (app, store) = (c.app, &c.app.store);
-    if s == ["health"] { return ok(json!({ "ok": true })) }
-    let given = c.parts.headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")).unwrap_or("");
-    let fits = app.control.as_ref().is_some_and(|t| t.len() == given.len() && t.bytes().zip(given.bytes()).fold(0, |a, (x, y)| a | (x ^ y)) == 0);
-    if !c.addr.ip().to_canonical().is_loopback() || !fits { return missing() }
+    if s == ["health"] {
+        return ok(json!({ "ok": true }));
+    }
+    let given = c
+        .parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let fits = app.control.as_ref().is_some_and(|t| {
+        t.len() == given.len()
+            && t.bytes()
+                .zip(given.bytes())
+                .fold(0, |a, (x, y)| a | (x ^ y))
+                == 0
+    });
+    if !c.addr.ip().to_canonical().is_loopback() || !fits {
+        return missing();
+    }
     let text = |k: &str| c.body[k].as_str().unwrap_or("").to_string();
-    let say = |r: Result<(), String>| match r { Ok(()) => done(), Err(e) => reply(StatusCode::BAD_REQUEST, "application/json", json!({ "error": e }).to_string()) };
+    let say = |r: Result<(), String>| match r {
+        Ok(()) => done(),
+        Err(e) => reply(
+            StatusCode::BAD_REQUEST,
+            "application/json",
+            json!({ "error": e }).to_string(),
+        ),
+    };
     match (m, s) {
         ("GET", ["status"]) => {
             let l = app.everything();
@@ -1129,46 +2265,117 @@ mod tests {
     #[test]
     fn work_keeps_its_place_when_nobody_waits_for_it() {
         static ONE: Semaphore = Semaphore::const_new(1);
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
-            let ((begun, begins), (go, goes)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
-            let asked = work(ONE.acquire().await.unwrap(), move || { begun.send(()).unwrap(); let _ = goes.recv(); });
-            // Whoever asked goes away while the work is under way
-            assert!(tokio::time::timeout(Duration::from_millis(50), asked).await.is_err());
-            begins.recv_timeout(Duration::from_secs(10)).unwrap();
-            assert_eq!(ONE.available_permits(), 0);
-            go.send(()).unwrap();
-            assert!(tokio::time::timeout(Duration::from_secs(10), ONE.acquire()).await.is_ok());
-        });
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let ((begun, begins), (go, goes)) =
+                    (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+                let asked = work(ONE.acquire().await.unwrap(), move || {
+                    begun.send(()).unwrap();
+                    let _ = goes.recv();
+                });
+                // Whoever asked goes away while the work is under way
+                assert!(tokio::time::timeout(Duration::from_millis(50), asked)
+                    .await
+                    .is_err());
+                begins.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert_eq!(ONE.available_permits(), 0);
+                go.send(()).unwrap();
+                assert!(tokio::time::timeout(Duration::from_secs(10), ONE.acquire())
+                    .await
+                    .is_ok());
+            });
     }
     #[test]
     fn a_ticket_opens_the_subtitles_of_its_film_only() {
         let (a, b) = ("a".repeat(32), "b".repeat(32));
-        TICKETS.lock().unwrap().push(("t9".into(), a.clone(), 1000, String::new(), String::new()));
+        TICKETS
+            .lock()
+            .unwrap()
+            .push(("t9".into(), a.clone(), 1000, String::new(), String::new()));
         let opens = |p: &str, t: &str, at| ticket_opens(&p.split('/').collect::<Vec<_>>(), t, at);
-        assert!(opens(&format!("videos/{a}/{a}/subtitles/2/0/stream.srt"), "t9", 2000));
-        assert!(opens(&format!("videos/{a}/{a}/subtitles/2/stream.vtt"), "t9", 2000));
+        assert!(opens(
+            &format!("videos/{a}/{a}/subtitles/2/0/stream.srt"),
+            "t9",
+            2000
+        ));
+        assert!(opens(
+            &format!("videos/{a}/{a}/subtitles/2/stream.vtt"),
+            "t9",
+            2000
+        ));
         assert!(opens(&format!("videos/{a}/stream.mkv"), "t9", 2000));
-        for (x, y) in [(&a, &b), (&b, &a), (&b, &b)] { assert!(!opens(&format!("videos/{x}/{y}/subtitles/2/0/stream.srt"), "t9", 2000)) }
-        assert!(!opens(&format!("videos/{a}/{a}/subtitles/2/0/stream.srt"), "t8", 2000));
-        assert!(!opens(&format!("videos/{a}/{a}/subtitles/2/0/stream.srt"), "t9", 1000 + TICKET_LIFE));
-        for p in ["items", "users"] { assert!(!opens(&format!("{p}/{a}"), "t9", 2000)) }
+        for (x, y) in [(&a, &b), (&b, &a), (&b, &b)] {
+            assert!(!opens(
+                &format!("videos/{x}/{y}/subtitles/2/0/stream.srt"),
+                "t9",
+                2000
+            ))
+        }
+        assert!(!opens(
+            &format!("videos/{a}/{a}/subtitles/2/0/stream.srt"),
+            "t8",
+            2000
+        ));
+        assert!(!opens(
+            &format!("videos/{a}/{a}/subtitles/2/0/stream.srt"),
+            "t9",
+            1000 + TICKET_LIFE
+        ));
+        for p in ["items", "users"] {
+            assert!(!opens(&format!("{p}/{a}"), "t9", 2000))
+        }
         assert!(!opens(&format!("items/{a}/download"), "t9", 2000));
     }
     #[test]
     fn nobody_pushes_out_the_tickets_of_others() {
-        let (mut all, of) = (vec![], |n: usize, who: &str| (n.to_string(), "film".to_string(), 1000, who.to_string(), String::new()));
+        let (mut all, of) = (vec![], |n: usize, who: &str| {
+            (
+                n.to_string(),
+                "film".to_string(),
+                1000,
+                who.to_string(),
+                String::new(),
+            )
+        });
         keep_ticket(&mut all, of(0, "ana"));
-        for n in 1..=TICKETS_EACH + 5 { keep_ticket(&mut all, of(n, "bo")) }
+        for n in 1..=TICKETS_EACH + 5 {
+            keep_ticket(&mut all, of(n, "bo"))
+        }
         assert!(all.len() == TICKETS_EACH + 1 && all[0].3 == "ana" && all[1].0 == "6");
     }
     #[test]
     fn accounts_are_made_from_our_own_pages_only() {
-        for p in ["/Crabaret/SetUp", "/crabaret//signup", "/emby/Crabaret/SignUp", "/%5fmodule/users", "/Crabaret/Start/x"] { assert!(own_only(p), "{p}") }
-        for p in ["/Users/AuthenticateByName", "/Crabaret/Welcome", "/Crabaret/Version", "/Items", "/"] { assert!(!own_only(p), "{p}") }
+        for p in [
+            "/Crabaret/SetUp",
+            "/crabaret//signup",
+            "/emby/Crabaret/SignUp",
+            "/%5fmodule/users",
+            "/Crabaret/Start/x",
+        ] {
+            assert!(own_only(p), "{p}")
+        }
+        for p in [
+            "/Users/AuthenticateByName",
+            "/Crabaret/Welcome",
+            "/Crabaret/Version",
+            "/Items",
+            "/",
+        ] {
+            assert!(!own_only(p), "{p}")
+        }
     }
     #[test]
     fn a_ticket_opens_one_film_for_a_while() {
-        TICKETS.lock().unwrap().push(("t1".into(), "film".into(), 1000, String::new(), String::new()));
+        TICKETS.lock().unwrap().push((
+            "t1".into(),
+            "film".into(),
+            1000,
+            String::new(),
+            String::new(),
+        ));
         assert!(ticket_fits("t1", "film", 2000));
         assert!(!ticket_fits("t1", "other", 2000));
         assert!(!ticket_fits("t2", "film", 2000));

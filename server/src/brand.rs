@@ -8,8 +8,18 @@ pub const PROTOCOL_PRODUCT: &str = "Jellyfin Server";
 /// 1: version 0.2.0, which had no such address. 2: this address, updates, folders per person, approval, Identify.
 pub const API: u32 = 2;
 pub const OLDEST_API: u32 = 1;
-pub fn platform() -> &'static str { if cfg!(target_os = "android") { "android" } else if cfg!(windows) { "windows" } else { "linux" } }
-pub fn version() -> serde_json::Value { serde_json::json!({ "Version": env!("CARGO_PKG_VERSION"), "Api": API, "OldestApi": OLDEST_API, "Platform": platform() }) }
+pub fn platform() -> &'static str {
+    if cfg!(target_os = "android") {
+        "android"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    }
+}
+pub fn version() -> serde_json::Value {
+    serde_json::json!({ "Version": env!("CARGO_PKG_VERSION"), "Api": API, "OldestApi": OLDEST_API, "Platform": platform() })
+}
 /// The Jellyfin release whose behaviour this server follows.
 pub const PROTOCOL_VERSION: &str = "12.4.0";
 #[cfg(test)]
@@ -19,8 +29,17 @@ mod tests {
     #[test]
     fn the_version_as_apps_read_it() {
         let v = version();
-        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["Api", "OldestApi", "Platform", "Version"]);
-        assert!(v["Api"].as_u64().unwrap() >= v["OldestApi"].as_u64().unwrap() && v["OldestApi"].as_u64().unwrap() >= 1);
-        assert!(crate::update::numbers(v["Version"].as_str().unwrap()).is_some() && ["android", "windows", "linux"].contains(&v["Platform"].as_str().unwrap()));
+        assert_eq!(
+            v.as_object().unwrap().keys().collect::<Vec<_>>(),
+            ["Api", "OldestApi", "Platform", "Version"]
+        );
+        assert!(
+            v["Api"].as_u64().unwrap() >= v["OldestApi"].as_u64().unwrap()
+                && v["OldestApi"].as_u64().unwrap() >= 1
+        );
+        assert!(
+            crate::update::numbers(v["Version"].as_str().unwrap()).is_some()
+                && ["android", "windows", "linux"].contains(&v["Platform"].as_str().unwrap())
+        );
     }
 }

@@ -1,24 +1,60 @@
 //! Finds films and series in folders. Names and layout follow the usual Jellyfin and Kodi conventions.
-use crate::{config::LibraryConfig, guard::{Marks, TWICE}, pack, probe::{self, Probe}, store::Store, util::*};
+use crate::{
+    config::LibraryConfig,
+    guard::{Marks, TWICE},
+    pack,
+    probe::{self, Probe},
+    store::Store,
+    util::*,
+};
 use quick_xml::{events::Event, Reader};
-use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Kind { View, Movie, Series, Season, Episode }
+pub enum Kind {
+    View,
+    Movie,
+    Series,
+    Season,
+    Episode,
+}
 impl Kind {
     pub fn name(self) -> &'static str {
-        match self { Kind::View => "CollectionFolder", Kind::Movie => "Movie", Kind::Series => "Series", Kind::Season => "Season", Kind::Episode => "Episode" }
+        match self {
+            Kind::View => "CollectionFolder",
+            Kind::Movie => "Movie",
+            Kind::Series => "Series",
+            Kind::Season => "Season",
+            Kind::Episode => "Episode",
+        }
     }
     pub fn folder(self) -> bool {
         !matches!(self, Kind::Movie | Kind::Episode)
     }
 }
 #[derive(Clone, Debug)]
-pub struct Image { pub path: PathBuf, pub tag: String }
+pub struct Image {
+    pub path: PathBuf,
+    pub tag: String,
+}
 #[derive(Clone, Debug, Default)]
-pub struct Person { pub name: String, pub role: String, pub kind: String }
+pub struct Person {
+    pub name: String,
+    pub role: String,
+    pub kind: String,
+}
 #[derive(Clone, Debug)]
-pub struct Subtitle { pub path: PathBuf, pub lang: Option<String>, pub forced: bool, pub title: Option<String> }
+pub struct Subtitle {
+    pub path: PathBuf,
+    pub lang: Option<String>,
+    pub forced: bool,
+    pub title: Option<String>,
+}
 #[derive(Clone, Debug)]
 pub struct Item {
     pub id: String,
@@ -65,12 +101,54 @@ pub struct Item {
 }
 impl Item {
     pub fn new(kind: Kind, path: &Path, name: String, parent: &str, view: &str) -> Self {
-        Self { id: md5_hex(&format!("{}:{}", kind.name(), path.display())), kind, sort: sort_name(&name), name, path: path.into(), parent: parent.into(), view: view.into(), series: None, season: None, index: None, index_end: None,
-            parent_index: None, year: None, premiere: None, original: None, overview: None, tagline: None, genres: vec![], studios: vec![], tags: vec![], people: vec![], official: None, rating: None, critic: None, ids: BTreeMap::new(),
-            created: 0, size: 0, probe: Probe::default(), subs: vec![], primary: None, backdrop: None, logo: None, thumb: None, collection: String::new(), named: false, dated: false, own: vec![] }
+        Self {
+            id: md5_hex(&format!("{}:{}", kind.name(), path.display())),
+            kind,
+            sort: sort_name(&name),
+            name,
+            path: path.into(),
+            parent: parent.into(),
+            view: view.into(),
+            series: None,
+            season: None,
+            index: None,
+            index_end: None,
+            parent_index: None,
+            year: None,
+            premiere: None,
+            original: None,
+            overview: None,
+            tagline: None,
+            genres: vec![],
+            studios: vec![],
+            tags: vec![],
+            people: vec![],
+            official: None,
+            rating: None,
+            critic: None,
+            ids: BTreeMap::new(),
+            created: 0,
+            size: 0,
+            probe: Probe::default(),
+            subs: vec![],
+            primary: None,
+            backdrop: None,
+            logo: None,
+            thumb: None,
+            collection: String::new(),
+            named: false,
+            dated: false,
+            own: vec![],
+        }
     }
     /// The id of the folder it lies in; a folder lies in itself
-    fn home(&self) -> &String { if self.kind == Kind::View { &self.id } else { &self.view } }
+    fn home(&self) -> &String {
+        if self.kind == Kind::View {
+            &self.id
+        } else {
+            &self.view
+        }
+    }
     pub fn ticks(&self) -> i64 {
         (self.probe.seconds * TICKS as f64) as i64
     }
@@ -91,20 +169,39 @@ pub struct Library {
     pub later: bool,
 }
 impl Library {
-    pub fn items(&self) -> impl Iterator<Item = &Item> { self.items.iter().map(|i| &**i) }
+    pub fn items(&self) -> impl Iterator<Item = &Item> {
+        self.items.iter().map(|i| &**i)
+    }
     /// What a scan would have found with these folders alone. Everything else is not in it, under no id and in no list.
     pub fn only(&self, folders: &[String]) -> Library {
         let mut ids = HashSet::new();
-        let v = self.items.iter().chain(&self.twins).filter(|i| folders.contains(i.home()) && ids.insert(i.id.clone())).cloned().collect();
+        let v = self
+            .items
+            .iter()
+            .chain(&self.twins)
+            .filter(|i| folders.contains(i.home()) && ids.insert(i.id.clone()))
+            .cloned()
+            .collect();
         Library::finish(v, vec![], vec![])
     }
     /// The folders that hold this
-    pub fn homes(&self, id: &str) -> Vec<String> { self.items.iter().chain(&self.twins).filter(|i| i.id == id).map(|i| i.home().clone()).collect() }
+    pub fn homes(&self, id: &str) -> Vec<String> {
+        self.items
+            .iter()
+            .chain(&self.twins)
+            .filter(|i| i.id == id)
+            .map(|i| i.home().clone())
+            .collect()
+    }
     pub fn get(&self, id: &str) -> Option<&Item> {
         self.index.get(id).map(|i| &*self.items[*i])
     }
     pub fn children(&self, id: &str) -> impl Iterator<Item = &Item> {
-        self.children.get(id).into_iter().flatten().map(|i| &*self.items[*i])
+        self.children
+            .get(id)
+            .into_iter()
+            .flatten()
+            .map(|i| &*self.items[*i])
     }
     pub fn descendants(&self, id: &str) -> Vec<&Item> {
         let (mut out, mut todo) = (vec![], vec![id]);
@@ -121,19 +218,33 @@ impl Library {
     }
     /// Episodes of a series in watching order; specials last.
     pub fn episodes(&self, series: &str) -> Vec<&Item> {
-        let mut v: Vec<_> = self.items().filter(|i| i.kind == Kind::Episode && i.series.as_deref() == Some(series)).collect();
-        v.sort_by_key(|e| (e.parent_index.unwrap_or(i64::MAX).wrapping_sub(1) as u64, e.index));
+        let mut v: Vec<_> = self
+            .items()
+            .filter(|i| i.kind == Kind::Episode && i.series.as_deref() == Some(series))
+            .collect();
+        v.sort_by_key(|e| {
+            (
+                e.parent_index.unwrap_or(i64::MAX).wrapping_sub(1) as u64,
+                e.index,
+            )
+        });
         v
     }
     /// What the owner should know about the last scan
     pub fn told(&self) -> Vec<String> {
-        let left = |p: &PathBuf| format!("{} (left alone, because the server stopped twice while reading it; scan again to try once more)", p.display());
+        let left = |p: &PathBuf| {
+            format!("{} (left alone, because the server stopped twice while reading it; scan again to try once more)", p.display())
+        };
         let mut v: Vec<_> = self.left.iter().filter(|_| !self.later).map(left).collect();
         v.sort();
         self.problems.iter().cloned().chain(v).collect()
     }
     fn finish(items: Vec<Arc<Item>>, twins: Vec<Arc<Item>>, problems: Vec<String>) -> Self {
-        let mut l = Library { problems, twins, ..Default::default() };
+        let mut l = Library {
+            problems,
+            twins,
+            ..Default::default()
+        };
         for (n, i) in items.iter().enumerate() {
             l.index.insert(i.id.clone(), n);
             l.children.entry(i.parent.clone()).or_default().push(n);
@@ -143,21 +254,51 @@ impl Library {
     }
 }
 
-const VIDEO: &[&str] = &["mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv", "3gp", "mts", "divx", "asf", "vob"];
-const EXTRAS: &[&str] = &["extras", "trailers", "featurettes", "behind the scenes", "deleted scenes", "interviews", "scenes", "shorts", "samples", "sample", "other", "theme-music", "backdrops"];
+const VIDEO: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv",
+    "3gp", "mts", "divx", "asf", "vob",
+];
+const EXTRAS: &[&str] = &[
+    "extras",
+    "trailers",
+    "featurettes",
+    "behind the scenes",
+    "deleted scenes",
+    "interviews",
+    "scenes",
+    "shorts",
+    "samples",
+    "sample",
+    "other",
+    "theme-music",
+    "backdrops",
+];
 fn ext(p: &Path) -> String {
-    p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase()
+    p.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 fn stem(p: &Path) -> String {
-    p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 fn file(p: &Path) -> String {
-    p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default()
+    p.file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
-struct Dir { files: Vec<PathBuf>, dirs: Vec<PathBuf> }
+struct Dir {
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+}
 fn list(d: &Path) -> std::io::Result<Dir> {
     let (mut files, mut dirs) = (vec![], vec![]);
-    let mut entries: Vec<_> = fs::read_dir(d)?.filter_map(Result::ok).map(|e| e.path()).collect();
+    let mut entries: Vec<_> = fs::read_dir(d)?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .collect();
     if entries.iter().any(|p| file(p) == ".ignore") {
         entries.clear();
     }
@@ -178,61 +319,143 @@ fn list(d: &Path) -> std::io::Result<Dir> {
 }
 /// A menu or a part of a DVD: VIDEO_TS.VOB, VTS_01_1.VOB, and whatever else lies in VIDEO_TS. Not a film of its own.
 fn of_a_disc(p: &Path, stem: &str) -> bool {
-    let part = stem.strip_prefix("vts_").is_some_and(|n| matches!(n.as_bytes(), [a, b, b'_', c] if [a, b, c].iter().all(|x| x.is_ascii_digit())));
-    ext(p) == "vob" && (part || stem == "video_ts" || p.parent().is_some_and(|d| file(d).eq_ignore_ascii_case("video_ts")))
+    let part = stem.strip_prefix("vts_").is_some_and(
+        |n| matches!(n.as_bytes(), [a, b, b'_', c] if [a, b, c].iter().all(|x| x.is_ascii_digit())),
+    );
+    ext(p) == "vob"
+        && (part
+            || stem == "video_ts"
+            || p.parent()
+                .is_some_and(|d| file(d).eq_ignore_ascii_case("video_ts")))
 }
 fn is_video(p: &Path) -> bool {
     let s = stem(p).to_lowercase();
-    VIDEO.contains(&ext(p).as_str()) && !of_a_disc(p, &s) && s != "sample" && !["-trailer", ".trailer", "-sample", ".sample", "-featurette", "-behindthescenes", "-deleted", "-interview", "-scene", "-short"].iter().any(|x| s.ends_with(x))
+    VIDEO.contains(&ext(p).as_str())
+        && !of_a_disc(p, &s)
+        && s != "sample"
+        && ![
+            "-trailer",
+            ".trailer",
+            "-sample",
+            ".sample",
+            "-featurette",
+            "-behindthescenes",
+            "-deleted",
+            "-interview",
+            "-scene",
+            "-short",
+        ]
+        .iter()
+        .any(|x| s.ends_with(x))
 }
 
 /// "Metropolis (1927) [1080p]" -> ("Metropolis", 1927)
 pub fn title_year(s: &str) -> (String, Option<i64>) {
     let mut found = None;
-    for (i, _) in s.char_indices().filter(|x| matches!(x.1, '(' | '[' | '.' | ' ' | '_')) {
+    for (i, _) in s
+        .char_indices()
+        .filter(|x| matches!(x.1, '(' | '[' | '.' | ' ' | '_'))
+    {
         let rest = &s[i + 1..];
-        let Some(y) = rest.get(..4).and_then(|y| y.parse::<i64>().ok()).filter(|y| (1870..=2100).contains(y) && !rest.starts_with('+')) else { continue };
+        let Some(y) = rest
+            .get(..4)
+            .and_then(|y| y.parse::<i64>().ok())
+            .filter(|y| (1870..=2100).contains(y) && !rest.starts_with('+'))
+        else {
+            continue;
+        };
         let end = rest[4..].chars().next();
         if i > 0 && end.map_or(true, |c| matches!(c, ')' | ']' | '.' | ' ' | '_')) {
             found = Some((i, y));
         }
     }
     let raw = found.map_or(s, |(i, _)| &s[..i]);
-    let raw = match raw.find('[') { Some(i) if i > 0 => &raw[..i], _ => raw };
+    let raw = match raw.find('[') {
+        Some(i) if i > 0 => &raw[..i],
+        _ => raw,
+    };
     let mut t = raw.to_string();
     if !t.contains(' ') {
         t = t.replace(['.', '_'], " ");
     }
     if found.is_none() {
         let l = t.to_lowercase();
-        if let Some(i) = [" 1080p", " 720p", " 2160p", " 480p", " bluray", " web-dl", " webrip", " x264", " x265", " hdtv"].iter().filter_map(|w| l.find(w)).min() {
+        if let Some(i) = [
+            " 1080p", " 720p", " 2160p", " 480p", " bluray", " web-dl", " webrip", " x264",
+            " x265", " hdtv",
+        ]
+        .iter()
+        .filter_map(|w| l.find(w))
+        .min()
+        {
             t = t.get(..i).unwrap_or(&t).to_string();
         }
     }
-    let t = t.trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '.' | '_')).to_string();
-    (if t.is_empty() { s.trim().into() } else { t }, found.map(|x| x.1))
+    let t = t
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '.' | '_'))
+        .to_string();
+    (
+        if t.is_empty() { s.trim().into() } else { t },
+        found.map(|x| x.1),
+    )
 }
 /// Season, first episode, last episode: S01E02, s1e2-e3, 1x02
 pub fn episode_numbers(s: &str) -> Option<(i64, i64, Option<i64>)> {
     let b = s.to_ascii_lowercase().into_bytes();
     let num = |mut i: usize| {
         let a = i;
-        while i < b.len() && b[i].is_ascii_digit() && i - a < 4 { i += 1 }
-        (i > a).then(|| (std::str::from_utf8(&b[a..i]).unwrap().parse::<i64>().unwrap(), i))
+        while i < b.len() && b[i].is_ascii_digit() && i - a < 4 {
+            i += 1
+        }
+        (i > a).then(|| {
+            (
+                std::str::from_utf8(&b[a..i])
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap(),
+                i,
+            )
+        })
     };
     for i in 0..b.len() {
         let start = i == 0 || !b[i - 1].is_ascii_alphanumeric();
-        if !start { continue }
-        let sxe = (b[i] == b's').then(|| num(i + 1)).flatten().and_then(|(s, mut j)| {
-            while j < b.len() && matches!(b[j], b' ' | b'.' | b'_' | b'-') { j += 1 }
-            (b.get(j) == Some(&b'e')).then(|| num(j + 1)).flatten().map(|(e, k)| (s, e, k))
+        if !start {
+            continue;
+        }
+        let sxe = (b[i] == b's')
+            .then(|| num(i + 1))
+            .flatten()
+            .and_then(|(s, mut j)| {
+                while j < b.len() && matches!(b[j], b' ' | b'.' | b'_' | b'-') {
+                    j += 1
+                }
+                (b.get(j) == Some(&b'e'))
+                    .then(|| num(j + 1))
+                    .flatten()
+                    .map(|(e, k)| (s, e, k))
+            });
+        let x = num(i).and_then(|(s, j)| {
+            (s < 100 && b.get(j) == Some(&b'x'))
+                .then(|| num(j + 1))
+                .flatten()
+                .filter(|(e, k)| *e < 1000 && !b.get(*k).is_some_and(|c| c.is_ascii_alphanumeric()))
+                .map(|(e, k)| (s, e, k))
         });
-        let x = num(i).and_then(|(s, j)| (s < 100 && b.get(j) == Some(&b'x')).then(|| num(j + 1)).flatten().filter(|(e, k)| *e < 1000 && !b.get(*k).is_some_and(|c| c.is_ascii_alphanumeric())).map(|(e, k)| (s, e, k)));
         if let Some((s, e, k)) = sxe.or(x) {
             let mut last = None;
             if b.get(k) == Some(&b'-') {
-                let j = if b.get(k + 1) == Some(&b'e') { k + 2 } else { k + 1 };
-                last = num(j).filter(|(n, m)| *n > e && *n < e + 20 && !b.get(*m).is_some_and(|c| c.is_ascii_alphanumeric())).map(|x| x.0);
+                let j = if b.get(k + 1) == Some(&b'e') {
+                    k + 2
+                } else {
+                    k + 1
+                };
+                last = num(j)
+                    .filter(|(n, m)| {
+                        *n > e
+                            && *n < e + 20
+                            && !b.get(*m).is_some_and(|c| c.is_ascii_alphanumeric())
+                    })
+                    .map(|x| x.0);
             } else if b.get(k) == Some(&b'e') {
                 last = num(k + 1).map(|x| x.0).filter(|n| *n > e);
             }
@@ -243,24 +466,49 @@ pub fn episode_numbers(s: &str) -> Option<(i64, i64, Option<i64>)> {
 }
 fn season_number(s: &str) -> Option<i64> {
     let l = s.trim().to_lowercase();
-    if l == "specials" { return Some(0) }
-    let t = ["season", "staffel", "saison", "series", "s"].iter().find_map(|p| l.strip_prefix(p)).unwrap_or(&l);
-    t.trim().split(|c: char| !c.is_ascii_digit()).next().filter(|x| !x.is_empty() && x.len() < 5).and_then(|x| x.parse().ok())
+    if l == "specials" {
+        return Some(0);
+    }
+    let t = ["season", "staffel", "saison", "series", "s"]
+        .iter()
+        .find_map(|p| l.strip_prefix(p))
+        .unwrap_or(&l);
+    t.trim()
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .filter(|x| !x.is_empty() && x.len() < 5)
+        .and_then(|x| x.parse().ok())
 }
 
 pub fn image(p: &Path) -> Option<Image> {
     let m = fs::metadata(p).ok()?;
     let t = m.modified().map(to_ticks).unwrap_or(0);
-    Some(Image { path: p.into(), tag: md5_hex(&format!("{}:{t}:{}", p.display(), m.len())) })
+    Some(Image {
+        path: p.into(),
+        tag: md5_hex(&format!("{}:{t}:{}", p.display(), m.len())),
+    })
 }
 /// First picture among `files` whose name is one of `names`
 fn pick(files: &[PathBuf], names: &[String]) -> Option<Image> {
-    names.iter().find_map(|n| files.iter().find(|f| matches!(ext(f).as_str(), "jpg" | "jpeg" | "png" | "webp") && stem(f).eq_ignore_ascii_case(n))).and_then(|p| image(p))
+    names
+        .iter()
+        .find_map(|n| {
+            files.iter().find(|f| {
+                matches!(ext(f).as_str(), "jpg" | "jpeg" | "png" | "webp")
+                    && stem(f).eq_ignore_ascii_case(n)
+            })
+        })
+        .and_then(|p| image(p))
 }
 fn art(i: &mut Item, files: &[PathBuf], prefix: Option<&str>, shared: bool) {
     let names = |v: &[&str]| -> Vec<String> {
-        let mut o: Vec<String> = prefix.iter().flat_map(|p| v.iter().map(move |n| format!("{p}-{n}"))).collect();
-        if shared { o.extend(v.iter().map(|s| s.to_string())) }
+        let mut o: Vec<String> = prefix
+            .iter()
+            .flat_map(|p| v.iter().map(move |n| format!("{p}-{n}")))
+            .collect();
+        if shared {
+            o.extend(v.iter().map(|s| s.to_string()))
+        }
         o
     };
     let mut poster = names(&["poster", "folder", "cover", "movie", "show"]);
@@ -276,52 +524,135 @@ fn subtitles(video: &Path, files: &[PathBuf]) -> Vec<Subtitle> {
     let s = stem(video);
     // Beside a list such as master.m3u8 every subtitle file belongs to the film: en.srt, Film.en.srt
     let any = pack::is_list(video) && pack::plain_name(&s);
-    files.iter().filter(|f| matches!(ext(f).as_str(), "srt" | "vtt")).filter_map(|f| {
-        let t = stem(f);
-        let rest = match t.strip_prefix(&s) { Some(r) => r, None if any => &t, None => return None };
-        if !any && !rest.is_empty() && !rest.starts_with(APART) { return None }
-        // "Film 2.en.srt" is for "Film 2" where that is here too, not for "Film"
-        let longer = |v: &PathBuf| { let o = stem(v); o.len() > s.len() && o.starts_with(&s) && t.strip_prefix(&o).is_some_and(|r| r.is_empty() || r.starts_with(APART)) && is_video(v) };
-        if !any && !rest.is_empty() && files.iter().any(longer) { return None }
-        let (mut lang, mut forced, mut title) = (None, false, None);
-        for w in rest.split(['.', '_']).filter(|w| !w.is_empty()) {
-            match w.to_lowercase().as_str() {
-                "forced" => forced = true,
-                "default" | "sdh" | "cc" | "hi" => title = Some(w.to_uppercase()),
-                l if (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase()) => lang = Some(three_letters(l)),
-                _ => title = Some(w.into()),
+    files
+        .iter()
+        .filter(|f| matches!(ext(f).as_str(), "srt" | "vtt"))
+        .filter_map(|f| {
+            let t = stem(f);
+            let rest = match t.strip_prefix(&s) {
+                Some(r) => r,
+                None if any => &t,
+                None => return None,
+            };
+            if !any && !rest.is_empty() && !rest.starts_with(APART) {
+                return None;
             }
-        }
-        Some(Subtitle { path: f.clone(), lang, forced, title })
-    }).collect()
+            // "Film 2.en.srt" is for "Film 2" where that is here too, not for "Film"
+            let longer = |v: &PathBuf| {
+                let o = stem(v);
+                o.len() > s.len()
+                    && o.starts_with(&s)
+                    && t.strip_prefix(&o)
+                        .is_some_and(|r| r.is_empty() || r.starts_with(APART))
+                    && is_video(v)
+            };
+            if !any && !rest.is_empty() && files.iter().any(longer) {
+                return None;
+            }
+            let (mut lang, mut forced, mut title) = (None, false, None);
+            for w in rest.split(['.', '_']).filter(|w| !w.is_empty()) {
+                match w.to_lowercase().as_str() {
+                    "forced" => forced = true,
+                    "default" | "sdh" | "cc" | "hi" => title = Some(w.to_uppercase()),
+                    l if (2..=3).contains(&l.len())
+                        && l.bytes().all(|b| b.is_ascii_lowercase()) =>
+                    {
+                        lang = Some(three_letters(l))
+                    }
+                    _ => title = Some(w.into()),
+                }
+            }
+            Some(Subtitle {
+                path: f.clone(),
+                lang,
+                forced,
+                title,
+            })
+        })
+        .collect()
 }
 pub fn three_letters(l: &str) -> String {
     match l {
-        "en" => "eng", "fr" => "fra", "de" => "deu", "es" => "spa", "it" => "ita", "pt" => "por", "nl" => "nld", "sv" => "swe", "da" => "dan", "no" => "nor", "fi" => "fin", "pl" => "pol", "ru" => "rus", "ja" => "jpn",
-        "zh" => "zho", "ko" => "kor", "ar" => "ara", "tr" => "tur", "cs" => "ces", "el" => "ell", "he" => "heb", "hi" => "hin", "hu" => "hun", "ro" => "ron", "uk" => "ukr", "sw" => "swa", "vi" => "vie", "id" => "ind", x => x,
-    }.into()
+        "en" => "eng",
+        "fr" => "fra",
+        "de" => "deu",
+        "es" => "spa",
+        "it" => "ita",
+        "pt" => "por",
+        "nl" => "nld",
+        "sv" => "swe",
+        "da" => "dan",
+        "no" => "nor",
+        "fi" => "fin",
+        "pl" => "pol",
+        "ru" => "rus",
+        "ja" => "jpn",
+        "zh" => "zho",
+        "ko" => "kor",
+        "ar" => "ara",
+        "tr" => "tur",
+        "cs" => "ces",
+        "el" => "ell",
+        "he" => "heb",
+        "hi" => "hin",
+        "hu" => "hun",
+        "ro" => "ron",
+        "uk" => "ukr",
+        "sw" => "swa",
+        "vi" => "vie",
+        "id" => "ind",
+        x => x,
+    }
+    .into()
 }
 /// Kodi-style .nfo files beside the video
 fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
-    let Some(p) = names.iter().find_map(|n| files.iter().find(|f| ext(f) == "nfo" && stem(f).eq_ignore_ascii_case(n))) else { return };
-    let Some(text) = fs::metadata(p).ok().filter(|m| m.len() < 4 << 20).and_then(|_| fs::read(p).ok()) else { return };
+    let Some(p) = names.iter().find_map(|n| {
+        files
+            .iter()
+            .find(|f| ext(f) == "nfo" && stem(f).eq_ignore_ascii_case(n))
+    }) else {
+        return;
+    };
+    let Some(text) = fs::metadata(p)
+        .ok()
+        .filter(|m| m.len() < 4 << 20)
+        .and_then(|_| fs::read(p).ok())
+    else {
+        return;
+    };
     let text = String::from_utf8_lossy(&text);
     let mut r = Reader::from_str(&text);
-    let (mut path, mut value, mut attr): (Vec<String>, String, String) = (vec![], String::new(), String::new());
+    let (mut path, mut value, mut attr): (Vec<String>, String, String) =
+        (vec![], String::new(), String::new());
     let mut actor = Person::default();
     loop {
         match r.read_event() {
             Ok(Event::Start(s)) => {
-                if path.len() > 64 { break }
+                if path.len() > 64 {
+                    break;
+                }
                 path.push(String::from_utf8_lossy(s.name().as_ref()).to_lowercase());
-                attr = s.attributes().flatten().find(|a| a.key.as_ref() == b"type").map(|a| String::from_utf8_lossy(&a.value).to_lowercase()).unwrap_or_default();
+                attr = s
+                    .attributes()
+                    .flatten()
+                    .find(|a| a.key.as_ref() == b"type")
+                    .map(|a| String::from_utf8_lossy(&a.value).to_lowercase())
+                    .unwrap_or_default();
                 value.clear();
             }
             Ok(Event::Text(t)) => value.push_str(&t.decode().unwrap_or_default()),
             Ok(Event::CData(t)) => value.push_str(&String::from_utf8_lossy(&t)),
             Ok(Event::GeneralRef(g)) => match g.resolve_char_ref() {
                 Ok(Some(c)) => value.push(c),
-                _ => value.push_str(match g.as_ref() { b"amp" => "&", b"lt" => "<", b"gt" => ">", b"quot" => "\"", b"apos" => "'", _ => "" }),
+                _ => value.push_str(match g.as_ref() {
+                    b"amp" => "&",
+                    b"lt" => "<",
+                    b"gt" => ">",
+                    b"quot" => "\"",
+                    b"apos" => "'",
+                    _ => "",
+                }),
             },
             Ok(Event::End(_)) => {
                 let v: String = value.trim().chars().take(20_000).collect();
@@ -330,30 +661,77 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
                 if path.len() == 1 && tag == "actor" {
                     let mut a = std::mem::take(&mut actor);
                     a.kind = "Actor".into();
-                    if !a.name.is_empty() { i.people.push(a) }
+                    if !a.name.is_empty() {
+                        i.people.push(a)
+                    }
                 } else if up == "actor" {
-                    match tag.as_str() { "name" => actor.name = v, "role" => actor.role = v, _ => {} }
+                    match tag.as_str() {
+                        "name" => actor.name = v,
+                        "role" => actor.role = v,
+                        _ => {}
+                    }
                 } else if path.len() == 1 && !v.is_empty() {
                     match tag.as_str() {
-                        "title" => { i.sort = sort_name(&v); i.name = v; i.named = true }
+                        "title" => {
+                            i.sort = sort_name(&v);
+                            i.name = v;
+                            i.named = true
+                        }
                         "sorttitle" => i.sort = sort_name(&v),
                         "originaltitle" => i.original = Some(v),
                         "plot" => i.overview = Some(v),
                         "tagline" => i.tagline = Some(v),
-                        "year" => if let Ok(y) = v.parse() { i.year = Some(y); i.dated = true },
-                        "premiered" | "aired" | "releasedate" => if let Some(d) = parse_date(&v) { i.premiere = Some(d); i.dated = true },
+                        "year" => {
+                            if let Ok(y) = v.parse() {
+                                i.year = Some(y);
+                                i.dated = true
+                            }
+                        }
+                        "premiered" | "aired" | "releasedate" => {
+                            if let Some(d) = parse_date(&v) {
+                                i.premiere = Some(d);
+                                i.dated = true
+                            }
+                        }
                         "mpaa" => i.official = Some(v),
                         "rating" => i.rating = v.replace(',', ".").parse().ok(),
                         "criticrating" => i.critic = v.parse().ok(),
                         "genre" => i.genres.extend(v.split('/').map(|g| g.trim().to_string())),
                         "studio" => i.studios.push(v),
                         "tag" => i.tags.push(v),
-                        "director" | "credits" | "writer" => i.people.push(Person { name: v, role: String::new(), kind: if tag == "director" { "Director" } else { "Writer" }.into() }),
-                        "season" if i.kind == Kind::Episode => i.parent_index = v.parse().ok().or(i.parent_index),
-                        "episode" if i.kind == Kind::Episode => i.index = v.parse().ok().or(i.index),
-                        "tmdbid" => { i.ids.insert("Tmdb".into(), v); }
-                        "imdbid" | "imdb_id" => { i.ids.insert("Imdb".into(), v); }
-                        "uniqueid" if matches!(attr.as_str(), "tmdb" | "imdb" | "tvdb") => { i.ids.insert(match attr.as_str() { "tmdb" => "Tmdb", "imdb" => "Imdb", _ => "Tvdb" }.into(), v); }
+                        "director" | "credits" | "writer" => i.people.push(Person {
+                            name: v,
+                            role: String::new(),
+                            kind: if tag == "director" {
+                                "Director"
+                            } else {
+                                "Writer"
+                            }
+                            .into(),
+                        }),
+                        "season" if i.kind == Kind::Episode => {
+                            i.parent_index = v.parse().ok().or(i.parent_index)
+                        }
+                        "episode" if i.kind == Kind::Episode => {
+                            i.index = v.parse().ok().or(i.index)
+                        }
+                        "tmdbid" => {
+                            i.ids.insert("Tmdb".into(), v);
+                        }
+                        "imdbid" | "imdb_id" => {
+                            i.ids.insert("Imdb".into(), v);
+                        }
+                        "uniqueid" if matches!(attr.as_str(), "tmdb" | "imdb" | "tvdb") => {
+                            i.ids.insert(
+                                match attr.as_str() {
+                                    "tmdb" => "Tmdb",
+                                    "imdb" => "Imdb",
+                                    _ => "Tvdb",
+                                }
+                                .into(),
+                                v,
+                            );
+                        }
                         _ => {}
                     }
                 } else if up == "rating" && tag == "value" && i.rating.is_none() {
@@ -366,102 +744,234 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
         }
     }
     // Nothing real comes near this
-    let short = |s: &mut String| if let Some((n, _)) = s.char_indices().nth(500) { s.truncate(n) };
+    let short = |s: &mut String| {
+        if let Some((n, _)) = s.char_indices().nth(500) {
+            s.truncate(n)
+        }
+    };
     i.people.truncate(500);
-    for p in &mut i.people { short(&mut p.name); short(&mut p.role) }
-    for l in [&mut i.genres, &mut i.studios, &mut i.tags] { l.truncate(200); l.iter_mut().for_each(short) }
-    for s in [&mut i.name, &mut i.sort] { short(s) }
-    for s in [&mut i.original, &mut i.official].into_iter().flatten() { short(s) }
+    for p in &mut i.people {
+        short(&mut p.name);
+        short(&mut p.role)
+    }
+    for l in [&mut i.genres, &mut i.studios, &mut i.tags] {
+        l.truncate(200);
+        l.iter_mut().for_each(short)
+    }
+    for s in [&mut i.name, &mut i.sort] {
+        short(s)
+    }
+    for s in [&mut i.original, &mut i.official].into_iter().flatten() {
+        short(s)
+    }
     i.ids.values_mut().for_each(short);
     let mut seen = HashSet::new();
-    i.genres.retain(|g| !g.is_empty() && seen.insert(g.to_lowercase()));
+    i.genres
+        .retain(|g| !g.is_empty() && seen.insert(g.to_lowercase()));
     seen.clear();
     i.studios.retain(|g| seen.insert(g.to_lowercase()));
-    if i.year.is_none() { i.year = i.premiere.and_then(|p| iso(p)[..4].parse().ok()) }
+    if i.year.is_none() {
+        i.year = i.premiere.and_then(|p| iso(p)[..4].parse().ok())
+    }
 }
 
-struct Scan<'a> { old: HashMap<String, (String, Probe)>, new: Vec<(String, String, Probe)>, seen: HashSet<String>, items: Vec<Item>, problems: Vec<String>, stop: &'a dyn Fn() -> bool, store: &'a Store,
+struct Scan<'a> {
+    old: HashMap<String, (String, Probe)>,
+    new: Vec<(String, String, Probe)>,
+    seen: HashSet<String>,
+    items: Vec<Item>,
+    problems: Vec<String>,
+    stop: &'a dyn Fn() -> bool,
+    store: &'a Store,
     /// Files during which the server died before. `last`: also those are read where that has happened only once.
-    hard: Marks, last: bool, left: HashSet<PathBuf>, later: bool, saved: std::time::Instant,
+    hard: Marks,
+    last: bool,
+    left: HashSet<PathBuf>,
+    later: bool,
+    saved: std::time::Instant,
     /// What is known of the lists in the folder that is being looked at
-    packs: HashMap<PathBuf, Probe> }
+    packs: HashMap<PathBuf, Probe>,
+}
 /// The state of a file. The number at the front goes up when more is read from a file, so that known films are read again.
-fn stamp(m: &fs::Metadata) -> String { format!("4:{}:{}", m.modified().map(to_ticks).unwrap_or(0), m.len()) }
+fn stamp(m: &fs::Metadata) -> String {
+    format!("4:{}:{}", m.modified().map(to_ticks).unwrap_or(0), m.len())
+}
 impl<'a> Scan<'a> {
     fn new(store: &'a Store, last: bool, stop: &'a dyn Fn() -> bool) -> Self {
         let now = Self::marks(store);
         let (hard, new) = store.reading.marks(now.clone(), crate::util::now());
         for p in new {
-            log(format!("from now on {p} is left alone: the server stopped twice while reading it"));
+            log(format!(
+                "from now on {p} is left alone: the server stopped twice while reading it"
+            ));
             store.note("FileSkipped", &format!("{} is left alone: the server stopped twice while reading it. Scan again to try once more.", file(Path::new(&p))), &p, crate::api::NOBODY, "Warning");
         }
-        let s = Self { old: store.probes(), new: vec![], seen: HashSet::new(), items: vec![], problems: vec![], stop, store, hard, last, left: HashSet::new(), later: false, saved: std::time::Instant::now(), packs: HashMap::new() };
-        if s.hard != now { s.keep() }
+        let s = Self {
+            old: store.probes(),
+            new: vec![],
+            seen: HashSet::new(),
+            items: vec![],
+            problems: vec![],
+            stop,
+            store,
+            hard,
+            last,
+            left: HashSet::new(),
+            later: false,
+            saved: std::time::Instant::now(),
+            packs: HashMap::new(),
+        };
+        if s.hard != now {
+            s.keep()
+        }
         s
     }
-    fn marks(store: &Store) -> Marks { store.meta("hard").and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
-    fn keep(&self) { self.store.set_meta("hard", (!self.hard.is_empty()).then(|| serde_json::to_string(&self.hard).unwrap()).as_deref()) }
+    fn marks(store: &Store) -> Marks {
+        store
+            .meta("hard")
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default()
+    }
+    fn keep(&self) {
+        self.store.set_meta(
+            "hard",
+            (!self.hard.is_empty())
+                .then(|| serde_json::to_string(&self.hard).unwrap())
+                .as_deref(),
+        )
+    }
     /// Reads a file and notes which one first, see `guard`. None: it is left alone, or this program has made a mistake with it.
     /// A file during which the server died once is read after all others, so that they are safe by then, whatever the reason was.
     fn careful<T>(&mut self, path: &Path, stamp: &str, read: impl FnOnce() -> T) -> Option<T> {
-        let (key, stamp) = (path.display().to_string(), format!("{}:{stamp}", env!("CARGO_PKG_VERSION")));
-        let times = self.hard.get(&key).filter(|h| h.0 == stamp).map_or(0, |h| h.1);
-        if times >= TWICE || times > 0 && !self.last { self.left.insert(path.into()); self.later |= times < TWICE; return None }
+        let (key, stamp) = (
+            path.display().to_string(),
+            format!("{}:{stamp}", env!("CARGO_PKG_VERSION")),
+        );
+        let times = self
+            .hard
+            .get(&key)
+            .filter(|h| h.0 == stamp)
+            .map_or(0, |h| h.1);
+        if times >= TWICE || times > 0 && !self.last {
+            self.left.insert(path.into());
+            self.later |= times < TWICE;
+            return None;
+        }
         self.store.reading.begin(&key, &stamp);
-        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read)).map_err(|_| log(format!("cannot read {key}: a mistake in this program"))).ok();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(read))
+            .map_err(|_| log(format!("cannot read {key}: a mistake in this program")))
+            .ok();
         self.store.reading.end();
-        if self.hard.remove(&key).is_some() { self.keep() }
+        if self.hard.remove(&key).is_some() {
+            self.keep()
+        }
         r
     }
     /// The folders were read to the end. Files that are gone need no mark.
     fn done(&mut self) {
         let n = self.hard.len();
         self.hard.retain(|p, _| Path::new(p).exists());
-        if self.hard.len() != n { self.keep() }
+        if self.hard.len() != n {
+            self.keep()
+        }
     }
     fn list(&mut self, d: &Path) -> Dir {
         list(d).unwrap_or_else(|x| {
             self.problems.push(format!("{}: {x}", d.display()));
-            Dir { files: vec![], dirs: vec![] }
+            Dir {
+                files: vec![],
+                dirs: vec![],
+            }
         })
     }
     /// Takes films that are cut into pieces for one film each, and hides the pieces
     fn whole(&mut self, d: Dir) -> (Dir, Vec<PathBuf>) {
-        let lists: Vec<_> = d.files.iter().filter(|f| pack::is_list(f)).cloned().collect();
-        if lists.is_empty() { let v = d.files.iter().filter(|f| is_video(f)).cloned().collect(); return (d, v) }
+        let lists: Vec<_> = d
+            .files
+            .iter()
+            .filter(|f| pack::is_list(f))
+            .cloned()
+            .collect();
+        if lists.is_empty() {
+            let v = d.files.iter().filter(|f| is_video(f)).cloned().collect();
+            return (d, v);
+        }
         self.packs.clear();
         let (mut parts, mut good, mut bad) = (HashSet::new(), vec![], false);
         for l in lists {
             let base = l.parent().unwrap_or(Path::new("")).to_path_buf();
             let stamp = fs::metadata(&l).map(|m| stamp(&m)).unwrap_or_default();
-            match self.careful(&l, &stamp, || pack::read(&l)).unwrap_or_else(|| Err("it cannot be read".into())) {
+            match self
+                .careful(&l, &stamp, || pack::read(&l))
+                .unwrap_or_else(|| Err("it cannot be read".into()))
+            {
                 // It stays in the library, without details. Which pieces are its own is not known then, so all that look like some are hidden.
-                Err(_) if self.left.contains(&l) => { bad = true; parts.extend(d.dirs.iter().filter(|x| pieces(x)).cloned()); good.push((l, true)) }
+                Err(_) if self.left.contains(&l) => {
+                    bad = true;
+                    parts.extend(d.dirs.iter().filter(|x| pieces(x)).cloned());
+                    good.push((l, true))
+                }
                 Ok(k) => {
                     let own = file(&l);
                     // The first part of the path is enough: a piece in this folder, or the folder with the pieces
-                    parts.extend(k.files.iter().filter(|f| **f != own).filter_map(|f| f.split('/').next()).map(|f| base.join(f)));
-                    good.push((l.clone(), k.files.iter().any(|f| *f != own && f.ends_with(".m3u8"))));
+                    parts.extend(
+                        k.files
+                            .iter()
+                            .filter(|f| **f != own)
+                            .filter_map(|f| f.split('/').next())
+                            .map(|f| base.join(f)),
+                    );
+                    good.push((
+                        l.clone(),
+                        k.files.iter().any(|f| *f != own && f.ends_with(".m3u8")),
+                    ));
                     self.packs.insert(l, k.probe);
                 }
-                Err(x) => { bad = true; log(format!("left out {}: {x}", l.display())) }
+                Err(x) => {
+                    bad = true;
+                    log(format!("left out {}: {x}", l.display()))
+                }
             }
         }
         // What can be read comes first, HLS before DASH, and a list of versions before a single version
         good.retain(|g| !parts.contains(&g.0));
         good.sort_by_key(|g| (self.left.contains(&g.0), ext(&g.0) == "mpd", !g.1));
         let mut names = HashSet::new();
-        good.retain(|g| { let s = stem(&g.0).to_lowercase(); names.insert(if pack::plain_name(&s) { String::new() } else { s }) });
-        let hide = |f: &PathBuf| parts.contains(f) || pack::is_list(f) || (bad && matches!(ext(f).as_str(), "ts" | "m4s"));
-        let d = Dir { files: d.files.into_iter().filter(|f| !hide(f)).collect(), dirs: d.dirs.into_iter().filter(|f| !parts.contains(f)).collect() };
-        let v = d.files.iter().filter(|f| is_video(f)).cloned().chain(good.into_iter().map(|g| g.0)).collect();
+        good.retain(|g| {
+            let s = stem(&g.0).to_lowercase();
+            names.insert(if pack::plain_name(&s) {
+                String::new()
+            } else {
+                s
+            })
+        });
+        let hide = |f: &PathBuf| {
+            parts.contains(f)
+                || pack::is_list(f)
+                || (bad && matches!(ext(f).as_str(), "ts" | "m4s"))
+        };
+        let d = Dir {
+            files: d.files.into_iter().filter(|f| !hide(f)).collect(),
+            dirs: d.dirs.into_iter().filter(|f| !parts.contains(f)).collect(),
+        };
+        let v = d
+            .files
+            .iter()
+            .filter(|f| is_video(f))
+            .cloned()
+            .chain(good.into_iter().map(|g| g.0))
+            .collect();
         (d, v)
     }
     /// For Film (2020)/hls/master.m3u8: the folder that has the film's name
     fn home(v: &Path, root: &Path) -> Option<PathBuf> {
-        if !pack::is_list(v) || !pack::plain_name(&stem(v)) { return None }
+        if !pack::is_list(v) || !pack::plain_name(&stem(v)) {
+            return None;
+        }
         let mut d = v.parent()?;
-        while d != root && pack::plain_name(&file(d)) { d = d.parent()? }
+        while d != root && pack::plain_name(&file(d)) {
+            d = d.parent()?
+        }
         (d != root).then(|| d.to_path_buf())
     }
     fn video(&mut self, i: &mut Item, files: &[PathBuf]) {
@@ -476,15 +986,30 @@ impl<'a> Scan<'a> {
                 _ => {
                     let path = i.path.clone();
                     // A list was read a moment ago, or there was a reason not to
-                    let p = if pack::is_list(&path) { self.packs.remove(&path) } else { self.careful(&path, &stamp, || probe::probe(&path)) };
-                    if let Some(p) = &p { self.new.push((key.clone(), stamp, p.clone())) }
+                    let p = if pack::is_list(&path) {
+                        self.packs.remove(&path)
+                    } else {
+                        self.careful(&path, &stamp, || probe::probe(&path))
+                    };
+                    if let Some(p) = &p {
+                        self.new.push((key.clone(), stamp, p.clone()))
+                    }
                     // Kept as it goes, so that a scan that is cut short does not begin from nothing
-                    if self.new.len() >= 1000 || self.saved.elapsed().as_secs() >= 10 { self.store.save_probes(&self.new, &[]); self.new.clear(); self.saved = std::time::Instant::now() }
-                    p.unwrap_or_else(|| Probe { container: ext(&path), ..Default::default() })
+                    if self.new.len() >= 1000 || self.saved.elapsed().as_secs() >= 10 {
+                        self.store.save_probes(&self.new, &[]);
+                        self.new.clear();
+                        self.saved = std::time::Instant::now()
+                    }
+                    p.unwrap_or_else(|| Probe {
+                        container: ext(&path),
+                        ..Default::default()
+                    })
                 }
             };
         }
-        if i.probe.size > 0 { i.size = i.probe.size }
+        if i.probe.size > 0 {
+            i.size = i.probe.size
+        }
         self.seen.insert(key);
         i.subs = subtitles(&i.path, files);
     }
@@ -500,27 +1025,49 @@ impl<'a> Scan<'a> {
         self.items.push(i);
     }
     fn movies(&mut self, dir: &Path, view: &str, depth: usize) {
-        if (self.stop)() { return }
+        if (self.stop)() {
+            return;
+        }
         let d = self.list(dir);
         let (d, mut vids) = self.whole(d);
         let mut root = dir;
-        for _ in 0..depth { root = root.parent().unwrap_or(root) }
+        for _ in 0..depth {
+            root = root.parent().unwrap_or(root)
+        }
         vids.retain(|v| {
-            let Some(h) = Self::home(v, root) else { return true };
-            if h == dir { self.movie(v, &file(&h), &d, true, view) } else { let up = self.list(&h); self.movie(v, &file(&h), &up, true, view) }
+            let Some(h) = Self::home(v, root) else {
+                return true;
+            };
+            if h == dir {
+                self.movie(v, &file(&h), &d, true, view)
+            } else {
+                let up = self.list(&h);
+                self.movie(v, &file(&h), &up, true, view)
+            }
             false
         });
         if depth > 0 && vids.len() == 1 {
             let folder = file(dir);
             // A folder named after the film is the better name, but not a folder such as "Comedy"
-            let own = title_year(&folder).1.is_some() || stem(&vids[0]).to_lowercase().starts_with(&folder.to_lowercase());
+            let own = title_year(&folder).1.is_some()
+                || stem(&vids[0])
+                    .to_lowercase()
+                    .starts_with(&folder.to_lowercase());
             let name = if own { folder } else { stem(&vids[0]) };
             self.movie(&vids[0], &name, &d, own, view);
         } else {
-            for v in &vids { self.movie(v, &stem(v), &d, false, view) }
+            for v in &vids {
+                self.movie(v, &stem(v), &d, false, view)
+            }
         }
         if depth < 6 {
-            for s in d.dirs.iter().filter(|s| !EXTRAS.contains(&file(s).to_lowercase().as_str())) { self.movies(s, view, depth + 1) }
+            for s in d
+                .dirs
+                .iter()
+                .filter(|s| !EXTRAS.contains(&file(s).to_lowercase().as_str()))
+            {
+                self.movies(s, view, depth + 1)
+            }
         }
     }
     fn series(&mut self, dir: &Path, view: &str) {
@@ -533,50 +1080,107 @@ impl<'a> Scan<'a> {
         let mut found: Vec<(Item, Option<i64>, PathBuf)> = vec![];
         let mut folders = vec![(dir.to_path_buf(), None, 0)];
         while let Some((p, n, depth)) = folders.pop() {
-            if (self.stop)() { return }
+            if (self.stop)() {
+                return;
+            }
             let d = self.list(&p);
             let (d, vids) = self.whole(d);
             for v in &vids {
                 let st = Self::home(v, dir).map_or_else(|| stem(v), |h| file(&h));
                 let nums = episode_numbers(&st);
                 let mut e = Item::new(Kind::Episode, v, String::new(), "", view);
-                if let Some((a, b, c)) = nums { (e.parent_index, e.index, e.index_end) = (Some(a), Some(b), c) }
+                if let Some((a, b, c)) = nums {
+                    (e.parent_index, e.index, e.index_end) = (Some(a), Some(b), c)
+                }
                 e.parent_index = e.parent_index.or(n).or(Some(1));
-                e.name = episode_title(&st).or(e.index.map(|x| format!("Episode {x}"))).unwrap_or_else(|| st.clone());
+                e.name = episode_title(&st)
+                    .or(e.index.map(|x| format!("Episode {x}")))
+                    .unwrap_or_else(|| st.clone());
                 self.video(&mut e, &d.files);
                 art(&mut e, &d.files, Some(&st), false);
                 e.primary = e.primary.or(e.thumb.take());
                 nfo(&mut e, &d.files, &[&st]);
-                e.sort = format!("{:05} - {:05} - {}", e.parent_index.unwrap_or(0), e.index.unwrap_or(0), e.name.to_lowercase());
+                e.sort = format!(
+                    "{:05} - {:05} - {}",
+                    e.parent_index.unwrap_or(0),
+                    e.index.unwrap_or(0),
+                    e.name.to_lowercase()
+                );
                 found.push((e, n, p.clone()));
             }
             if depth < 3 {
-                for q in d.dirs.iter().filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str())) { folders.push((q.clone(), season_number(&file(q)).or(n), depth + 1)) }
+                for q in d
+                    .dirs
+                    .iter()
+                    .filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str()))
+                {
+                    folders.push((q.clone(), season_number(&file(q)).or(n), depth + 1))
+                }
             }
         }
-        if found.is_empty() { return }
+        if found.is_empty() {
+            return;
+        }
         let mut seasons: BTreeMap<i64, Item> = BTreeMap::new();
         for (mut e, folder, p) in found {
             let n = e.parent_index.unwrap_or(1);
             let season = seasons.entry(n).or_insert_with(|| {
                 let own = folder == Some(n);
-                let at = if own { p.clone() } else { dir.join(format!("season-{n}")) };
-                let mut x = Item::new(Kind::Season, &at, if n == 0 { "Specials".into() } else { format!("Season {n}") }, &s.id, view);
+                let at = if own {
+                    p.clone()
+                } else {
+                    dir.join(format!("season-{n}"))
+                };
+                let mut x = Item::new(
+                    Kind::Season,
+                    &at,
+                    if n == 0 {
+                        "Specials".into()
+                    } else {
+                        format!("Season {n}")
+                    },
+                    &s.id,
+                    view,
+                );
                 x.id = md5_hex(&format!("Season:{}:{n}", dir.display()));
                 x.sort = format!("{n:05}");
                 (x.index, x.series, x.year) = (Some(n), Some(s.id.clone()), None);
-                if own { art(&mut x, &list(&p).map(|d| d.files).unwrap_or_default(), None, true) }
-                let tag = if n == 0 { "season-specials-poster".into() } else { format!("season{n:02}-poster") };
+                if own {
+                    art(
+                        &mut x,
+                        &list(&p).map(|d| d.files).unwrap_or_default(),
+                        None,
+                        true,
+                    )
+                }
+                let tag = if n == 0 {
+                    "season-specials-poster".into()
+                } else {
+                    format!("season{n:02}-poster")
+                };
                 x.primary = x.primary.or_else(|| pick(&d.files, &[tag]));
                 x
             });
             season.created = season.created.max(e.created);
-            season.premiere = match (season.premiere, e.premiere) { (Some(a), Some(b)) => Some(a.min(b)), (a, b) => a.or(b) };
+            season.premiere = match (season.premiere, e.premiere) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
             s.created = s.created.max(e.created);
-            (e.parent, e.series, e.season) = (season.id.clone(), Some(s.id.clone()), Some(season.id.clone()));
+            (e.parent, e.series, e.season) = (
+                season.id.clone(),
+                Some(s.id.clone()),
+                Some(season.id.clone()),
+            );
             self.items.push(e);
         }
-        if s.premiere.is_none() { s.premiere = seasons.values().filter(|x| x.index != Some(0)).filter_map(|x| x.premiere).min() }
+        if s.premiere.is_none() {
+            s.premiere = seasons
+                .values()
+                .filter(|x| x.index != Some(0))
+                .filter_map(|x| x.premiere)
+                .min()
+        }
         self.items.extend(seasons.into_values());
         self.items.push(s);
     }
@@ -584,18 +1188,43 @@ impl<'a> Scan<'a> {
 /// "Show S01E02 The Long Night" -> "The Long Night"
 fn episode_title(s: &str) -> Option<String> {
     let l = s.to_lowercase();
-    let at = l.char_indices().filter(|x| x.1 == 'e' || x.1 == 'x').find(|(i, _)| *i > 0 && l.as_bytes()[i - 1].is_ascii_digit() && l.as_bytes().get(i + 1).is_some_and(u8::is_ascii_digit))?.0;
+    let at = l
+        .char_indices()
+        .filter(|x| x.1 == 'e' || x.1 == 'x')
+        .find(|(i, _)| {
+            *i > 0
+                && l.as_bytes()[i - 1].is_ascii_digit()
+                && l.as_bytes().get(i + 1).is_some_and(u8::is_ascii_digit)
+        })?
+        .0;
     let rest = s.get(at + 1..)?;
-    let rest = rest.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | 'e' | 'E')).trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '.' | '_'));
+    let rest = rest
+        .trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '-' | 'e' | 'E'))
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '.' | '_'));
     let t = title_year(rest).0;
-    (t.len() > 1 && !["720p", "1080p", "2160p", "hdtv", "webrip"].iter().any(|w| t.to_lowercase().starts_with(w))).then_some(t)
+    (t.len() > 1
+        && !["720p", "1080p", "2160p", "hdtv", "webrip"]
+            .iter()
+            .any(|w| t.to_lowercase().starts_with(w)))
+    .then_some(t)
 }
 
 /// Whether a folder holds pieces of a film, or another list of them
-fn pieces(d: &Path) -> bool { fs::read_dir(d).into_iter().flatten().flatten().any(|e| matches!(ext(&e.path()).as_str(), "ts" | "m4s") || pack::is_list(&e.path())) }
+fn pieces(d: &Path) -> bool {
+    fs::read_dir(d)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|e| matches!(ext(&e.path()).as_str(), "ts" | "m4s") || pack::is_list(&e.path()))
+}
 /// Reads all folders. `stop` ends it early. A folder that cannot be read is reported, never treated as emptied.
 /// `last`: see `Library::later`.
-pub fn scan(libs: &[LibraryConfig], store: &Store, last: bool, stop: &dyn Fn() -> bool) -> Option<Library> {
+pub fn scan(
+    libs: &[LibraryConfig],
+    store: &Store,
+    last: bool,
+    stop: &dyn Fn() -> bool,
+) -> Option<Library> {
     let mut s = Scan::new(store, last, stop);
     for l in libs {
         let mut v = Item::new(Kind::View, &l.path, l.name.clone(), "root", "");
@@ -605,23 +1234,43 @@ pub fn scan(libs: &[LibraryConfig], store: &Store, last: bool, stop: &dyn Fn() -
         let from = s.items.len();
         if l.kind == "tvshows" {
             let d = s.list(&l.path);
-            for x in d.dirs { s.series(&x, &id) }
+            for x in d.dirs {
+                s.series(&x, &id)
+            }
             art(&mut v, &d.files, None, true);
         } else {
             s.movies(&l.path, &id, 0);
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
         s.items.push(v);
-        if stop() { return None }
+        if stop() {
+            return None;
+        }
     }
     s.done();
-    let gone: Vec<_> = if s.problems.is_empty() { s.old.keys().filter(|k| !s.seen.contains(*k)).cloned().collect() } else { vec![] };
+    let gone: Vec<_> = if s.problems.is_empty() {
+        s.old
+            .keys()
+            .filter(|k| !s.seen.contains(*k))
+            .cloned()
+            .collect()
+    } else {
+        vec![]
+    };
     store.save_probes(&s.new, &gone);
     crate::details::fill(&mut s.items, store);
     // Two libraries may overlap: the first of each counts
     let mut ids = HashSet::new();
-    let (items, twins) = s.items.into_iter().map(Arc::new).partition(|i| ids.insert(i.id.clone()));
-    Some(Library { left: s.left, later: s.later, ..Library::finish(items, twins, s.problems) })
+    let (items, twins) = s
+        .items
+        .into_iter()
+        .map(Arc::new)
+        .partition(|i| ids.insert(i.id.clone()));
+    Some(Library {
+        left: s.left,
+        later: s.later,
+        ..Library::finish(items, twins, s.problems)
+    })
 }
 
 #[cfg(test)]
@@ -629,55 +1278,168 @@ mod tests {
     use super::*;
     #[test]
     fn names() {
-        for (s, t, y) in [("Metropolis (1927)", "Metropolis", Some(1927)), ("The.General.1926.1080p.BluRay", "The General", Some(1926)), ("2001 A Space Odyssey (1968)", "2001 A Space Odyssey", Some(1968)), ("1917 (2019) [4K]", "1917", Some(2019)),
-            ("1917", "1917", None), ("Blade Runner 2049 (2017)", "Blade Runner 2049", Some(2017)), ("Amélie (2001)", "Amélie", Some(2001)), ("Agent 327 Operation Barbershop (2017)", "Agent 327 Operation Barbershop", Some(2017)), ("[é", "[é", None)] {
+        for (s, t, y) in [
+            ("Metropolis (1927)", "Metropolis", Some(1927)),
+            ("The.General.1926.1080p.BluRay", "The General", Some(1926)),
+            (
+                "2001 A Space Odyssey (1968)",
+                "2001 A Space Odyssey",
+                Some(1968),
+            ),
+            ("1917 (2019) [4K]", "1917", Some(2019)),
+            ("1917", "1917", None),
+            ("Blade Runner 2049 (2017)", "Blade Runner 2049", Some(2017)),
+            ("Amélie (2001)", "Amélie", Some(2001)),
+            (
+                "Agent 327 Operation Barbershop (2017)",
+                "Agent 327 Operation Barbershop",
+                Some(2017),
+            ),
+            ("[é", "[é", None),
+        ] {
             assert_eq!(title_year(s), (t.to_string(), y), "{s}");
         }
     }
     #[test]
     fn episodes() {
-        for (s, r) in [("Show S01E02", Some((1, 2, None))), ("show.s1e2-e3.720p", Some((1, 2, Some(3)))), ("Show 1x04 Name", Some((1, 4, None))), ("Show - S02 E10 - Name", Some((2, 10, None))), ("Movie 1920x1080", None), ("Just a name", None), ("Show S01E01E02", Some((1, 1, Some(2)))), ("Show S01E05-1080p", Some((1, 5, None)))] {
+        for (s, r) in [
+            ("Show S01E02", Some((1, 2, None))),
+            ("show.s1e2-e3.720p", Some((1, 2, Some(3)))),
+            ("Show 1x04 Name", Some((1, 4, None))),
+            ("Show - S02 E10 - Name", Some((2, 10, None))),
+            ("Movie 1920x1080", None),
+            ("Just a name", None),
+            ("Show S01E01E02", Some((1, 1, Some(2)))),
+            ("Show S01E05-1080p", Some((1, 5, None))),
+        ] {
             assert_eq!(episode_numbers(s), r, "{s}");
         }
-        assert_eq!(episode_title("Show - S01E02 - The Long Night").as_deref(), Some("The Long Night"));
+        assert_eq!(
+            episode_title("Show - S01E02 - The Long Night").as_deref(),
+            Some("The Long Night")
+        );
         assert_eq!(episode_title("Pioneer One S01E01"), None);
-        assert_eq!((season_number("Season 02"), season_number("Specials"), season_number("Bonus")), (Some(2), Some(0), None));
+        assert_eq!(
+            (
+                season_number("Season 02"),
+                season_number("Specials"),
+                season_number("Bonus")
+            ),
+            (Some(2), Some(0), None)
+        );
     }
     #[test]
     fn subtitles_of_a_longer_name() {
-        let files: Vec<PathBuf> = ["F (2006).mp4", "F (2006) 2.mp4", "F (2006).en.srt", "F (2006) 2.en.srt", "F (2006) 2.srt", "F (2006) 3.en.srt"].iter().map(PathBuf::from).collect();
-        let of = |f: &str| subtitles(Path::new(f), &files).iter().map(|s| file(&s.path)).collect::<Vec<_>>();
+        let files: Vec<PathBuf> = [
+            "F (2006).mp4",
+            "F (2006) 2.mp4",
+            "F (2006).en.srt",
+            "F (2006) 2.en.srt",
+            "F (2006) 2.srt",
+            "F (2006) 3.en.srt",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let of = |f: &str| {
+            subtitles(Path::new(f), &files)
+                .iter()
+                .map(|s| file(&s.path))
+                .collect::<Vec<_>>()
+        };
         assert_eq!(of("F (2006).mp4"), ["F (2006).en.srt", "F (2006) 3.en.srt"]);
-        assert_eq!(of("F (2006) 2.mp4"), ["F (2006) 2.en.srt", "F (2006) 2.srt"]);
+        assert_eq!(
+            of("F (2006) 2.mp4"),
+            ["F (2006) 2.en.srt", "F (2006) 2.srt"]
+        );
         // Beside a list every subtitle file is the film's
-        let list: Vec<PathBuf> = ["master.m3u8", "master 2.mp4", "master 2.en.srt"].iter().map(PathBuf::from).collect();
+        let list: Vec<PathBuf> = ["master.m3u8", "master 2.mp4", "master 2.en.srt"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
         assert_eq!(subtitles(Path::new("master.m3u8"), &list).len(), 1);
     }
     #[test]
     fn endings() {
-        for f in ["a.mts", "a.DIVX", "a.asf", "Home.vob"] { assert!(is_video(Path::new(f)), "{f}") }
-        for f in ["Disc/VIDEO_TS/VTS_01_1.VOB", "Disc/VIDEO_TS/VIDEO_TS.VOB", "Disc/video_ts/film.vob", "Disc/VTS_01_0.VOB", "Disc/VIDEO_TS.VOB"] { assert!(!is_video(Path::new(f)), "{f}") }
-        for (f, c) in [("a.mts", "m2ts"), ("a.divx", "avi"), ("a.m4v", "mp4"), ("a.asf", "asf")] { assert_eq!(probe::probe(Path::new(f)).container, c) }
+        for f in ["a.mts", "a.DIVX", "a.asf", "Home.vob"] {
+            assert!(is_video(Path::new(f)), "{f}")
+        }
+        for f in [
+            "Disc/VIDEO_TS/VTS_01_1.VOB",
+            "Disc/VIDEO_TS/VIDEO_TS.VOB",
+            "Disc/video_ts/film.vob",
+            "Disc/VTS_01_0.VOB",
+            "Disc/VIDEO_TS.VOB",
+        ] {
+            assert!(!is_video(Path::new(f)), "{f}")
+        }
+        for (f, c) in [
+            ("a.mts", "m2ts"),
+            ("a.divx", "avi"),
+            ("a.m4v", "mp4"),
+            ("a.asf", "asf"),
+        ] {
+            assert_eq!(probe::probe(Path::new(f)).container, c)
+        }
     }
     #[test]
     fn some_folders_only() {
         let d = std::env::temp_dir().join(format!("library-{}", random_hex(4)));
         let store = Store::open(&d.join("data")).unwrap();
-        for f in ["all/One (2001).mp4", "all/kids/Two (2002).mp4", "tv/Show/Season 1/Show S01E01.mp4"] { let p = d.join(f); fs::create_dir_all(p.parent().unwrap()).unwrap(); fs::write(p, "x").unwrap() }
-        let lib = |name: &str, kind: &str, path: &str| LibraryConfig { name: name.into(), kind: kind.into(), path: crate::platform::plain(d.join(path)) };
-        let libs = [lib("All", "movies", "all"), lib("Kids", "movies", "all/kids"), lib("Series", "tvshows", "tv")];
+        for f in [
+            "all/One (2001).mp4",
+            "all/kids/Two (2002).mp4",
+            "tv/Show/Season 1/Show S01E01.mp4",
+        ] {
+            let p = d.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "x").unwrap()
+        }
+        let lib = |name: &str, kind: &str, path: &str| LibraryConfig {
+            name: name.into(),
+            kind: kind.into(),
+            path: crate::platform::plain(d.join(path)),
+        };
+        let libs = [
+            lib("All", "movies", "all"),
+            lib("Kids", "movies", "all/kids"),
+            lib("Series", "tvshows", "tv"),
+        ];
         let l = scan(&libs, &store, false, &|| false).unwrap();
         let [all, kids, tv] = [0, 1, 2].map(|n| crate::access::folder_id(&libs[n]));
-        let names = |l: &Library| { let mut v: Vec<_> = l.items().map(|i| i.name.clone()).collect(); v.sort(); v.join(",") };
+        let names = |l: &Library| {
+            let mut v: Vec<_> = l.items().map(|i| i.name.clone()).collect();
+            v.sort();
+            v.join(",")
+        };
         assert_eq!(names(&l), "All,Episode 1,Kids,One,Season 1,Series,Show,Two");
         // A film in two folders is there with either of them, and lies in the one that may be seen
         let k = l.only(&[kids.clone()]);
         assert_eq!(names(&k), "Kids,Two");
         let two = l.items().find(|i| i.name == "Two").unwrap();
-        assert_eq!((two.view.clone(), k.get(&two.id).unwrap().parent.clone(), k.children(&kids).count(), l.homes(&two.id)), (all.clone(), kids.clone(), 1, vec![all.clone(), kids]));
-        assert_eq!((names(&l.only(&[all])).as_str(), names(&l.only(&[tv])).as_str(), l.only(&[]).items().count(), l.only(&["new".into()]).items().count()), ("All,One,Two", "Episode 1,Season 1,Series,Show", 0, 0));
+        assert_eq!(
+            (
+                two.view.clone(),
+                k.get(&two.id).unwrap().parent.clone(),
+                k.children(&kids).count(),
+                l.homes(&two.id)
+            ),
+            (all.clone(), kids.clone(), 1, vec![all.clone(), kids])
+        );
+        assert_eq!(
+            (
+                names(&l.only(&[all])).as_str(),
+                names(&l.only(&[tv])).as_str(),
+                l.only(&[]).items().count(),
+                l.only(&["new".into()]).items().count()
+            ),
+            ("All,One,Two", "Episode 1,Season 1,Series,Show", 0, 0)
+        );
         // A new name keeps the id, another place does not
-        assert_eq!(crate::access::folder_id(&lib("Other", "movies", "all")), crate::access::folder_id(&libs[0]));
+        assert_eq!(
+            crate::access::folder_id(&lib("Other", "movies", "all")),
+            crate::access::folder_id(&libs[0])
+        );
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
@@ -688,34 +1450,79 @@ mod tests {
         fs::create_dir_all(d.join("films")).unwrap();
         fs::write(&film, b"some bytes").unwrap();
         let store = Store::open(&d.join("data")).unwrap();
-        let libs = [LibraryConfig { name: "a".into(), kind: "movies".into(), path: d.join("films") }];
+        let libs = [LibraryConfig {
+            name: "a".into(),
+            kind: "movies".into(),
+            path: d.join("films"),
+        }];
         let mut reads = 0;
-        let last = |bytes: &str, read: &mut dyn FnMut()| { let mut s = Scan::new(&store, true, &|| false); s.careful(&film, bytes, read).is_some() };
+        let last = |bytes: &str, read: &mut dyn FnMut()| {
+            let mut s = Scan::new(&store, true, &|| false);
+            s.careful(&film, bytes, read).is_some()
+        };
         // Read to the end, however often: nothing is held against it
-        for _ in 0..3 { assert!(last("1", &mut || reads += 1)) }
+        for _ in 0..3 {
+            assert!(last("1", &mut || reads += 1))
+        }
         // The server ends in the middle: twice, and not a third time. The note is what a dead program leaves behind.
-        let dies = || store.reading.begin(&film.display().to_string(), &format!("{}:1", env!("CARGO_PKG_VERSION")));
+        let dies = || {
+            store.reading.begin(
+                &film.display().to_string(),
+                &format!("{}:1", env!("CARGO_PKG_VERSION")),
+            )
+        };
         dies();
         // After the first time the others are read before it
         let mut s = Scan::new(&store, false, &|| false);
-        assert!(s.careful(&film, "1", || ()).is_none() && s.later && s.careful(&d.join("other"), "1", || ()).is_some());
+        assert!(
+            s.careful(&film, "1", || ()).is_none()
+                && s.later
+                && s.careful(&d.join("other"), "1", || ()).is_some()
+        );
         dies();
-        assert!(!last("1", &mut || reads += 1) && !last("1", &mut || reads += 1) && last("2", &mut || ()));
-        assert_eq!((reads, store.activity().iter().filter(|a| a.kind == "FileSkipped").count()), (3, 1));
-        dies(); drop(Scan::new(&store, true, &|| false)); dies();
+        assert!(
+            !last("1", &mut || reads += 1)
+                && !last("1", &mut || reads += 1)
+                && last("2", &mut || ())
+        );
+        assert_eq!(
+            (
+                reads,
+                store
+                    .activity()
+                    .iter()
+                    .filter(|a| a.kind == "FileSkipped")
+                    .count()
+            ),
+            (3, 1)
+        );
+        dies();
+        drop(Scan::new(&store, true, &|| false));
+        dies();
         // Its real state now, as a scan sees it: listed without details, and the owner is told
         let m = fs::metadata(&film).unwrap();
         store.set_meta("hard", Some(&serde_json::json!({ film.display().to_string(): [format!("{}:{}", env!("CARGO_PKG_VERSION"), stamp(&m)), 2, now()] }).to_string()));
         store.reading.end();
         let l = scan(&libs, &store, false, &|| false).unwrap();
-        assert_eq!((l.items().filter(|i| i.kind == Kind::Movie).count(), l.left.len(), l.later, l.told().len(), l.problems.len()), (1, 1, false, 1, 0));
+        assert_eq!(
+            (
+                l.items().filter(|i| i.kind == Kind::Movie).count(),
+                l.left.len(),
+                l.later,
+                l.told().len(),
+                l.problems.len()
+            ),
+            (1, 1, false, 1, 0)
+        );
         // Somebody asks for a scan: one more try, after everything else, and it is forgiven
         store.reading.try_all();
         assert!(scan(&libs, &store, false, &|| false).unwrap().later);
         let l = scan(&libs, &store, true, &|| false).unwrap();
         assert!(l.told().is_empty() && l.left.is_empty() && store.meta("hard").is_none());
         // A mistake in this program with one file is not the end of the scan
-        assert!(Scan::new(&store, true, &|| false).careful(&film, "3", || panic!("on purpose")).is_none());
+        assert!(Scan::new(&store, true, &|| false)
+            .careful(&film, "3", || panic!("on purpose"))
+            .is_none());
         drop(store); // Windows deletes no open files
         fs::remove_dir_all(d).unwrap();
     }

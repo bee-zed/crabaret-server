@@ -4,79 +4,221 @@ use serde_json::Value;
 
 pub fn holds(list: &Value, v: &str) -> bool {
     let l = list.as_str().unwrap_or("").trim().to_lowercase();
-    if l.is_empty() { return true }
-    let (not, l) = l.strip_prefix('-').map_or((false, l.as_str()), |r| (true, r));
-    l.split(',').any(|x| v.split(',').any(|v| x.trim().eq_ignore_ascii_case(v.trim()))) != not
+    if l.is_empty() {
+        return true;
+    }
+    let (not, l) = l
+        .strip_prefix('-')
+        .map_or((false, l.as_str()), |r| (true, r));
+    l.split(',').any(|x| {
+        v.split(',')
+            .any(|v| x.trim().eq_ignore_ascii_case(v.trim()))
+    }) != not
 }
 fn condition(c: &Value, i: &Item, v: Option<&Track>, a: Option<&Track>) -> bool {
-    let want = c["Value"].as_str().map(String::from).unwrap_or_else(|| c["Value"].to_string());
+    let want = c["Value"]
+        .as_str()
+        .map(String::from)
+        .unwrap_or_else(|| c["Value"].to_string());
     let num = |n: u32| (n > 0).then(|| n.to_string());
     let Some(have) = (match c["Property"].as_str().unwrap_or("") {
-        "VideoProfile" => v.and_then(|v| v.profile.clone()), "VideoLevel" => v.and_then(|v| num(v.level)), "VideoBitDepth" => v.and_then(|v| num(v.bit_depth)), "Width" => v.and_then(|v| num(v.width)), "Height" => v.and_then(|v| num(v.height)),
-        "VideoFramerate" => v.filter(|v| v.fps > 0.0).map(|v| v.fps.to_string()), "AudioChannels" => a.and_then(|a| num(a.channels)), "AudioSampleRate" => a.and_then(|a| num(a.rate)), "AudioProfile" => a.and_then(|a| a.profile.clone()),
+        "VideoProfile" => v.and_then(|v| v.profile.clone()),
+        "VideoLevel" => v.and_then(|v| num(v.level)),
+        "VideoBitDepth" => v.and_then(|v| num(v.bit_depth)),
+        "Width" => v.and_then(|v| num(v.width)),
+        "Height" => v.and_then(|v| num(v.height)),
+        "VideoFramerate" => v.filter(|v| v.fps > 0.0).map(|v| v.fps.to_string()),
+        "AudioChannels" => a.and_then(|a| num(a.channels)),
+        "AudioSampleRate" => a.and_then(|a| num(a.rate)),
+        "AudioProfile" => a.and_then(|a| a.profile.clone()),
         // Most browsers can only play the first audio track. Playing another language than the chosen one would be worse than an error.
-        "IsSecondaryAudio" => a.map(|a| i.probe.tracks.iter().find(|t| t.kind == "Audio").is_some_and(|f| !std::ptr::eq(f, a)).to_string()),
-        "NumAudioStreams" => Some(i.probe.tracks.iter().filter(|t| t.kind == "Audio").count().to_string()), _ => None,
-    }) else { return true }; // Not known: let the player try
+        "IsSecondaryAudio" => a.map(|a| {
+            i.probe
+                .tracks
+                .iter()
+                .find(|t| t.kind == "Audio")
+                .is_some_and(|f| !std::ptr::eq(f, a))
+                .to_string()
+        }),
+        "NumAudioStreams" => Some(
+            i.probe
+                .tracks
+                .iter()
+                .filter(|t| t.kind == "Audio")
+                .count()
+                .to_string(),
+        ),
+        _ => None,
+    }) else {
+        return true;
+    }; // Not known: let the player try
     let eq = |w: &str| w.trim().eq_ignore_ascii_case(&have);
-    let cmp = || Some(have.parse::<f64>().ok()?.total_cmp(&want.parse::<f64>().ok()?));
+    let cmp = || {
+        Some(
+            have.parse::<f64>()
+                .ok()?
+                .total_cmp(&want.parse::<f64>().ok()?),
+        )
+    };
     match c["Condition"].as_str().unwrap_or("") {
-        "Equals" => eq(&want), "NotEquals" => !eq(&want), "EqualsAny" => want.split('|').any(eq),
-        "LessThanEqual" => cmp().map_or(true, |o| o.is_le()), "GreaterThanEqual" => cmp().map_or(true, |o| o.is_ge()), _ => true,
+        "Equals" => eq(&want),
+        "NotEquals" => !eq(&want),
+        "EqualsAny" => want.split('|').any(eq),
+        "LessThanEqual" => cmp().map_or(true, |o| o.is_le()),
+        "GreaterThanEqual" => cmp().map_or(true, |o| o.is_ge()),
+        _ => true,
     }
 }
 pub fn can_play(i: &Item, profile: &Value, audio: Option<i64>) -> bool {
-    let Some(direct) = profile["DirectPlayProfiles"].as_array() else { return true };
-    let of = |k: &str| i.probe.tracks.iter().filter(|t| t.kind == k).collect::<Vec<_>>();
+    let Some(direct) = profile["DirectPlayProfiles"].as_array() else {
+        return true;
+    };
+    let of = |k: &str| {
+        i.probe
+            .tracks
+            .iter()
+            .filter(|t| t.kind == k)
+            .collect::<Vec<_>>()
+    };
     let v = of("Video").first().copied();
-    let a = audio.and_then(|n| i.probe.tracks.get(usize::try_from(n).ok()?)).filter(|t| t.kind == "Audio").or_else(|| { let a = of("Audio"); a.iter().find(|t| t.default).or(a.first()).copied() });
-    let ok = direct.iter().any(|p| p["Type"].as_str() == Some("Video") && holds(&p["Container"], &i.probe.container) && v.map_or(true, |v| holds(&p["VideoCodec"], &v.codec)) && a.map_or(true, |a| holds(&p["AudioCodec"], &a.codec)));
-    ok && profile["CodecProfiles"].as_array().into_iter().flatten().all(|p| {
-        let codec = match p["Type"].as_str() { Some("Video") => v, Some("VideoAudio") => a, _ => None };
-        let Some(t) = codec else { return true };
-        let all = |k: &str| p[k].as_array().into_iter().flatten().all(|c| condition(c, i, v, a));
-        !holds(&p["Codec"], &t.codec) || !holds(&p["Container"], &i.probe.container) || !all("ApplyConditions") || all("Conditions")
-    })
+    let a = audio
+        .and_then(|n| i.probe.tracks.get(usize::try_from(n).ok()?))
+        .filter(|t| t.kind == "Audio")
+        .or_else(|| {
+            let a = of("Audio");
+            a.iter().find(|t| t.default).or(a.first()).copied()
+        });
+    let ok = direct.iter().any(|p| {
+        p["Type"].as_str() == Some("Video")
+            && holds(&p["Container"], &i.probe.container)
+            && v.map_or(true, |v| holds(&p["VideoCodec"], &v.codec))
+            && a.map_or(true, |a| holds(&p["AudioCodec"], &a.codec))
+    });
+    ok && profile["CodecProfiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .all(|p| {
+            let codec = match p["Type"].as_str() {
+                Some("Video") => v,
+                Some("VideoAudio") => a,
+                _ => None,
+            };
+            let Some(t) = codec else { return true };
+            let all = |k: &str| {
+                p[k].as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|c| condition(c, i, v, a))
+            };
+            !holds(&p["Codec"], &t.codec)
+                || !holds(&p["Container"], &i.probe.container)
+                || !all("ApplyConditions")
+                || all("Conditions")
+        })
 }
 /// Whether nothing but its place keeps this sound from being played: as the only sound of the film it would be
 pub fn only_its_place(i: &Item, profile: &Value, n: usize) -> bool {
-    let Some(t) = i.probe.tracks.get(n).filter(|t| t.kind == "Audio") else { return false };
+    let Some(t) = i.probe.tracks.get(n).filter(|t| t.kind == "Audio") else {
+        return false;
+    };
     let mut alone = i.clone();
     alone.probe.tracks.retain(|x| x.kind != "Audio");
     alone.probe.tracks.push(t.clone());
-    !can_play(i, profile, Some(n as i64)) && can_play(&alone, profile, Some(alone.probe.tracks.len() as i64 - 1))
+    !can_play(i, profile, Some(n as i64))
+        && can_play(&alone, profile, Some(alone.probe.tracks.len() as i64 - 1))
 }
 /// "HEVC 10-bit video", "DTS sound"
 pub fn name_of(t: &Track) -> String {
     let c = t.codec.to_uppercase();
-    if t.kind == "Audio" { format!("{c} sound") } else if t.bit_depth > 8 { format!("{c} {}-bit video", t.bit_depth) } else { format!("{c} video") }
+    if t.kind == "Audio" {
+        format!("{c} sound")
+    } else if t.bit_depth > 8 {
+        format!("{c} {}-bit video", t.bit_depth)
+    } else {
+        format!("{c} video")
+    }
 }
 /// Which part of the film the player cannot manage, in words: each track is tried alone, in every kind of file the player knows.
 /// None when no single part is to blame, or when the player said it could and then did not.
 pub fn in_the_way(i: &Item, profile: &Value, sound: Option<usize>) -> Option<String> {
-    let direct: Vec<_> = profile["DirectPlayProfiles"].as_array()?.iter().filter(|p| p["Type"] == "Video").collect();
-    let files: Vec<&str> = direct.iter().flat_map(|p| p["Container"].as_str().unwrap_or("").split(',')).map(str::trim).map(|c| if c.is_empty() || c.starts_with('-') { &i.probe.container } else { c }).collect();
+    let direct: Vec<_> = profile["DirectPlayProfiles"]
+        .as_array()?
+        .iter()
+        .filter(|p| p["Type"] == "Video")
+        .collect();
+    let files: Vec<&str> = direct
+        .iter()
+        .flat_map(|p| p["Container"].as_str().unwrap_or("").split(','))
+        .map(str::trim)
+        .map(|c| {
+            if c.is_empty() || c.starts_with('-') {
+                &i.probe.container
+            } else {
+                c
+            }
+        })
+        .collect();
     let of = |k: &'static str| i.probe.tracks.iter().filter(move |t| t.kind == k);
-    let heard = sound.and_then(|n| i.probe.tracks.get(n)).filter(|t| t.kind == "Audio").or_else(|| of("Audio").find(|t| t.default)).or_else(|| of("Audio").next());
+    let heard = sound
+        .and_then(|n| i.probe.tracks.get(n))
+        .filter(|t| t.kind == "Audio")
+        .or_else(|| of("Audio").find(|t| t.default))
+        .or_else(|| of("Audio").next());
     let mut alone = i.clone();
-    let bad: Vec<_> = of("Video").next().into_iter().chain(heard).filter(|t| {
-        alone.probe.tracks = vec![(*t).clone()];
-        !files.iter().any(|c| { alone.probe.container = c.to_string(); can_play(&alone, profile, Some(0)) })
-    }).map(name_of).collect();
-    if !bad.is_empty() { return Some(format!("the film's {}", bad.join(" or "))) }
-    if direct.iter().any(|p| holds(&p["Container"], &i.probe.container)) { return None }
-    Some(format!("{} files", i.path.extension()?.to_str()?.to_uppercase()))
+    let bad: Vec<_> = of("Video")
+        .next()
+        .into_iter()
+        .chain(heard)
+        .filter(|t| {
+            alone.probe.tracks = vec![(*t).clone()];
+            !files.iter().any(|c| {
+                alone.probe.container = c.to_string();
+                can_play(&alone, profile, Some(0))
+            })
+        })
+        .map(name_of)
+        .collect();
+    if !bad.is_empty() {
+        return Some(format!("the film's {}", bad.join(" or ")));
+    }
+    if direct
+        .iter()
+        .any(|p| holds(&p["Container"], &i.probe.container))
+    {
+        return None;
+    }
+    Some(format!(
+        "{} files",
+        i.path.extension()?.to_str()?.to_uppercase()
+    ))
 }
 /// Whether the player knows the picture's codec when it comes in pieces
 pub fn can_stream(codec: &str, profile: &Value) -> bool {
-    let Some(p) = profile["TranscodingProfiles"].as_array() else { return true };
-    p.iter().any(|p| p["Type"].as_str() == Some("Video") && p["Protocol"].as_str().is_some_and(|x| x.eq_ignore_ascii_case("hls")) && holds(&p["VideoCodec"], codec))
+    let Some(p) = profile["TranscodingProfiles"].as_array() else {
+        return true;
+    };
+    p.iter().any(|p| {
+        p["Type"].as_str() == Some("Video")
+            && p["Protocol"]
+                .as_str()
+                .is_some_and(|x| x.eq_ignore_ascii_case("hls"))
+            && holds(&p["VideoCodec"], codec)
+    })
 }
 /// What a position means: where to resume from, and whether the item counts as watched.
 pub fn progress(position: i64, length: i64) -> (i64, bool) {
-    if length <= 0 { return (position.max(0), false) }
+    if length <= 0 {
+        return (position.max(0), false);
+    }
     let pct = position as f64 * 100.0 / length as f64;
-    if pct < 5.0 { (0, false) } else if pct > 90.0 || length < 300 * crate::util::TICKS { (0, true) } else { (position, false) }
+    if pct < 5.0 {
+        (0, false)
+    } else if pct > 90.0 || length < 300 * crate::util::TICKS {
+        (0, true)
+    } else {
+        (position, false)
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -90,39 +232,88 @@ mod tests {
     }
     #[test]
     fn what_is_in_the_way() {
-        let track = |kind: &str, codec: &str| Track { kind: kind.into(), codec: codec.into(), ..Default::default() };
+        let track = |kind: &str, codec: &str| Track {
+            kind: kind.into(),
+            codec: codec.into(),
+            ..Default::default()
+        };
         let film = |file: &str, video: &str, sound: &str| {
-            let mut i = Item::new(crate::library::Kind::Movie, std::path::Path::new(&format!("/a.{file}")), "a".into(), "", "");
+            let mut i = Item::new(
+                crate::library::Kind::Movie,
+                std::path::Path::new(&format!("/a.{file}")),
+                "a".into(),
+                "",
+                "",
+            );
             i.probe.container = file.into();
             i.probe.tracks = vec![track("Video", video), track("Audio", sound)];
             i
         };
         let browser = serde_json::json!({ "DirectPlayProfiles": [{ "Type": "Video", "Container": "mp4,m4v", "VideoCodec": "h264,av1", "AudioCodec": "aac" }, { "Type": "Audio", "Container": "flac" }] });
         let why = |i: &Item| in_the_way(i, &browser, None);
-        assert_eq!(why(&film("mp4", "av1", "eac3")).unwrap(), "the film's EAC3 sound");
-        assert_eq!(why(&film("mkv", "hevc", "aac")).unwrap(), "the film's HEVC video");
-        assert_eq!(why(&film("mkv", "hevc", "dts")).unwrap(), "the film's HEVC video or DTS sound");
+        assert_eq!(
+            why(&film("mp4", "av1", "eac3")).unwrap(),
+            "the film's EAC3 sound"
+        );
+        assert_eq!(
+            why(&film("mkv", "hevc", "aac")).unwrap(),
+            "the film's HEVC video"
+        );
+        assert_eq!(
+            why(&film("mkv", "hevc", "dts")).unwrap(),
+            "the film's HEVC video or DTS sound"
+        );
         assert_eq!(why(&film("mkv", "h264", "aac")).unwrap(), "MKV files");
         assert_eq!(why(&film("mp4", "h264", "aac")), None);
         // Of two sounds, the one that was chosen
         let mut two = film("mp4", "h264", "aac");
         two.probe.tracks.push(track("Audio", "dts"));
-        assert_eq!(in_the_way(&two, &browser, Some(2)).unwrap(), "the film's DTS sound");
+        assert_eq!(
+            in_the_way(&two, &browser, Some(2)).unwrap(),
+            "the film's DTS sound"
+        );
     }
     #[test]
     fn sounds_that_are_not_first() {
-        let track = |kind: &str, codec: &str, default| Track { kind: kind.into(), codec: codec.into(), default, ..Default::default() };
-        let mut i = Item::new(crate::library::Kind::Movie, std::path::Path::new("/a.mp4"), "a".into(), "", "");
+        let track = |kind: &str, codec: &str, default| Track {
+            kind: kind.into(),
+            codec: codec.into(),
+            default,
+            ..Default::default()
+        };
+        let mut i = Item::new(
+            crate::library::Kind::Movie,
+            std::path::Path::new("/a.mp4"),
+            "a".into(),
+            "",
+            "",
+        );
         i.probe.container = "mp4".into();
-        i.probe.tracks = vec![track("Video", "h264", true), track("Audio", "aac", false), track("Audio", "aac", true), track("Audio", "dts", false)];
+        i.probe.tracks = vec![
+            track("Video", "h264", true),
+            track("Audio", "aac", false),
+            track("Audio", "aac", true),
+            track("Audio", "dts", false),
+        ];
         let browser = serde_json::json!({ "DirectPlayProfiles": [{ "Type": "Video", "Container": "mp4", "VideoCodec": "h264", "AudioCodec": "aac" }],
             "CodecProfiles": [{ "Type": "VideoAudio", "Conditions": [{ "Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false" }] }] });
-        assert_eq!([None, Some(1), Some(2), Some(3)].map(|n| can_play(&i, &browser, n)), [false, true, false, false]);
+        assert_eq!(
+            [None, Some(1), Some(2), Some(3)].map(|n| can_play(&i, &browser, n)),
+            [false, true, false, false]
+        );
         // The third is also of a kind it does not know
-        assert_eq!([1, 2, 3].map(|n| only_its_place(&i, &browser, n)), [false, true, false]);
+        assert_eq!(
+            [1, 2, 3].map(|n| only_its_place(&i, &browser, n)),
+            [false, true, false]
+        );
     }
     #[test]
     fn codec_lists() {
-        assert!(holds(&"mp4,m4v".into(), "MP4") && !holds(&"webm".into(), "mp4") && !holds(&"-av1,vp9".into(), "vp9") && holds(&Value::Null, "x"));
+        assert!(
+            holds(&"mp4,m4v".into(), "MP4")
+                && !holds(&"webm".into(), "mp4")
+                && !holds(&"-av1,vp9".into(), "vp9")
+                && holds(&Value::Null, "x")
+        );
     }
 }
