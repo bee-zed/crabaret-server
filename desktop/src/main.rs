@@ -1,5 +1,6 @@
-//! Crabaret Server on a computer, for people who do not use a terminal. This small program starts the media server, opens the
-//! browser, and gives a way to stop. The media server is a separate program and knows nothing of this one: see docs/modules.md.
+//! Crabaret Server on a computer, for people who do not use a terminal. This small program starts
+//! the media server, opens the browser, and gives a way to stop. The media server is a separate
+//! program and knows nothing of this one: see docs/modules.md.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod server;
 #[cfg_attr(windows, path = "windows.rs")]
@@ -29,7 +30,8 @@ pub struct Places {
 }
 /// The folder this program is in, the media server, and the web app
 fn program() -> Result<(PathBuf, PathBuf, PathBuf), String> {
-    // On Linux /usr/bin has a link to it. On Windows the real path would begin with \\?\, which people and Notepad do not expect.
+    // On Linux /usr/bin has a link to it. On Windows the real path would begin with \\?\, which
+    // people and Notepad do not expect.
     let own = std::env::current_exe()
         .and_then(|p| {
             if cfg!(windows) {

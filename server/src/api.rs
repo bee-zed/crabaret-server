@@ -1,4 +1,5 @@
-//! The Jellyfin API, as far as this server implements it. Every address is handled here, so what is missing is logged by name.
+//! The Jellyfin API, as far as this server implements it. Every address is handled here, so what is
+//! missing is logged by name.
 use crate::{
     access::Seen,
     brand,
@@ -33,7 +34,8 @@ pub struct Caller {
     pub user: User,
     pub session: Session,
 }
-/// `l`: the library as the person behind the request sees it, and `who` that is (nothing without a sign-in). No route looks anywhere else.
+/// `l`: the library as the person behind the request sees it, and `who` that is (nothing without a
+/// sign-in). No route looks anywhere else.
 struct Ctx<'a> {
     app: &'a Arc<App>,
     l: Seen,
@@ -68,8 +70,9 @@ pub async fn handle(
         header::X_CONTENT_TYPE_OPTIONS,
         HeaderValue::from_static("nosniff"),
     );
-    // Apps that are websites on other addresses may call the API, as with Jellyfin. Sign-in is by token, never by cookie, so this gives
-    // nothing away. It does not hold for making accounts and for the program on this device: no website elsewhere has business there.
+    // Apps that are websites on other addresses may call the API, as with Jellyfin. Sign-in is by
+    // token, never by cookie, so this gives nothing away. It does not hold for making accounts and
+    // for the program on this device: no website elsewhere has business there.
     let own = own_only(parts.uri.path());
     let origin = if own {
         None
@@ -323,7 +326,8 @@ async fn route(app: &Arc<App>, parts: &mut Parts, body: Body, addr: SocketAddr) 
         let media = matches!(seg[..], ["videos", _, "stream" | "subtitles", ..])
             || matches!(seg[..], ["videos", _, s, ..] if s.starts_with("stream."))
             || matches!(seg[..], ["videos", _, _, "subtitles", ..]);
-        // Players outside the app cannot sign in, but bring the ticket that a signed-in app was given for this film
+        // Players outside the app cannot sign in, but bring the ticket that a signed-in app was
+        // given for this film
         let ticket =
             c.q.get("playsessionid")
                 .is_some_and(|t| ticket_opens(&seg, t, tick()));
@@ -407,7 +411,8 @@ async fn web(app: &App, parts: &Parts, raw: &[String]) -> Response {
         r.headers_mut()
             .insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
-    // Pages: what may run in them, and that no other website can show them inside its own to trick somebody into pressing something
+    // Pages: what may run in them, and that no other website can show them inside its own to trick
+    // somebody into pressing something
     if rel.ends_with(".html") {
         r.headers_mut().insert(
             header::CONTENT_SECURITY_POLICY,
@@ -420,8 +425,10 @@ async fn web(app: &App, parts: &Parts, raw: &[String]) -> Response {
     }
     r
 }
-/// Scripts come from here, and from Google for casting. The look (style sheets, fonts) may also come from https addresses: themes made for
-/// Jellyfin are loaded that way, by a person's own CSS. Pictures, films and connections may lead elsewhere, because the web app can use other servers too.
+/// Scripts come from here, and from Google for casting. The look (style sheets, fonts) may also
+/// come from https addresses: themes made for Jellyfin are loaded that way, by a person's own CSS.
+/// Pictures, films and connections may lead elsewhere, because the web app can use other servers
+/// too.
 const MAY: &str = "default-src 'self'; script-src 'self' blob: 'wasm-unsafe-eval' https://www.gstatic.com https://www.youtube.com; style-src 'self' 'unsafe-inline' https:; font-src 'self' data: https:; img-src * data: blob:; media-src * data: blob:; connect-src * data: blob:; worker-src 'self' blob:; frame-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'";
 
 /// What anyone may ask for without signing in
@@ -548,7 +555,8 @@ fn too_many(t: impl Into<String>, seconds: i64) -> Response {
     r
 }
 type Place = tokio::sync::SemaphorePermit<'static>;
-/// Work outside the threads that answer. It keeps its place until it is really done: whoever asked for it may have hung up long before.
+/// Work outside the threads that answer. It keeps its place until it is really done: whoever asked
+/// for it may have hung up long before.
 async fn work<T: std::marker::Send + 'static>(
     place: Place,
     f: impl FnOnce() -> T + std::marker::Send + 'static,
@@ -560,7 +568,8 @@ async fn work<T: std::marker::Send + 'static>(
     .await
     .ok()
 }
-/// A place for the heavy work with passwords, which is done for two at a time. Err: so many wait already that it is better to say so.
+/// A place for the heavy work with passwords, which is done for two at a time. Err: so many wait
+/// already that it is better to say so.
 async fn turn() -> Result<Place, Response> {
     static TWO: Semaphore = Semaphore::const_new(2);
     let busy = || {
@@ -601,7 +610,8 @@ async fn join(c: &Ctx<'_>, what: What) -> Response {
     };
     let from = c.addr.ip();
     let here = joining::here(c.app, from, &c.parts.headers);
-    // A website elsewhere can send a form to this server from somebody's browser, but not one of this type
+    // A website elsewhere can send a form to this server from somebody's browser, but not one of
+    // this type
     if !c
         .parts
         .headers
@@ -774,7 +784,8 @@ async fn media_file(c: &Ctx<'_>, s: &[&str], raw: &[String]) -> Option<Response>
                 .zip(n.parse::<usize>().ok())
                 .filter(|(i, n)| *n < i.probe.tracks.len())
             {
-                // One film at a time is read through, and those who wait must not take the threads that send files
+                // One film at a time is read through, and those who wait must not take the threads
+                // that send files
                 static FEW: Semaphore = Semaphore::const_new(2);
                 let (app, i) = (c.app.clone(), i.clone());
                 let (a, k) = (app.clone(), i.clone());
@@ -830,7 +841,8 @@ async fn media_file(c: &Ctx<'_>, s: &[&str], raw: &[String]) -> Option<Response>
         return Some(missing());
     };
     if pack::is_list(&i.path) {
-        // One file cannot hold it. A player that asks for one is sent to the first list, with a ticket for the pieces.
+        // One file cannot hold it. A player that asks for one is sent to the first list, with a
+        // ticket for the pieces.
         if download {
             return Some(missing());
         }
@@ -968,7 +980,8 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
             let folders = app.folders_in(&c.body["Policy"], None).map_err(|e| Some(reply(StatusCode::BAD_REQUEST, "text/plain", e)))?;
             match heavy(move || a.store.add_person([&n, &name, &mail, &p], folders)).await { Ok(Ok(u)) => ok(dto::user(app, &u)), Ok(Err(e)) => reply(StatusCode::BAD_REQUEST, "text/plain", e), Err(r) => r }
         }
-        // Changes only what is sent. The username is somebody's identity, so only administrators change it.
+        // Changes only what is sent. The username is somebody's identity, so only administrators
+        // change it.
         ("POST", ["users"]) | ("POST", ["users", _]) if s.len() == 1 || norm_id(s[1]).is_some() => {
             let u = if s.len() == 2 { store.user(&norm_id(s[1]).unwrap_or_default()).ok_or_else(|| Some(missing()))? } else { user.clone() };
             if u.id != me.user.id { admin()? }
@@ -992,9 +1005,11 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
             }
             let (new, old) = (text("NewPw").unwrap_or_default(), text("CurrentPw").unwrap_or_default());
             good_password(&new).map_err(|e| Some(reply(StatusCode::BAD_REQUEST, "text/plain", e)))?;
-            // An administrator can set any password, so asking for the old one would protect nothing
+            // An administrator can set any password, so asking for the old one would protect
+            // nothing
             let own = u.id == me.user.id && !me.user.admin;
-            // Whoever holds a signed-in device could guess here as well. Counted for this sign-in alone, so that nobody else is held up.
+            // Whoever holds a signed-in device could guess here as well. Counted for this sign-in
+            // alone, so that nobody else is held up.
             let (from, often) = (c.addr.ip(), "Too many attempts");
             if let Some(n) = own.then(|| app.tries.wait("", from, Some(&c.token), tick())).flatten() { return no(wait(often, n)) }
             let place = turn().await.map_err(Some)?;
@@ -1024,7 +1039,8 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
             let r = store.edit(&u.id, |u, admins| {
                 let a = c.body["IsAdministrator"].as_bool().unwrap_or(u.admin);
                 if u.admin && !a && admins == 1 { return Err("There must be at least one administrator.".into()) }
-                // Administrators see every folder. What was chosen for them before stays, for the day they are none.
+                // Administrators see every folder. What was chosen for them before stays, for the
+                // day they are none.
                 if !a { u.folders = app.folders_in(&c.body, u.folders.take())? }
                 u.admin = a;
                 Ok(())
@@ -1209,7 +1225,8 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
 
         // the server itself
         ("GET", ["system", "endpoint"]) => { let ip = c.addr.ip().to_canonical(); ok(json!({ "IsLocal": ip.is_loopback(), "IsInNetwork": at_home(ip) })) }
-        // For everybody who is signed in: with this the web app finds out whether its saved sign-in still counts
+        // For everybody who is signed in: with this the web app finds out whether its saved sign-in
+        // still counts
         ("GET", ["system", "info"]) => {
             let mut v = dto::public_info(app, c.parts.headers.get(header::HOST).and_then(|h| h.to_str().ok()).unwrap_or(""));
             // Where things are is for administrators only
@@ -1365,7 +1382,8 @@ async fn identify(c: &Ctx<'_>, kind: &str) -> Response {
         None => empty(StatusCode::INTERNAL_SERVER_ERROR),
     }
 }
-/// Takes a chosen title. The answer comes when the new details can be seen, or after 45 seconds at most.
+/// Takes a chosen title. The answer comes when the new details can be seen, or after 45 seconds at
+/// most.
 async fn apply(c: &Ctx<'_>, id: &str) -> Response {
     let Some(i) = c.l.get(id) else {
         return missing();
@@ -1439,7 +1457,8 @@ async fn apply(c: &Ctx<'_>, id: &str) -> Response {
     }
 }
 
-/// Lets somebody in who waits, with the folders in the request, or turns them away. An empty reason: nobody waits under this id.
+/// Lets somebody in who waits, with the folders in the request, or turns them away. An empty
+/// reason: nobody waits under this id.
 fn decide(c: &Ctx, yes: bool, id: &str, by: &str) -> Result<(), String> {
     let store = &c.app.store;
     let u = store.waiting().into_iter().find(|u| u.id == id).ok_or("")?;
@@ -1557,12 +1576,13 @@ fn at_home(ip: std::net::IpAddr) -> bool {
         }
     }
 }
-/// Tickets handed out with playback answers: ticket, film, time, for whom. Each opens one film for twelve hours, for reading only,
-/// and only as long as that person may see it.
-/// The last one is the sign-in it was given to, and ends with it.
+/// Tickets handed out with playback answers: ticket, film, time, for whom. Each opens one film for
+/// twelve hours, for reading only, and only as long as that person may see it. The last one is the
+/// sign-in it was given to, and ends with it.
 static TICKETS: std::sync::Mutex<Vec<(String, String, i64, String, String)>> =
     std::sync::Mutex::new(Vec::new());
-/// Tickets one person can have at a time. More push out their own oldest one, never somebody else's.
+/// Tickets one person can have at a time. More push out their own oldest one, never somebody
+/// else's.
 const TICKETS_EACH: usize = 200;
 const TICKET_LIFE: i64 = 12 * 3600 * 10_000_000; // ticks
 fn ticket_fits(ticket: &str, film: &str, now: i64) -> bool {
@@ -1577,7 +1597,8 @@ fn ticket_fits(ticket: &str, film: &str, now: i64) -> bool {
 fn old_tickets(app: &App) {
     static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let rights = app.store.rights.load(std::sync::atomic::Ordering::SeqCst);
-    // Under the lock, so that no request looks at the tickets between this look and the end of the work
+    // Under the lock, so that no request looks at the tickets between this look and the end of the
+    // work
     let mut all = TICKETS.lock().unwrap();
     if SEEN.swap(rights, std::sync::atomic::Ordering::SeqCst) != rights {
         let open = !app.config().media_sign_in;
@@ -1590,7 +1611,8 @@ fn old_tickets(app: &App) {
         })
     }
 }
-/// For whom the ticket in this address was made, if it fits the film there, and the sign-in behind it
+/// For whom the ticket in this address was made, if it fits the film there, and the sign-in behind
+/// it
 fn ticket_in(seg: &[&str], raw: &[String], q: &Query, now: i64) -> Option<(String, String)> {
     let t = match seg {
         ["videos", id, "pack" | "live", _, _, ..] => {
@@ -1630,7 +1652,8 @@ fn new_ticket(film: &str, c: &Ctx) -> String {
     keep_ticket(&mut TICKETS.lock().unwrap(), t);
     ticket
 }
-/// 32 letters, as apps know it from Jellyfin: some chance, the time, and a seal over both, the film and the sign-in
+/// 32 letters, as apps know it from Jellyfin: some chance, the time, and a seal over both, the film
+/// and the sign-in
 fn ticket_seal(app: &App, start: &str, film: &str, by: &str) -> String {
     format!(
         "{start}{}",
@@ -1640,8 +1663,9 @@ fn ticket_seal(app: &App, start: &str, film: &str, by: &str) -> String {
         )[..20]
     )
 }
-/// A phone may stop and start the server in the middle of a film, and players go on asking with the addresses they have. So a ticket
-/// says itself, sealed, when and for which film and sign-in it was made: it holds again for as long as that sign-in lasts.
+/// A phone may stop and start the server in the middle of a film, and players go on asking with the
+/// addresses they have. So a ticket says itself, sealed, when and for which film and sign-in it was
+/// made: it holds again for as long as that sign-in lasts.
 fn known_again(app: &App, ticket: &str, film: &str) {
     if ticket.len() != 32
         || !ticket.is_ascii()
@@ -1703,7 +1727,8 @@ fn pack_address(app: &App, i: &Item, ticket: &str, sound: Option<usize>) -> Opti
         sound.map_or(String::new(), |n| format!("?sound={n}"))
     ))
 }
-/// A list or a piece of a film that is cut into pieces. Only what the film's own list names is sent.
+/// A list or a piece of a film that is cut into pieces. Only what the film's own list names is
+/// sent.
 async fn pack_file(c: &Ctx<'_>, i: &Item, name: &str) -> Response {
     let Some(path) = pack_path(c.app, i) else {
         return missing();
@@ -1797,7 +1822,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
             .as_i64()
             .or_else(|| c.q.get(&k.to_lowercase()).and_then(|v| v.parse().ok()))
     };
-    // Asked for now, or remembered for this film: chosen either way, and nothing else is played in its place. One carried over from the episode before is only a wish.
+    // Asked for now, or remembered for this film: chosen either way, and nothing else is played in
+    // its place. One carried over from the episode before is only a wish.
     let (kept, wish) = {
         let a = &src["TrackChoices"]["Audio"];
         (a["Index"].as_i64(), a["Carried"] == true)
@@ -1816,7 +1842,9 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let first = place(&|_| true);
     let mut sound = chosen.or(carried);
     let mut direct = playback::can_play(i, profile, sound);
-    // Nobody chose, and this player cannot have the sound it would get, but another: the usual one or else the first. A prepared version goes before that, and so does converting for one carried over.
+    // Nobody chose, and this player cannot have the sound it would get, but another: the usual one
+    // or else the first. A prepared version goes before that, and so does converting for one
+    // carried over.
     let ready = prepare::ready(&c.app.dir, i);
     let prepared = || {
         ready.as_ref().is_some_and(|m| {
@@ -1836,7 +1864,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
             (sound, direct) = (Some(n), true)
         }
     }
-    // The prepared version is for players that do not manage the film itself: its kind, its size, or what they have just tried
+    // The prepared version is for players that do not manage the film itself: its kind, its size,
+    // or what they have just tried
     let most = number("MaxStreamingBitrate")
         .or_else(|| profile["MaxStreamingBitrate"].as_i64())
         .unwrap_or(i64::MAX);
@@ -1869,7 +1898,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
         src["DefaultAudioStreamIndex"] = n.into()
     }
     let ticket = new_ticket(&i.id, c);
-    // Subtitle files are sent separately, in a format the player knows. The ticket opens them, so the sign-in need not be in the address.
+    // Subtitle files are sent separately, in a format the player knows. The ticket opens them, so
+    // the sign-in need not be in the address.
     let format = profile["SubtitleProfiles"]
         .as_array()
         .into_iter()
@@ -1923,7 +1953,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
         s["IsExternalUrl"] = false.into();
     }
     src["DefaultSubtitleStreamIndex"] = words.unwrap_or(-1).into();
-    // Whether the viewer may choose a smaller version, even if the film can be played as it is. A field of our own: other apps pass over it.
+    // Whether the viewer may choose a smaller version, even if the film can be played as it is. A
+    // field of our own: other apps pass over it.
     src["CanConvert"] = (!pack::is_list(&i.path)
         && crate::live::can(c.app, i)
         && playback::can_stream("h264", profile))
@@ -1941,7 +1972,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
                 .find(|t| t.kind == "Video")
                 .map_or("h264", |t| &t.codec)
         };
-        // Which versions the player can show, it finds out itself. Only a codec it does not know at all is refused here.
+        // Which versions the player can show, it finds out itself. Only a codec it does not know at
+        // all is refused here.
         fine = url.is_some() && playback::can_stream(codec, profile);
         src["SupportsDirectPlay"] = false.into();
         src["SupportsDirectStream"] = false.into();
@@ -1983,7 +2015,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
                 src["TranscodingSubProtocol"] = "hls".into();
                 src["TranscodingContainer"] = "mp4".into();
             }
-            // A film that failed once in the player is still offered as it is when nothing better can be had
+            // A film that failed once in the player is still offered as it is when nothing better
+            // can be had
             Err(crate::live::No::Busy) => {
                 fine = false;
                 why = "RateLimitExceeded"
@@ -1994,7 +2027,8 @@ fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
             }
         }
     }
-    // Said in place of "cannot play this film", where only the place of the chosen sound is in the way
+    // Said in place of "cannot play this film", where only the place of the chosen sound is in the
+    // way
     let misplaced = chosen.filter(|_| !fine && why == "NoCompatibleStream" && !pack::is_list(&i.path)).and_then(|n| {
         let n = usize::try_from(n).ok()?;
         let at = usize::try_from(first.filter(|_| playback::can_play(i, profile, first))?).ok()?;
@@ -2055,7 +2089,8 @@ fn kind_of(i: &Item, sound: Option<i64>) -> String {
     }
 }
 
-/// Of what an app says about the film it plays, only what somebody else may see. Whole waiting lists stay out of memory.
+/// Of what an app says about the film it plays, only what somebody else may see. Whole waiting
+/// lists stay out of memory.
 fn slim(mut body: Value) -> Value {
     if let Some(o) = body.as_object_mut() {
         o.retain(|k, v| {
@@ -2165,7 +2200,8 @@ fn report(c: &Ctx, me: &Caller, l: &Seen, step: &str) {
     }
 }
 
-/// For the program that runs this module. Works only on the same device, with the token it was given.
+/// For the program that runs this module. Works only on the same device, with the token it was
+/// given.
 async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
     let (app, store) = (c.app, &c.app.store);
     if s == ["health"] {
@@ -2222,7 +2258,8 @@ async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
         ("GET", ["live"]) => ok(crate::live::work(app)),
         ("POST", ["live", n]) => { if let Ok(n) = n.parse() { crate::live::ended(app, n, &c.body) } done() }
         ("POST", ["convert", "now"]) => { *app.converting.lock().unwrap() = c.body.clone(); done() }
-        // The phone app shows the web app's settings to whoever holds the phone, as the first administrator
+        // The phone app shows the web app's settings to whoever holds the phone, as the first
+        // administrator
         ("POST", ["sign-in"]) => {
             let Some(mut u) = store.users().into_iter().find(|u| u.admin) else { return say(Err("Create your user first.".into())) };
             let s = store.sign_in(&mut u, "This phone", "crabaret-app", brand::NAME, env!("CARGO_PKG_VERSION"));

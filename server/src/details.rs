@@ -386,7 +386,8 @@ fn tmdb(app: &App, key: &str, limit: Option<u64>, mark: String) -> Tmdb {
     let http = HTTP
         .get_or_init(|| {
             #[allow(deprecated)]
-            // the smaller of the two encryption libraries; the other one would double the size of the program
+            // the smaller of the two encryption libraries; the other one would double the size of
+            // the program
             let _ = rustls::crypto::ring::default_provider().install_default();
             ureq::Agent::config_builder()
                 .timeout_global(Some(Duration::from_secs(30)))
@@ -514,7 +515,8 @@ fn file(p: &str) -> bool {
 fn seal(app: &App, p: &str) -> String {
     crate::util::seal(&app.store.picture_key, &format!("found:{p}"))
 }
-/// A small picture of a search result, only for addresses that this server has given out. Nothing is kept.
+/// A small picture of a search result, only for addresses that this server has given out. Nothing
+/// is kept.
 pub fn preview(app: &App, name: &str) -> Option<(&'static str, Vec<u8>)> {
     let (s, p) = name.split_once('-')?;
     if !file(p) || seal(app, p) != s {
@@ -533,8 +535,9 @@ pub fn preview(app: &App, name: &str) -> Option<(&'static str, Vec<u8>)> {
     };
     Some((kind, b))
 }
-/// Makes title number `n` the right one for this film or series. The details are on disk afterwards, and the folders have to be read again.
-/// Seasons and episodes are left to the automatic search, which goes by the new number. None: there is no such title.
+/// Makes title number `n` the right one for this film or series. The details are on disk
+/// afterwards, and the folders have to be read again. Seasons and episodes are left to the
+/// automatic search, which goes by the new number. None: there is no such title.
 pub fn choose(app: &App, id: &str, n: i64, replace: bool) -> Result<Option<Vec<PathBuf>>, Stop> {
     let l = app.library();
     let Some(i) = l.get(id) else { return Ok(None) };
@@ -585,7 +588,8 @@ pub fn choose(app: &App, id: &str, n: i64, replace: bool) -> Result<Option<Vec<P
 fn plain(s: &str) -> String {
     fold(s).chars().filter(|c| c.is_alphanumeric()).collect()
 }
-/// A result counts when its title is the same, or when title and year are close. A wrong poster is worse than none.
+/// A result counts when its title is the same, or when title and year are close. A wrong poster is
+/// worse than none.
 fn best(v: &Value, name: &str, year: Option<i64>) -> Option<i64> {
     let want = plain(name);
     let list = v["results"].as_array()?;

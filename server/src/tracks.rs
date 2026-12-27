@@ -1,4 +1,5 @@
-//! The sound and the subtitles somebody has chosen for a film or an episode. Kept so that the track is found again when the file has changed.
+//! The sound and the subtitles somebody has chosen for a film or an episode. Kept so that the track
+//! is found again when the file has changed.
 use crate::{
     dto,
     library::Item,
@@ -21,7 +22,8 @@ pub struct Choice {
     /// Not chosen for this one, but for an episode before it. Anything chosen by hand counts more.
     pub carried: bool,
 }
-/// The names of both kinds: in the tracks of a film, and of the setting that switches the remembering off
+/// The names of both kinds: in the tracks of a film, and of the setting that switches the
+/// remembering off
 pub const SOUND: (&str, &str) = ("Audio", "RememberAudioSelections");
 pub const WORDS: (&str, &str) = ("Subtitle", "RememberSubtitleSelections");
 
@@ -87,7 +89,8 @@ fn hearing(title: &str) -> bool {
         .any(|w| matches!(w, "SDH" | "CC" | "HI"))
 }
 
-/// The track of this film that was chosen: by language and kind, and only among equals by its number. None: it is no longer there.
+/// The track of this film that was chosen: by language and kind, and only among equals by its
+/// number. None: it is no longer there.
 pub fn find(i: &Item, kind: &str, c: &Choice) -> Option<i64> {
     if c.index < 0 {
         return (kind == "Subtitle").then_some(-1);
@@ -121,7 +124,8 @@ pub fn find(i: &Item, kind: &str, c: &Choice) -> Option<i64> {
         })
         .map(|t| t.index)
 }
-/// For apps: what is remembered for this film, as {"Audio": {"Index": 2, "Carried": false}, "Subtitle": …}. A field of our own.
+/// For apps: what is remembered for this film, as {"Audio": {"Index": 2, "Carried": false},
+/// "Subtitle": …}. A field of our own.
 pub fn shown(i: &Item, d: &UserData) -> Value {
     let mut m = Map::new();
     for (k, c) in [(SOUND, &d.sound), (WORDS, &d.words)] {
@@ -131,9 +135,10 @@ pub fn shown(i: &Item, d: &UserData) -> Value {
     }
     m.into()
 }
-/// Takes from a report what the person has chosen. True: something is new, so it has to reach the disk.
-/// Our own apps say it, in the form of `shown`. Other apps only say what is playing, which they may have picked themselves:
-/// then a choice is a track that has changed since the report before (`was`) about the same playing of the same film.
+/// Takes from a report what the person has chosen. True: something is new, so it has to reach the
+/// disk. Our own apps say it, in the form of `shown`. Other apps only say what is playing, which
+/// they may have picked themselves: then a choice is a track that has changed since the report
+/// before (`was`) about the same playing of the same film.
 pub fn learn(u: &User, i: &Item, d: &mut UserData, body: &Value, was: Option<&Value>) -> bool {
     let mut new = false;
     for k in [SOUND, WORDS] {
@@ -347,7 +352,8 @@ mod tests {
             &json!({ "AudioStreamIndex": 2, "TrackChoices": {} }),
             Some(&json!({ "AudioStreamIndex": 1 }))
         ));
-        // Others: only a change while it plays. The first report, a report without a number and the same again are none.
+        // Others: only a change while it plays. The first report, a report without a number and the
+        // same again are none.
         for (now, was) in [
             (json!({ "AudioStreamIndex": 2 }), None),
             (json!({ "AudioStreamIndex": 2 }), Some(json!({}))),

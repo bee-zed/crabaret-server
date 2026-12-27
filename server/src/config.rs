@@ -1,4 +1,5 @@
-//! Settings, written by whatever runs this module (the phone app, or you by hand). See docs/modules.md.
+//! Settings, written by whatever runs this module (the phone app, or you by hand). See
+//! docs/modules.md.
 use crate::platform;
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use serde::{Deserialize, Serialize};
@@ -9,7 +10,8 @@ use std::{
 
 /// How an encrypted value begins in the settings file
 const SEALED: &str = "sealed:";
-/// 32 bytes from the program that runs this one. The phone app keeps them behind a key that never leaves the phone's Keystore.
+/// 32 bytes from the program that runs this one. The phone app keeps them behind a key that never
+/// leaves the phone's Keystore.
 fn secret() -> Option<[u8; 32]> {
     unhex(&std::env::var("MODULE_SECRET").ok()?)?
         .try_into()
@@ -71,34 +73,42 @@ pub struct LibraryConfig {
 pub struct Config {
     pub server_name: String,
     pub port: u16,
-    /// The one address of this computer to listen on. Empty = every address it has. See docs/modules.md, "Network".
+    /// The one address of this computer to listen on. Empty = every address it has. See
+    /// docs/modules.md, "Network".
     pub address: String,
-    /// Reverse proxies whose word about the visitor's address (X-Forwarded-For) counts: addresses, or networks such as 172.18.0.0/16
+    /// Reverse proxies whose word about the visitor's address (X-Forwarded-For) counts: addresses,
+    /// or networks such as 172.18.0.0/16
     pub trusted_proxies: Vec<String>,
-    /// Websites that may use this server from a browser: "https://films.example.org", or "*" for all, as Jellyfin does
+    /// Websites that may use this server from a browser: "https://films.example.org", or "*" for
+    /// all, as Jellyfin does
     pub allowed_origins: Vec<String>,
     pub libraries: Vec<LibraryConfig>,
-    /// Video and audio files need a signed-in user. Turn off only for players that cannot send a token.
+    /// Video and audio files need a signed-in user. Turn off only for players that cannot send a
+    /// token.
     pub media_sign_in: bool,
     /// Answer apps that look for servers on the home network.
     pub discovery: bool,
     /// The owner's own key for The Movie Database. Empty = nothing is looked up online.
     pub tmdb_key: String,
-    /// The same key as it is in the file, when it could not be decrypted. It is kept, for when that works again.
+    /// The same key as it is in the file, when it could not be decrypted. It is kept, for when that
+    /// works again.
     #[serde(skip)]
     pub locked: Option<String>,
-    /// Make smaller versions of films that many players or slow connections cannot manage, and the most space they may take
+    /// Make smaller versions of films that many players or slow connections cannot manage, and the
+    /// most space they may take
     pub prepare: bool,
     pub prepare_gb: u64,
     /// Convert a film while it is watched, when the player cannot play it as it is
     pub convert_live: bool,
-    /// The first administrator may be created from the web app or another device. Turns itself off once there is one.
+    /// The first administrator may be created from the web app or another device. Turns itself off
+    /// once there is one.
     pub set_up_from_other_devices: bool,
     /// People may make an account of their own, never as administrators
     pub open_sign_up: bool,
     /// They wait until an administrator lets them in
     pub sign_up_approval: bool,
-    /// What people see who need not wait: every folder, or those with these ids. Nothing until an administrator has chosen.
+    /// What people see who need not wait: every folder, or those with these ids. Nothing until an
+    /// administrator has chosen.
     pub sign_up_all_folders: bool,
     pub sign_up_folders: Vec<String>,
     /// Look once a day whether there is a newer version. Asks GitHub, see update.rs.
@@ -135,7 +145,8 @@ impl Default for Config {
 }
 /// A port of our own, so that Crabaret and Jellyfin can run side by side
 pub const PORT: u16 = 16192;
-/// What servers used up to 0.4.1. They keep it, or every address people have saved would stop working.
+/// What servers used up to 0.4.1. They keep it, or every address people have saved would stop
+/// working.
 const OLD_PORT: u16 = 8096;
 /// Writes the port down if the settings do not say it yet. `used`: this server has run before.
 pub fn settle_port(p: &Path, used: bool) -> u16 {
@@ -271,7 +282,8 @@ impl crate::App {
     pub fn trusts(&self, a: IpAddr) -> bool {
         self.config().trusted_proxies.iter().any(|p| within(a, p))
     }
-    /// Who is really asking. Only proxies the owner has named are believed, and of what they pass on, only what the first of them has seen itself.
+    /// Who is really asking. Only proxies the owner has named are believed, and of what they pass
+    /// on, only what the first of them has seen itself.
     pub fn visitor(&self, peer: SocketAddr, h: &axum::http::HeaderMap) -> SocketAddr {
         let trusted = self.config().trusted_proxies.clone();
         if trusted.is_empty() {

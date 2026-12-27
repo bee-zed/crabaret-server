@@ -1,11 +1,13 @@
-//! Everything that differs between Linux (with Android) and Windows. The rest of the program asks here and does not look at the system itself.
+//! Everything that differs between Linux (with Android) and Windows. The rest of the program asks
+//! here and does not look at the system itself.
 use std::{
     fs, io,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
 };
 
-/// Names Windows gives another meaning: C:, streams (film.mp4:x), devices (NUL, COM1), and what it changes silently (a dot at the end)
+/// Names Windows gives another meaning: C:, streams (film.mp4:x), devices (NUL, COM1), and what it
+/// changes silently (a dot at the end)
 fn odd_on_windows(s: &str) -> bool {
     let base = s
         .split('.')
@@ -29,7 +31,8 @@ pub fn odd_name(s: &str) -> bool {
     cfg!(windows) && odd_on_windows(s)
 }
 
-/// Listens on one address, or without one on IPv6 and IPv4 with one socket. Windows has to be asked for that. Without IPv6: IPv4 only.
+/// Listens on one address, or without one on IPv6 and IPv4 with one socket. Windows has to be asked
+/// for that. Without IPv6: IPv4 only.
 pub fn listen(port: u16, only: Option<IpAddr>) -> io::Result<std::net::TcpListener> {
     let both = || -> io::Result<socket2::Socket> {
         let s = socket2::Socket::new(socket2::Domain::IPV6, socket2::Type::STREAM, None)?;
@@ -37,7 +40,8 @@ pub fn listen(port: u16, only: Option<IpAddr>) -> io::Result<std::net::TcpListen
         Ok(s)
     };
     let ready = |s: socket2::Socket, a: SocketAddr| -> io::Result<std::net::TcpListener> {
-        // On Linux: a port that was in use a moment ago can be taken again. On Windows the same option would let two programs share it.
+        // On Linux: a port that was in use a moment ago can be taken again. On Windows the same
+        // option would let two programs share it.
         #[cfg(unix)]
         s.set_reuse_address(true)?;
         s.bind(&a.into())?;
@@ -55,7 +59,8 @@ pub fn listen(port: u16, only: Option<IpAddr>) -> io::Result<std::net::TcpListen
             (a, port).into(),
         );
     }
-    // Windows lets a socket for both share its port with another program's IPv4 socket, so ask for IPv4 alone first
+    // Windows lets a socket for both share its port with another program's IPv4 socket, so ask for
+    // IPv4 alone first
     #[cfg(windows)]
     drop(std::net::TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?);
     match both().and_then(|s| ready(s, (Ipv6Addr::UNSPECIFIED, port).into())) {
@@ -140,7 +145,8 @@ mod system {
             (s.f_blocks as u64).saturating_sub(s.f_bfree as u64) * s.f_frsize as u64,
         ))
     }
-    /// How many files and connections this program may have open. Asks for more first, as the usual limit is often far below what is allowed.
+    /// How many files and connections this program may have open. Asks for more first, as the usual
+    /// limit is often far below what is allowed.
     pub fn files() -> u64 {
         let mut l: libc::rlimit = unsafe { std::mem::zeroed() };
         if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) } != 0 {
@@ -264,7 +270,8 @@ mod system {
             .map(|i| format!("{}:\\", (b'A' + i) as char).into())
             .collect()
     }
-    /// The real place of a file, written the way people write it: C:\Films and not \\?\C:\Films. Names that only work with that sign keep it.
+    /// The real place of a file, written the way people write it: C:\Films and not \\?\C:\Films.
+    /// Names that only work with that sign keep it.
     pub fn real(p: &Path) -> io::Result<PathBuf> {
         let r = fs::canonicalize(p)?;
         let short = r
@@ -285,15 +292,18 @@ mod system {
     pub fn open(p: &Path) -> io::Result<fs::File> {
         fs::File::open(p)
     }
-    /// Making links takes the rights of an administrator here, so looking at the name again is enough
+    /// Making links takes the rights of an administrator here, so looking at the name again is
+    /// enough
     pub fn place(_: &fs::File, p: &Path) -> io::Result<PathBuf> {
         real(p)
     }
-    /// C:/Films, as somebody may write it in the settings file, is C:\Films. Ids are made from paths, so one place needs one name.
+    /// C:/Films, as somebody may write it in the settings file, is C:\Films. Ids are made from
+    /// paths, so one place needs one name.
     pub fn plain(p: PathBuf) -> PathBuf {
         p.components().collect()
     }
-    /// What Windows hides: the recycle bin and folders of the system. The top of a drive counts as hidden too, so only ask about what is inside a folder.
+    /// What Windows hides: the recycle bin and folders of the system. The top of a drive counts as
+    /// hidden too, so only ask about what is inside a folder.
     pub fn hidden(m: &fs::Metadata) -> bool {
         m.file_attributes() & (FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM) != 0
     }
@@ -333,7 +343,8 @@ mod system {
     pub fn this_start() -> String {
         String::new()
     }
-    // Files get the rights of the folder they are in. The installed program keeps its data in the user's own profile, which other users cannot read.
+    // Files get the rights of the folder they are in. The installed program keeps its data in the
+    // user's own profile, which other users cannot read.
     pub fn create_private(p: &Path) -> io::Result<fs::File> {
         fs::OpenOptions::new().write(true).create_new(true).open(p)
     }

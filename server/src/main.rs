@@ -82,7 +82,8 @@ pub struct App {
     pub made: access::Made,
     /// the start option --allow-set-up, until it is used
     pub set_up: AtomicBool,
-    /// from the program that opens the browser on this computer: whoever has it here may create the first administrator
+    /// from the program that opens the browser on this computer: whoever has it here may create the
+    /// first administrator
     pub set_up_key: Option<String>,
     /// whatever runs this program starts it again after code 10
     pub restarts: bool,
@@ -141,7 +142,8 @@ impl App {
         self.scan();
         Ok(())
     }
-    /// Ends with the code that asks for a new start. The answer to the present request goes out first.
+    /// Ends with the code that asks for a new start. The answer to the present request goes out
+    /// first.
     pub fn start_again(self: &Arc<Self>) {
         let app = self.clone();
         self.restart.store(true, Ordering::SeqCst);
@@ -228,7 +230,8 @@ impl App {
                     prepare::tidy(&self.dir, &l)
                 }
                 let views: Vec<_> = l.views().map(|v| v.id.clone()).collect();
-                // For whom each change is, as not everybody may see every folder. Taken out again before it is sent.
+                // For whom each change is, as not everybody may see every folder. Taken out again
+                // before it is sent.
                 let homes: serde_json::Map<_, _> = added
                     .iter()
                     .chain(&gone)
@@ -338,7 +341,8 @@ fn fail(code: i32, m: impl std::fmt::Display) -> ! {
 }
 
 fn main() {
-    // For checking by hand: the subtitles of track n, through the film's index or, with "slow", without it
+    // For checking by hand: the subtitles of track n, through the film's index or, with "slow",
+    // without it
     if let [_, what, film, n, how @ ..] = &std::env::args().collect::<Vec<_>>()[..] {
         if what == "--subtitles" {
             match n
@@ -495,7 +499,8 @@ fn main() {
 async fn run(app: Arc<App>, parent: bool) {
     let port = app.config().port;
     let only = app.config().only().unwrap_or_else(|e| fail(4, e));
-    // With one address chosen, the device itself still gets in: the program that runs this one asks there
+    // With one address chosen, the device itself still gets in: the program that runs this one asks
+    // there
     let own = only
         .filter(|a| *a != Ipv4Addr::LOCALHOST && !a.is_unspecified())
         .map(|_| Ipv4Addr::LOCALHOST.into());

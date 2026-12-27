@@ -1,6 +1,7 @@
-//! Accepts connections and decides who may stay when there are too many. Nobody can hold the server by opening connections and
-//! saying nothing: those that wait longest go first, from the address that has most. Films that are being sent, also to a player
-//! on pause, and the live connections of apps are never the ones to go.
+//! Accepts connections and decides who may stay when there are too many. Nobody can hold the server
+//! by opening connections and saying nothing: those that wait longest go first, from the address
+//! that has most. Films that are being sent, also to a player on pause, and the live connections of
+//! apps are never the ones to go.
 use crate::{joining::place, platform, util::*, App};
 use axum::{
     body::{Body, HttpBody},
@@ -24,12 +25,14 @@ use tokio::{
 
 /// A new connection has this long for its first request
 const FIRST: Duration = Duration::from_secs(20);
-/// And an open one for the next. Longer than the 60 seconds after which proxies usually hang up, so that they are the ones to do it.
+/// And an open one for the next. Longer than the 60 seconds after which proxies usually hang up, so
+/// that they are the ones to do it.
 const NEXT: Duration = Duration::from_secs(75);
 const HEAD: usize = 64 << 10;
-/// Requests one person can have under way, on all devices together, and live connections. A browser has 6 at a time, the Android app
-/// some 10, but a proxy that speaks HTTP/2 passes on a hundred pictures at once. So those that are too many wait for their turn, and
-/// only one that has waited this long is refused.
+/// Requests one person can have under way, on all devices together, and live connections. A browser
+/// has 6 at a time, the Android app some 10, but a proxy that speaks HTTP/2 passes on a hundred
+/// pictures at once. So those that are too many wait for their turn, and only one that has waited
+/// this long is refused.
 const AT_ONCE: usize = 64;
 const TURN: Duration = Duration::from_secs(15);
 const SOCKETS: usize = 40;
@@ -48,7 +51,8 @@ struct Row {
     since: Instant,
     end: Arc<Notify>,
 }
-/// `most`: from the network together. The device itself (its own app, a proxy on it) has as much room again, which nobody else can take.
+/// `most`: from the network together. The device itself (its own app, a proxy on it) has as much
+/// room again, which nobody else can take.
 pub struct Table {
     rows: Mutex<(u64, HashMap<u64, Row>)>,
     most: usize,
@@ -62,7 +66,8 @@ impl Table {
             people: Default::default(),
         })
     }
-    /// `alone`: whether one address must leave room for others, which a proxy need not. None: everybody here is busy with a film.
+    /// `alone`: whether one address must leave room for others, which a proxy need not. None:
+    /// everybody here is busy with a film.
     fn enter(self: &Arc<Self>, from: IpAddr, alone: bool) -> Option<(Guest, Arc<Notify>)> {
         let (from, mut all) = (place(from), self.rows.lock().unwrap());
         let (own, mut many) = (from.is_loopback(), HashMap::<IpAddr, usize>::new());
@@ -121,7 +126,8 @@ impl Table {
         }
     }
 }
-/// What has come of the headers of the next request. `line`: 0 before its first letter, 1 within a line, 2 at the beginning of one.
+/// What has come of the headers of the next request. `line`: 0 before its first letter, 1 within a
+/// line, 2 at the beginning of one.
 #[derive(Default)]
 struct Head {
     bytes: usize,
@@ -129,7 +135,8 @@ struct Head {
     whole: bool,
 }
 impl Head {
-    /// False: these headers are too long. An empty line ends them, and what comes after it is not counted.
+    /// False: these headers are too long. An empty line ends them, and what comes after it is not
+    /// counted.
     fn takes(&mut self, b: &[u8]) -> bool {
         for x in b {
             if self.whole {
@@ -163,7 +170,8 @@ impl Guest {
         *self.turn.lock().unwrap() = None;
         self.table.set(self.n, d)
     }
-    /// The headers of a request fit in 64 KB. The library would take seven times as much, and a smaller buffer there would make films slower.
+    /// The headers of a request fit in 64 KB. The library would take seven times as much, and a
+    /// smaller buffer there would make films slower.
     fn hears(&self, b: &[u8]) -> bool {
         if self.head.lock().unwrap().takes(b) {
             return true;
@@ -191,7 +199,8 @@ impl Drop for Guest {
 #[derive(Clone)]
 pub struct Visit(Arc<Guest>);
 impl Visit {
-    /// The request is from this person. Waits while they have too many under way already. False: for too long.
+    /// The request is from this person. Waits while they have too many under way already. False:
+    /// for too long.
     pub async fn known(&self, user: &str) -> bool {
         self.known_in(user, TURN).await
     }
@@ -230,7 +239,8 @@ impl Visit {
         true
     }
 }
-/// An answer on its way. When all of it is sent, or nobody wants it any more, the connection does nothing again.
+/// An answer on its way. When all of it is sent, or nobody wants it any more, the connection does
+/// nothing again.
 struct Answer {
     body: Body,
     visit: Visit,
@@ -256,7 +266,8 @@ impl HttpBody for Answer {
         self.body.size_hint()
     }
 }
-/// The connection itself. It keeps its place in the table also after it has become a live connection.
+/// The connection itself. It keeps its place in the table also after it has become a live
+/// connection.
 struct Wire {
     tcp: TcpStream,
     guest: Arc<Guest>,
@@ -301,7 +312,8 @@ impl AsyncWrite for Wire {
     }
 }
 
-/// Each connection may need a file besides itself, and the device's own have as much room as the network's: four for each, and some for the rest
+/// Each connection may need a file besides itself, and the device's own have as much room as the
+/// network's: four for each, and some for the rest
 fn room(files: u64) -> usize {
     (files.saturating_sub(64) / 4).clamp(8, 1024) as usize
 }
@@ -316,7 +328,8 @@ pub async fn serve(l: TcpListener, app: Arc<App>) {
     loop {
         let (tcp, from) = match l.accept().await {
             Ok(x) => x,
-            // A visitor who left again. Anything else is most likely a lack of files or memory, which passes.
+            // A visitor who left again. Anything else is most likely a lack of files or memory,
+            // which passes.
             Err(e)
                 if matches!(
                     e.kind(),
@@ -362,7 +375,8 @@ async fn connection(
             visit.0.now(Doing::ForStranger);
             let mut r = r.map(Body::new);
             r.extensions_mut().insert(visit.clone());
-            // Made first, so that the connection counts as quiet again also when the visitor leaves before there is an answer
+            // Made first, so that the connection counts as quiet again also when the visitor leaves
+            // before there is an answer
             let mut answer = Answer {
                 body: Body::empty(),
                 visit,
@@ -402,7 +416,8 @@ mod tests {
     #[test]
     fn who_goes_when_it_is_full() {
         let t = Table::new(8);
-        // One address leaves a quarter for others: the connection that has waited longest makes room for the seventh
+        // One address leaves a quarter for others: the connection that has waited longest makes
+        // room for the seventh
         let a = full(&t, 1, 7);
         assert!(ended(&a[0].1) && a[1..].iter().all(|x| !ended(&x.1)));
         // Others get in until it is full, and then the address with the most gives way

@@ -1,4 +1,5 @@
-//! Subtitles stored inside MKV and MP4 films. They are taken out when somebody first asks for them, all languages in one go, and kept.
+//! Subtitles stored inside MKV and MP4 films. They are taken out when somebody first asks for them,
+//! all languages in one go, and kept.
 use crate::{
     mkv::{Mkv, Packing},
     platform::FileExt,
@@ -21,7 +22,8 @@ pub fn text(codec: &str) -> bool {
 /// All the text taken out of one film. A whole series on one disc has less than a tenth of this.
 const TEXT: usize = 32 << 20;
 const LINES: usize = 500_000;
-/// One film at a time: this reads through a whole film in the worst case, and a second request for the same film should wait for the first.
+/// One film at a time: this reads through a whole film in the worst case, and a second request for
+/// the same film should wait for the first.
 static BUSY: Mutex<()> = Mutex::new(());
 
 /// Where the subtitles of a film are kept, and the mark of its present state
@@ -253,7 +255,8 @@ fn mp4(film: &Path, tracks: &[Track]) -> Option<HashMap<usize, Vec<Cue>>> {
     }
     Some(all)
 }
-/// Takes no more than `left` bytes of text. Many samples may point at one place in the file, so its size says nothing.
+/// Takes no more than `left` bytes of text. Many samples may point at one place in the file, so its
+/// size says nothing.
 pub fn mp4_track(f: &fs::File, trak: &[u8], film_scale: u64, left: &mut usize) -> Option<Vec<Cue>> {
     let scale = find(trak, &[b"mdia", b"mdhd"])
         .and_then(probe::timing)?

@@ -1,5 +1,6 @@
-//! What administrators can change from the web app, and from the phone app that shows the same pages. The settings file is the
-//! only place where settings live: this program and the app that runs it both change single values in it and leave the rest.
+//! What administrators can change from the web app, and from the phone app that shows the same
+//! pages. The settings file is the only place where settings live: this program and the app that
+//! runs it both change single values in it and leave the rest.
 use crate::{
     config::{Config, LibraryConfig},
     platform, prepare,
@@ -12,7 +13,8 @@ use std::{
     sync::{atomic::Ordering, Arc},
 };
 
-/// Places in which folders may be chosen, one per line in MODULE_ROOTS. Without it (on a computer) that is every folder.
+/// Places in which folders may be chosen, one per line in MODULE_ROOTS. Without it (on a computer)
+/// that is every folder.
 pub fn roots() -> Vec<PathBuf> {
     let given = std::env::var("MODULE_ROOTS").unwrap_or_default();
     let v: Vec<_> = given
@@ -143,7 +145,8 @@ pub fn show(app: &App) -> Value {
             "finishedAt": app.scanned.lock().unwrap().1 / (TICKS / 1000),
             "problems": l.told(),
         },
-        // Only the phone app has the chip for it, and only something that runs this program can start it again
+        // Only the phone app has the chip for it, and only something that runs this program can
+        // start it again
         "canPrepare": app.control.is_some(), "restartsItself": app.restarts,
     })
 }
@@ -226,7 +229,8 @@ pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
                     if kind != "movies" && kind != "tvshows" {
                         return Err("Folders hold films or series.".into());
                     }
-                    // A folder that is there already may stay, also when its card is out of the phone just now
+                    // A folder that is there already may stay, also when its card is out of the
+                    // phone just now
                     let path = if c.libraries.iter().any(|o| o.path == Path::new(&path)) {
                         PathBuf::from(&path)
                     } else {

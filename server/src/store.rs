@@ -1,4 +1,5 @@
-//! What must survive a restart: people, sign-ins, progress, preferences, and what the last scan learned about each file.
+//! What must survive a restart: people, sign-ins, progress, preferences, and what the last scan
+//! learned about each file.
 use crate::{
     probe::Probe,
     tracks::{Choice, SOUND, WORDS},
@@ -65,7 +66,8 @@ pub struct UserData {
     pub count: i64,
     pub favorite: bool,
     pub last_played: i64,
-    /// Chosen by the person. Until 0.3.1 "audio" and "subtitle" held whatever played last: that was no choice, so it is not read.
+    /// Chosen by the person. Until 0.3.1 "audio" and "subtitle" held whatever played last: that was
+    /// no choice, so it is not read.
     pub sound: Option<Choice>,
     pub words: Option<Choice>,
 }
@@ -99,7 +101,8 @@ pub struct Store {
     /// user id -> item id -> data
     data: RwLock<HashMap<String, HashMap<String, UserData>>>,
 }
-/// Devices one person can be signed in on, and what apps can keep for them: single settings, how many, and all together
+/// Devices one person can be signed in on, and what apps can keep for them: single settings, how
+/// many, and all together
 const DEVICES: usize = 100;
 pub const PREF: usize = 128 << 10;
 const PREFS: usize = 2000;
@@ -187,7 +190,8 @@ impl Store {
                 severity text);",
         )
         .map_err(e)?;
-        // Until 0.1.0 the one name was both. That column stays the username; the shown name begins as the same.
+        // Until 0.1.0 the one name was both. That column stays the username; the shown name begins
+        // as the same.
         for c in ["display", "email"] {
             if db.prepare(&format!("select {c} from users")).is_err() {
                 db.execute(&format!("alter table users add column {c} text"), [])
@@ -312,7 +316,8 @@ impl Store {
         }
     }
 
-    // people. Those who wait are nobody to everything else: only `waiting`, `check` and the choice of a username know them.
+    // people. Those who wait are nobody to everything else: only `waiting`, `check` and the choice
+    // of a username know them.
     pub fn users(&self) -> Vec<User> {
         self.sorted(|u| u.waiting == 0)
     }
@@ -341,7 +346,8 @@ impl Store {
             .filter(|u| u.waiting == 0)
             .cloned()
     }
-    /// Changes somebody as they are now, not as they were when a request began. `f` also gets the number of administrators.
+    /// Changes somebody as they are now, not as they were when a request began. `f` also gets the
+    /// number of administrators.
     pub fn edit(&self, id: &str, f: impl FnOnce(&mut User, usize) -> Res<()>) -> Res<User> {
         self.alter(id, false, f)
     }
@@ -393,7 +399,8 @@ impl Store {
         }
         Ok(u)
     }
-    /// Takes folders that no longer exist out of everybody's list. The list stays a list: an empty one means no folder.
+    /// Takes folders that no longer exist out of everybody's list. The list stays a list: an empty
+    /// one means no folder.
     pub fn keep_folders(&self, known: &[String]) {
         let gone = |u: &User| u.folders.iter().flatten().any(|f| !known.contains(f));
         for u in self.sorted(gone) {
@@ -566,7 +573,8 @@ impl Store {
         }
         Ok(n.into())
     }
-    /// Also finds somebody who waits; the caller has to look. Only the username counts. Takes about as long for an unknown one as for a wrong password.
+    /// Also finds somebody who waits; the caller has to look. Only the username counts. Takes about
+    /// as long for an unknown one as for a wrong password.
     pub fn check(&self, username: &str, password: &str) -> Option<User> {
         const NOBODY: &str = concat!(
             "$argon2id$v=19$m=19456,t=2,p=1$bm90YXJlYWxzYWx0$",
@@ -661,7 +669,8 @@ impl Store {
         }
         s
     }
-    /// Whether this person has signed in on this device before. Takes the same way for a name that nobody has.
+    /// Whether this person has signed in on this device before. Takes the same way for a name that
+    /// nobody has.
     pub fn knows(&self, username: &str, device_id: &str) -> bool {
         let old = self.sessions().iter().any(|s| {
             s.device_id == device_id
@@ -697,7 +706,8 @@ impl Store {
             self.sign_out(&s.token);
         }
     }
-    /// Remembers activity in memory, and on disk at most every ten minutes, to leave the storage asleep.
+    /// Remembers activity in memory, and on disk at most every ten minutes, to leave the storage
+    /// asleep.
     pub fn touch(&self, token: &str) {
         let t = now();
         let mut m = self.sessions.write().unwrap();
@@ -878,7 +888,8 @@ impl Store {
         .flatten()
         .and_then(|f| serde_json::from_str(&f).ok())
     }
-    /// Saves what the automatic search found. Not when somebody has chosen something since `seen`, as it may be about the wrong title.
+    /// Saves what the automatic search found. Not when somebody has chosen something since `seen`,
+    /// as it may be about the wrong title.
     pub fn save_details(&self, item: &str, f: Option<&crate::details::Found>, seen: u64) -> bool {
         let db = self.db.lock().unwrap();
         if self.choices.load(Ordering::SeqCst) != seen {
@@ -892,7 +903,8 @@ impl Store {
         }
         true
     }
-    /// Saves a title that an administrator has chosen, and what becomes of its seasons and episodes, all or nothing
+    /// Saves a title that an administrator has chosen, and what becomes of its seasons and
+    /// episodes, all or nothing
     pub fn choose(
         &self,
         item: &str,
@@ -1240,7 +1252,8 @@ mod tests {
             s.add_person(["bo", "", "", "xxxx"], f(&["a", "b"]))
                 .unwrap(),
         );
-        // Somebody signs in with what was read a moment ago, while an administrator takes a folder away: the folder stays away
+        // Somebody signs in with what was read a moment ago, while an administrator takes a folder
+        // away: the folder stays away
         let (mut early, before) = (
             s.check("bo", "xxxx").unwrap(),
             s.rights.load(Ordering::SeqCst),

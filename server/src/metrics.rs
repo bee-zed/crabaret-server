@@ -1,4 +1,5 @@
-//! What the server has been doing in the last hour. Counted only when something happens, so an idle server stays asleep.
+//! What the server has been doing in the last hour. Counted only when something happens, so an idle
+//! server stays asleep.
 use crate::{platform::processor as cpu, util::*};
 use serde_json::{json, Value};
 use std::{collections::VecDeque, sync::Mutex};

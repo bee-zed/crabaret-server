@@ -1,5 +1,6 @@
-//! Smaller versions of films, made in advance by whatever runs this module (see docs/modules.md, "convert").
-//! This side decides which films need one, keeps account of the space, and knows which are ready. It converts nothing itself.
+//! Smaller versions of films, made in advance by whatever runs this module (see docs/modules.md,
+//! "convert"). This side decides which films need one, keeps account of the space, and knows which
+//! are ready. It converts nothing itself.
 use crate::{config::Config, library::*, util::*};
 use serde_json::{json, Value};
 use std::{
@@ -145,7 +146,8 @@ pub fn mime(codec: &str) -> Option<&'static str> {
         _ => return None,
     })
 }
-/// What the phone needs to find this sound in the file: by its kind, or by its place where the phone calls the kind something else
+/// What the phone needs to find this sound in the file: by its kind, or by its place where the
+/// phone calls the kind something else
 pub fn sound(i: &Item, n: usize) -> Option<Value> {
     let t = i.probe.tracks.get(n).filter(|t| t.kind == "Audio")?;
     let m = mime(&t.codec)?;

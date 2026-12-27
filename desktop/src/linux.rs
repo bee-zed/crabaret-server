@@ -1,4 +1,5 @@
-//! What a person sees on Linux: a small window while the server runs, made by the desktop's own zenity or kdialog. In a terminal: text.
+//! What a person sees on Linux: a small window while the server runs, made by the desktop's own
+//! zenity or kdialog. In a terminal: text.
 use crate::{
     server::{answers, elsewhere, Server, OLD_PORT, PORT},
     Places, Running, NAME,
@@ -248,7 +249,8 @@ pub fn run(p: &Places, silent: bool) -> Result<(), String> {
             .unwrap_or_else(|_| Err("Crabaret Server stopped because of a mistake in it.".into()))
     })
 }
-/// With root rights and an installed service: for the service. Otherwise for this person's own server.
+/// With root rights and an installed service: for the service. Otherwise for this person's own
+/// server.
 pub fn add_user(name: &str) -> Result<(), String> {
     let ask = || {
         if std::io::stdin().is_terminal() {

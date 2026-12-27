@@ -1,4 +1,5 @@
-//! Finds films and series in folders. Names and layout follow the usual Jellyfin and Kodi conventions.
+//! Finds films and series in folders. Names and layout follow the usual Jellyfin and Kodi
+//! conventions.
 use crate::{
     config::LibraryConfig,
     guard::{Marks, TWICE},
@@ -157,7 +158,8 @@ impl Item {
 #[derive(Default)]
 pub struct Library {
     items: Vec<Arc<Item>>,
-    /// The same films once more, from a folder inside or around the first one. For people who may see only that other folder.
+    /// The same films once more, from a folder inside or around the first one. For people who may
+    /// see only that other folder.
     twins: Vec<Arc<Item>>,
     index: HashMap<String, usize>,
     children: HashMap<String, Vec<usize>>,
@@ -172,7 +174,8 @@ impl Library {
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().map(|i| &**i)
     }
-    /// What a scan would have found with these folders alone. Everything else is not in it, under no id and in no list.
+    /// What a scan would have found with these folders alone. Everything else is not in it, under
+    /// no id and in no list.
     pub fn only(&self, folders: &[String]) -> Library {
         let mut ids = HashSet::new();
         let v = self
@@ -321,7 +324,8 @@ fn list(d: &Path) -> std::io::Result<Dir> {
     }
     Ok(Dir { files, dirs })
 }
-/// A menu or a part of a DVD: VIDEO_TS.VOB, VTS_01_1.VOB, and whatever else lies in VIDEO_TS. Not a film of its own.
+/// A menu or a part of a DVD: VIDEO_TS.VOB, VTS_01_1.VOB, and whatever else lies in VIDEO_TS. Not a
+/// film of its own.
 fn of_a_disc(p: &Path, stem: &str) -> bool {
     let part = stem.strip_prefix("vts_").is_some_and(
         |n| matches!(n.as_bytes(), [a, b, b'_', c] if [a, b, c].iter().all(|x| x.is_ascii_digit())),
@@ -526,7 +530,8 @@ fn art(i: &mut Item, files: &[PathBuf], prefix: Option<&str>, shared: bool) {
 const APART: [char; 4] = ['.', '-', '_', ' '];
 fn subtitles(video: &Path, files: &[PathBuf]) -> Vec<Subtitle> {
     let s = stem(video);
-    // Beside a list such as master.m3u8 every subtitle file belongs to the film: en.srt, Film.en.srt
+    // Beside a list such as master.m3u8 every subtitle file belongs to the film: en.srt,
+    // Film.en.srt
     let any = pack::is_list(video) && pack::plain_name(&s);
     files
         .iter()
@@ -787,7 +792,8 @@ struct Scan<'a> {
     problems: Vec<String>,
     stop: &'a dyn Fn() -> bool,
     store: &'a Store,
-    /// Files during which the server died before. `last`: also those are read where that has happened only once.
+    /// Files during which the server died before. `last`: also those are read where that has
+    /// happened only once.
     hard: Marks,
     last: bool,
     left: HashSet<PathBuf>,
@@ -796,7 +802,8 @@ struct Scan<'a> {
     /// What is known of the lists in the folder that is being looked at
     packs: HashMap<PathBuf, Probe>,
 }
-/// The state of a file. The number at the front goes up when more is read from a file, so that known films are read again.
+/// The state of a file. The number at the front goes up when more is read from a file, so that
+/// known films are read again.
 fn stamp(m: &fs::Metadata) -> String {
     format!("4:{}:{}", m.modified().map(to_ticks).unwrap_or(0), m.len())
 }
@@ -854,8 +861,9 @@ impl<'a> Scan<'a> {
                 .as_deref(),
         )
     }
-    /// Reads a file and notes which one first, see `guard`. None: it is left alone, or this program has made a mistake with it.
-    /// A file during which the server died once is read after all others, so that they are safe by then, whatever the reason was.
+    /// Reads a file and notes which one first, see `guard`. None: it is left alone, or this program
+    /// has made a mistake with it. A file during which the server died once is read after all
+    /// others, so that they are safe by then, whatever the reason was.
     fn careful<T>(&mut self, path: &Path, stamp: &str, read: impl FnOnce() -> T) -> Option<T> {
         let (key, stamp) = (
             path.display().to_string(),
@@ -919,7 +927,8 @@ impl<'a> Scan<'a> {
                 .careful(&l, &stamp, || pack::read(&l))
                 .unwrap_or_else(|| Err("it cannot be read".into()))
             {
-                // It stays in the library, without details. Which pieces are its own is not known then, so all that look like some are hidden.
+                // It stays in the library, without details. Which pieces are its own is not known
+                // then, so all that look like some are hidden.
                 Err(_) if self.left.contains(&l) => {
                     bad = true;
                     parts.extend(d.dirs.iter().filter(|x| pieces(x)).cloned());
@@ -927,7 +936,8 @@ impl<'a> Scan<'a> {
                 }
                 Ok(k) => {
                     let own = file(&l);
-                    // The first part of the path is enough: a piece in this folder, or the folder with the pieces
+                    // The first part of the path is enough: a piece in this folder, or the folder
+                    // with the pieces
                     parts.extend(
                         k.files
                             .iter()
@@ -947,7 +957,8 @@ impl<'a> Scan<'a> {
                 }
             }
         }
-        // What can be read comes first, HLS before DASH, and a list of versions before a single version
+        // What can be read comes first, HLS before DASH, and a list of versions before a single
+        // version
         good.retain(|g| !parts.contains(&g.0));
         good.sort_by_key(|g| (self.left.contains(&g.0), ext(&g.0) == "mpd", !g.1));
         let mut names = HashSet::new();
@@ -1231,7 +1242,8 @@ fn pieces(d: &Path) -> bool {
         .flatten()
         .any(|e| matches!(ext(&e.path()).as_str(), "ts" | "m4s") || pack::is_list(&e.path()))
 }
-/// Reads all folders. `stop` ends it early. A folder that cannot be read is reported, never treated as emptied.
+/// Reads all folders. `stop` ends it early. A folder that cannot be read is reported, never treated
+/// as emptied.
 /// `last`: see `Library::later`.
 pub fn scan(
     libs: &[LibraryConfig],
@@ -1478,7 +1490,8 @@ mod tests {
         for _ in 0..3 {
             assert!(last("1", &mut || reads += 1))
         }
-        // The server ends in the middle: twice, and not a third time. The note is what a dead program leaves behind.
+        // The server ends in the middle: twice, and not a third time. The note is what a dead
+        // program leaves behind.
         let dies = || {
             store.reading.begin(
                 &film.display().to_string(),

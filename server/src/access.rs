@@ -1,5 +1,6 @@
-//! Who may see which folders. Each request gets one library, made here for the person behind it, in which the films and series
-//! of other folders do not exist. So every address answers for them as it does for an id that nobody has.
+//! Who may see which folders. Each request gets one library, made here for the person behind it, in
+//! which the films and series of other folders do not exist. So every address answers for them as
+//! it does for an id that nobody has.
 use crate::{
     config::LibraryConfig,
     library::{Image, Library},
@@ -17,7 +18,8 @@ use std::{
     sync::{atomic::Ordering, Arc, Mutex},
 };
 
-/// The library as one person sees it. Pictures are fetched without a sign-in, so their tags say for whom they were given out.
+/// The library as one person sees it. Pictures are fetched without a sign-in, so their tags say for
+/// whom they were given out.
 #[derive(Clone)]
 pub struct Seen {
     library: Arc<Library>,
@@ -82,7 +84,8 @@ impl App {
             places: u.admin,
         }
     }
-    /// `who`: a user's id, or nothing for somebody who has not signed in. None: there is no such user (any more).
+    /// `who`: a user's id, or nothing for somebody who has not signed in. None: there is no such
+    /// user (any more).
     pub fn library_for(&self, who: &str) -> Option<Seen> {
         if !who.is_empty() {
             return self.store.user(who).map(|u| self.library_of(&u));
@@ -129,7 +132,8 @@ impl App {
         m.insert(who.into(), (base, folders.to_vec(), l.clone()));
         l
     }
-    /// Asked again and again while a film is being sent: whether this person may still have it, and is still signed in.
+    /// Asked again and again while a film is being sent: whether this person may still have it, and
+    /// is still signed in.
     /// `token`: empty when the door for media is open to all.
     pub fn still(self: &Arc<Self>, who: &str, token: &str, film: &str) -> crate::http::Still {
         let (app, who, token, film, mut seen) = (
@@ -152,8 +156,8 @@ impl App {
             true
         })
     }
-    /// Opens a file of the library, or nothing when it may not be sent. Looked at after it is open, so that nobody can put a link in its
-    /// place in between.
+    /// Opens a file of the library, or nothing when it may not be sent. Looked at after it is open,
+    /// so that nobody can put a link in its place in between.
     pub fn open(&self, p: &Path) -> Option<File> {
         // A file that is being replaced just now has no place for a moment
         for _ in 0..3 {
@@ -168,15 +172,17 @@ impl App {
     pub fn real(&self, p: &Path) -> Option<PathBuf> {
         platform::real(p).ok().filter(|r| self.may(p, r))
     }
-    /// Whether the file `real`, asked for as `p`, may be sent. Links are followed: people link films, and whole
-    /// drives. But a link out of the folders of this server counts only when it leads to a file of the same sort, a film to a film and
-    /// a picture to a picture. So whoever can write into one folder cannot use a link to read the rest of the computer.
+    /// Whether the file `real`, asked for as `p`, may be sent. Links are followed: people link
+    /// films, and whole drives. But a link out of the folders of this server counts only when it
+    /// leads to a file of the same sort, a film to a film and a picture to a picture. So whoever
+    /// can write into one folder cannot use a link to read the rest of the computer.
     fn may(&self, p: &Path, real: &Path) -> bool {
         // Pictures this server has fetched itself
         if p.starts_with(&self.store.pictures) {
             return true;
         }
-        // Taken out of the settings first: to look at a drive that does not answer must not hold up whoever changes them
+        // Taken out of the settings first: to look at a drive that does not answer must not hold up
+        // whoever changes them
         let libraries: Vec<_> = self
             .config()
             .libraries
@@ -192,7 +198,8 @@ impl App {
             || libraries
                 .iter()
                 .any(|l| platform::real(l).is_ok_and(|r| within(&r)));
-        // Some keep their films inside the folder of the server's own files. Those stay out of reach all the same.
+        // Some keep their films inside the folder of the server's own files. Those stay out of
+        // reach all the same.
         let fits = if own {
             inside && p.extension() == real.extension()
         } else {
@@ -206,7 +213,8 @@ impl App {
         }
         fits
     }
-    /// Forgets folders that are gone from the settings, so that one that comes later in the same place is a new one
+    /// Forgets folders that are gone from the settings, so that one that comes later in the same
+    /// place is a new one
     pub fn forget_folders(&self) {
         let known: Vec<_> = self.config().libraries.iter().map(folder_id).collect();
         self.store.keep_folders(&known);
@@ -226,7 +234,8 @@ impl App {
             }
         }
     }
-    /// What a request says about folders, in the names Jellyfin uses. None = all. `now`: what holds when it says nothing.
+    /// What a request says about folders, in the names Jellyfin uses. None = all. `now`: what holds
+    /// when it says nothing.
     pub fn folders_in(
         &self,
         p: &Value,

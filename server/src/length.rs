@@ -1,5 +1,6 @@
-//! How long an AVI, TS or M2TS film is: all that is read from such a file, because players do not say it and without it nothing counts as watched.
-//! A length that is too short marks a film as watched that was not, so wherever there is doubt there is none.
+//! How long an AVI, TS or M2TS film is: all that is read from such a file, because players do not
+//! say it and without it nothing counts as watched. A length that is too short marks a film as
+//! watched that was not, so wherever there is doubt there is none.
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
@@ -44,7 +45,8 @@ pub fn avi(f: &mut File) -> Option<f64> {
         return None;
     }
     let header = chunks(b.get(12..)?).find_map(|c| list(c, b"hdrl"))?;
-    // Time for one picture, and the pictures counted: in the main header, the video's own, and the one for large files
+    // Time for one picture, and the pictures counted: in the main header, the video's own, and the
+    // one for large files
     let (mut usual, mut main, mut each, mut count, mut all) = (0.0, 0, 0.0, 0, None);
     for c in chunks(header) {
         if c.0 == b"avih" {
@@ -69,7 +71,8 @@ pub fn avi(f: &mut File) -> Option<f64> {
             all = le(x.1, 0)
         }
     }
-    // A large file is made of several parts, and the counts above may be those of the first alone. The one for large files counts more.
+    // A large file is made of several parts, and the counts above may be those of the first alone.
+    // The one for large files counts more.
     if size > le(&b, 4)? + 8 + HEAD && all.is_none_or(|a| a <= main) {
         return None;
     }
@@ -82,7 +85,8 @@ pub fn avi(f: &mut File) -> Option<f64> {
     )
 }
 
-/// The clock that a packet of a transport stream may carry, in 90000ths of a second, and whose it is
+/// The clock that a packet of a transport stream may carry, in 90000ths of a second, and whose it
+/// is
 fn clock(p: &[u8]) -> Option<(u16, u64)> {
     let p = p.get(..12)?;
     if p[0] != 0x47 || p[1] & 0x80 != 0 || p[3] & 0x20 == 0 || p[4] < 7 || p[5] & 0x10 == 0 {
@@ -91,7 +95,8 @@ fn clock(p: &[u8]) -> Option<(u16, u64)> {
     let t = p[6..11].iter().fold(0u64, |a, x| a << 8 | *x as u64);
     Some((u16::from_be_bytes([p[1] & 0x1f, p[2]]), t >> 7))
 }
-/// Where the clocks are in a part of the file. Packets are 188 bytes long, on Blu-ray and camcorders 192, and a part may begin inside one.
+/// Where the clocks are in a part of the file. Packets are 188 bytes long, on Blu-ray and
+/// camcorders 192, and a part may begin inside one.
 fn clocks(b: &[u8], at: u64) -> impl Iterator<Item = (u64, u16, u64)> + '_ {
     let found = [188, 192].into_iter().find_map(|step| {
         Some((
@@ -119,7 +124,8 @@ pub fn ts(f: &mut File) -> Option<f64> {
     }
     seen.push(last);
     seen.dedup_by_key(|c| c.0);
-    // From look to look the clock goes on, with bytes a second near those of the whole film. Where not, it has jumped, as in recordings joined together.
+    // From look to look the clock goes on, with bytes a second near those of the whole film. Where
+    // not, it has jumped, as in recordings joined together.
     let (mut seconds, mut least, mut most) = (0.0, f64::MAX, 0.0f64);
     for w in seen.windows(2) {
         // The clock has 33 bits and starts again at 0

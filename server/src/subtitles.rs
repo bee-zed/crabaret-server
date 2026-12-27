@@ -26,7 +26,8 @@ const CP1252: [char; 32] = [
     '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
     '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
 ];
-/// UTF-16 says so with a mark at the start. Files that are neither that nor UTF-8 are nearly always Western European.
+/// UTF-16 says so with a mark at the start. Files that are neither that nor UTF-8 are nearly always
+/// Western European.
 fn decode(b: &[u8]) -> String {
     let wide = |b: &[u8], of: fn([u8; 2]) -> u16| {
         char::decode_utf16(b.chunks_exact(2).map(|c| of([c[0], c[1]])))

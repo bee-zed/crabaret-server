@@ -1,11 +1,14 @@
 //! Names. The product name people see lives here and nowhere else.
 pub const NAME: &str = "Crabaret";
-/// Apps made for Jellyfin compare this exact text before they will connect, so it is part of the protocol, not a label.
+/// Apps made for Jellyfin compare this exact text before they will connect, so it is part of the
+/// protocol, not a label.
 pub const PROTOCOL_PRODUCT: &str = "Jellyfin Server";
-/// What this server offers to apps, a whole number of its own and not the version. GET /Crabaret/Version tells it.
-/// Raise API by one when an app would notice: a new address or field that apps are meant to use, or another meaning of an old one. Not for repairs.
-/// Raise OLDEST_API only when apps made for an older number stop working with this server, to the oldest number that still works.
-/// 1: version 0.2.0, which had no such address. 2: this address, updates, folders per person, approval, Identify.
+/// What this server offers to apps, a whole number of its own and not the version. GET
+/// /Crabaret/Version tells it. Raise API by one when an app would notice: a new address or field
+/// that apps are meant to use, or another meaning of an old one. Not for repairs. Raise OLDEST_API
+/// only when apps made for an older number stop working with this server, to the oldest number that
+/// still works. 1: version 0.2.0, which had no such address. 2: this address, updates, folders per
+/// person, approval, Identify.
 pub const API: u32 = 2;
 pub const OLDEST_API: u32 = 1;
 pub fn platform() -> &'static str {

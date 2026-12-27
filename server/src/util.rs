@@ -46,7 +46,8 @@ pub fn dashed(id: &str) -> String {
 pub fn now() -> i64 {
     to_ticks(SystemTime::now())
 }
-/// For waits and what ends after a time: goes on evenly whatever happens to the clock of the device. Says nothing about the time of day.
+/// For waits and what ends after a time: goes on evenly whatever happens to the clock of the
+/// device. Says nothing about the time of day.
 pub fn tick() -> i64 {
     crate::platform::uptime() as i64 * (TICKS / 1000)
 }
@@ -122,7 +123,8 @@ pub fn sort_name(s: &str) -> String {
     }
     out
 }
-/// One line without anything that a reader or a program could take for more: names of films, addresses and devices come from outside
+/// One line without anything that a reader or a program could take for more: names of films,
+/// addresses and devices come from outside
 pub fn one_line(s: &str) -> String {
     let odd = |c: char| {
         c.is_control()
@@ -141,7 +143,8 @@ pub fn one_line(s: &str) -> String {
         .map(|c| if odd(c) { ' ' } else { c })
         .collect()
 }
-/// A seal that only this server can make. `text` begins with what it is for, so that a seal for one thing is worth nothing for another.
+/// A seal that only this server can make. `text` begins with what it is for, so that a seal for one
+/// thing is worth nothing for another.
 pub fn seal(key: &str, text: &str) -> String {
     let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
     ring::hmac::sign(&key, text.as_bytes()).as_ref()[..12]
@@ -153,7 +156,8 @@ pub fn seal(key: &str, text: &str) -> String {
 pub fn log(msg: impl std::fmt::Display) {
     eprintln!("{} {}", &iso(now())[..19], one_line(&msg.to_string()));
 }
-/// Tells the program that runs this one that there is something to ask for. Nothing else is ever written there, so no text from outside can pass for it.
+/// Tells the program that runs this one that there is something to ask for. Nothing else is ever
+/// written there, so no text from outside can pass for it.
 pub fn signal(what: &str) {
     println!("@{what}")
 }

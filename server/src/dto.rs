@@ -268,7 +268,8 @@ pub fn subtitle(t: &Track, mut v: Value) -> Value {
         .into();
     v
 }
-/// Leaves the names of files, and takes away where they are. Not the whole field: apps look at the name for its ending.
+/// Leaves the names of files, and takes away where they are. Not the whole field: apps look at the
+/// name for its ending.
 pub fn hide_places(v: &mut Value) {
     if let Some(p) = v.get_mut("Path") {
         if let Some(s) = p.as_str() {
@@ -281,7 +282,8 @@ pub fn hide_places(v: &mut Value) {
         }
     }
 }
-/// Tracks inside the file first, then subtitle files. Subtitles made of pictures cannot be sent, so only players that read them from the film itself get to see them.
+/// Tracks inside the file first, then subtitle files. Subtitles made of pictures cannot be sent, so
+/// only players that read them from the film itself get to see them.
 pub fn streams(i: &Item) -> Vec<Value> {
     let mut v: Vec<_> = i
         .probe

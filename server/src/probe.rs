@@ -1,4 +1,5 @@
-//! Reads what a player needs to know from the header of an MP4 or MKV file, and the length of some others. No FFmpeg.
+//! Reads what a player needs to know from the header of an MP4 or MKV file, and the length of some
+//! others. No FFmpeg.
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -118,7 +119,8 @@ fn lang(s: &str) -> Option<String> {
 }
 
 // ---- MP4 ----
-// Files are written by strangers, so what one may ask for is limited: far above any real film, and little enough for a phone.
+// Files are written by strangers, so what one may ask for is limited: far above any real film, and
+// little enough for a phone.
 const MOOV: u64 = 64 << 20;
 const HEADERS: u64 = 16 << 20;
 const TRACKS: usize = 200;
@@ -182,7 +184,8 @@ pub fn moov(f: &mut File) -> Option<Vec<u8>> {
     }
     None
 }
-/// time scale, length, where the fields after them start. Version 0 has 32-bit times, version 1 has 64-bit ones.
+/// time scale, length, where the fields after them start. Version 0 has 32-bit times, version 1 has
+/// 64-bit ones.
 pub fn timing(b: &[u8]) -> Option<(u64, u64, usize)> {
     if *b.first()? == 1 {
         Some((be(b.get(20..24)?), be(b.get(24..32)?), 32))
@@ -547,7 +550,8 @@ fn mkv(f: &mut File) -> Option<Probe> {
     tracks.then_some(p)
 }
 const CHAPTERS: u32 = 0x1043_A770;
-/// One of the lists a file may hold: the one it marks as the usual one, or else the first. Hidden chapters stay hidden.
+/// One of the lists a file may hold: the one it marks as the usual one, or else the first. Hidden
+/// chapters stay hidden.
 fn mkv_chapters(b: &[u8]) -> Vec<Chapter> {
     let on = |e: &[(u32, &[u8])], id| e.iter().any(|x| x.0 == id && be(x.1) == 1);
     let all: Vec<_> = ebml(b)

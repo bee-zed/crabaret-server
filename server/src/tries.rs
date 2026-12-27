@@ -1,16 +1,19 @@
-//! Slows down whoever guesses passwords, without shutting out the person whose password it is. Counted before the password is
-//! looked at, so that many guesses at the same moment gain nothing, and by the name as it was typed, so that the answer does not
-//! tell whether there is such a user. Kept in memory only.
+//! Slows down whoever guesses passwords, without shutting out the person whose password it is.
+//! Counted before the password is looked at, so that many guesses at the same moment gain nothing,
+//! and by the name as it was typed, so that the answer does not tell whether there is such a user.
+//! Kept in memory only.
 use crate::{joining::place, util::*};
 use md5::{Digest, Md5};
 use std::{collections::HashMap, net::IpAddr, sync::Mutex};
 
 const MINUTE: i64 = 60 * TICKS;
-/// Mistakes for one name from one address before there is a wait, which then doubles up to the longest
+/// Mistakes for one name from one address before there is a wait, which then doubles up to the
+/// longest
 const FREE: f64 = 5.0;
 const WAIT: i64 = 5 * TICKS;
 const LONGEST: i64 = 15 * MINUTE;
-/// Mistakes from one address with any names, and for one name from any address. One a minute is forgotten.
+/// Mistakes from one address with any names, and for one name from any address. One a minute is
+/// forgotten.
 const PLACE: f64 = 30.0;
 const NAME: f64 = 50.0;
 /// While somebody tries one name from many addresses, each address gets one try, then this wait
@@ -55,7 +58,8 @@ impl Try {
         }
     }
 }
-/// What is known. A time that is still to come would make a wait longer than it was meant to be, so it counts as now.
+/// What is known. A time that is still to come would make a wait longer than it was meant to be, so
+/// it counts as now.
 fn of(m: &mut HashMap<Key, Row>, k: &Key, t: i64) -> Row {
     let Some(r) = m.get_mut(k) else {
         return Row::default();
@@ -72,7 +76,8 @@ fn held(m: &mut HashMap<Key, Row>, x: &Try, t: i64) -> Option<i64> {
     (wait > 0).then(|| wait / TICKS + 1)
 }
 impl Tries {
-    /// `device`: one that this person has signed in with before. It has a count of its own, so nobody else can use it up.
+    /// `device`: one that this person has signed in with before. It has a count of its own, so
+    /// nobody else can use it up.
     /// Err: how many seconds to wait.
     pub fn begin(
         &self,

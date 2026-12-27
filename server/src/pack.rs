@@ -1,5 +1,6 @@
-//! Films that are already cut into pieces: HLS (.m3u8) and DASH (.mpd). They are sent as they are, nothing is converted.
-//! For DASH the matching HLS lists are written from the DASH one, because every app made for Jellyfin plays HLS.
+//! Films that are already cut into pieces: HLS (.m3u8) and DASH (.mpd). They are sent as they are,
+//! nothing is converted. For DASH the matching HLS lists are written from the DASH one, because
+//! every app made for Jellyfin plays HLS.
 use crate::probe::{Probe, Track};
 use quick_xml::{events::Event, Reader};
 use std::{
@@ -23,7 +24,8 @@ pub struct Pack {
     pub lists: HashMap<String, String>,
 }
 type Res<T> = Result<T, String>;
-/// Lists are written by strangers. A film of four hours in twenty versions has some 100,000 pieces; more than this no film has.
+/// Lists are written by strangers. A film of four hours in twenty versions has some 100,000 pieces;
+/// more than this no film has.
 const MOST: usize = 200_000;
 const NAMES: usize = 16 << 20;
 const VERSIONS: usize = 500;
@@ -111,7 +113,8 @@ fn text(p: &Path) -> Res<String> {
         None => t,
     })
 }
-/// Joins an address in a list to the folder of that list. None: it is elsewhere, or tries to leave the folder.
+/// Joins an address in a list to the folder of that list. None: it is elsewhere, or tries to leave
+/// the folder.
 fn join(base: &str, uri: &str) -> Option<String> {
     let u = uri.split(['?', '#']).next()?;
     if u.is_empty() || u.starts_with('/') || u.contains("://") || u.starts_with("data:") {
@@ -424,7 +427,8 @@ pub fn closed(t: String) -> String {
 
 // ---- DASH
 
-/// What is looked at in such a list. Everything else is passed over, so that a long list takes little memory.
+/// What is looked at in such a list. Everything else is passed over, so that a long list takes
+/// little memory.
 const NODES: &[&str] = &[
     "MPD",
     "Period",
@@ -822,7 +826,8 @@ fn cut(dir: &Path, base: &str, levels: [&El; 3], total: f64) -> Res<Cut> {
     })
 }
 type Index = (u64, Vec<(u64, f64)>);
-/// Reads the index of an MP4 file: where it begins, where the first piece begins, and size and length of each piece
+/// Reads the index of an MP4 file: where it begins, where the first piece begins, and size and
+/// length of each piece
 fn sidx(p: &Path, at: Option<u64>) -> Res<(u64, Index)> {
     let mut f = fs::File::open(p).map_err(|_| {
         format!(

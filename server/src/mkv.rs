@@ -1,4 +1,5 @@
-//! Walks through the blocks of an MKV or WebM file. Only block headers are read; the pictures and sound are stepped over.
+//! Walks through the blocks of an MKV or WebM file. Only block headers are read; the pictures and
+//! sound are stepped over.
 use crate::{
     platform::FileExt,
     probe::{be, ebml, vint},
@@ -9,8 +10,9 @@ use std::io;
 use std::path::Path;
 
 const CLUSTER: u32 = 0x1F43_B675;
-/// Read at once when jumping by the index, and when going through the whole film. Measured on an old phone (Galaxy A20, 2.4 GB):
-/// small steps took 39 s and reading without looking ahead 60 s, but large steps 18 s, which is as fast as its storage goes.
+/// Read at once when jumping by the index, and when going through the whole film. Measured on an
+/// old phone (Galaxy A20, 2.4 GB): small steps took 39 s and reading without looking ahead 60 s,
+/// but large steps 18 s, which is as fast as its storage goes.
 const JUMPS: usize = 4096;
 const STEPS: usize = 1 << 20;
 
@@ -223,7 +225,8 @@ impl Mkv {
         }
         Some(found)
     }
-    /// Every block of the wanted tracks, in the order of the file. False when the file ends too early.
+    /// Every block of the wanted tracks, in the order of the file. False when the file ends too
+    /// early.
     pub fn walk(&mut self, want: &dyn Fn(u64) -> bool, out: &mut dyn FnMut(Block)) -> bool {
         let (mut pos, mut time) = (self.first, 0i64);
         if pos == 0 {
@@ -234,7 +237,8 @@ impl Mkv {
             let Some((id, size, at)) = self.head(pos) else {
                 return false;
             };
-            // Clusters are entered, not stepped over, so it does not matter whether their length is stated
+            // Clusters are entered, not stepped over, so it does not matter whether their length is
+            // stated
             if id == CLUSTER {
                 pos = at;
                 continue;
@@ -256,7 +260,8 @@ impl Mkv {
         }
         true
     }
-    /// The same through the file's own index, which reads far less. False when the index does not cover every wanted track.
+    /// The same through the file's own index, which reads far less. False when the index does not
+    /// cover every wanted track.
     pub fn indexed(&mut self, wanted: &[u64], out: &mut dyn FnMut(Block)) -> bool {
         let mut points = vec![];
         for (_, c) in ebml(&self.cues).into_iter().filter(|x| x.0 == 0xBB) {
@@ -288,7 +293,8 @@ impl Mkv {
             let (Some(mut pos), mut until) = (u64::checked_add(start, inside), None) else {
                 return false;
             };
-            // Some programs list only one of several lines that start together, so the blocks right after it are looked at too
+            // Some programs list only one of several lines that start together, so the blocks right
+            // after it are looked at too
             while pos < end {
                 // An index that leads to the same places over and over would never end
                 steps += 1;
@@ -311,7 +317,8 @@ impl Mkv {
                     match until {
                         None if b.track != track => return false,
                         None => until = Some(b.at + 1_000_000),
-                        // Pictures are not stored in the order they are shown, so only the other tracks tell the time
+                        // Pictures are not stored in the order they are shown, so only the other
+                        // tracks tell the time
                         Some(u)
                             if b.at > u
                                 && self

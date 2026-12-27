@@ -1,6 +1,7 @@
-//! Converting a film while somebody watches it, for players that cannot play it as it is. The phone app does the converting
-//! (see docs/modules.md, "live"); this side promises the whole film as a row of pieces of equal length, and asks for them as the
-//! player does. One viewer at a time: an old phone's chip has no room for more.
+//! Converting a film while somebody watches it, for players that cannot play it as it is. The phone
+//! app does the converting (see docs/modules.md, "live"); this side promises the whole film as a
+//! row of pieces of equal length, and asks for them as the player does. One viewer at a time: an
+//! old phone's chip has no room for more.
 use crate::{library::*, prepare, util::*, App};
 use serde_json::{json, Value};
 use std::{
@@ -12,14 +13,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Pieces made beyond the one the player asked for last. Players ask about 30 seconds ahead of what is shown.
+/// Pieces made beyond the one the player asked for last. Players ask about 30 seconds ahead of what
+/// is shown.
 const AHEAD: usize = 8;
 /// Kept on the device, about ten minutes. What was watched longest ago goes first.
 const KEEP: usize = 200;
 const SPARE: u64 = 400 << 20;
 /// Players give up after ten seconds without an answer
 const PATIENCE: Duration = Duration::from_millis(9_000);
-/// Without a request for this long the viewer has gone, unless their app still says that the film is open
+/// Without a request for this long the viewer has gone, unless their app still says that the film
+/// is open
 const GONE: Duration = Duration::from_secs(75);
 static RUN: AtomicU64 = AtomicU64::new(1);
 const LOST: Duration = Duration::from_secs(30);
@@ -56,7 +59,8 @@ fn ring() {
     signal("live")
 }
 
-/// Pictures a second, as exact as the usual film speeds are. Pieces hold whole pictures, so that key pictures fall on their edges.
+/// Pictures a second, as exact as the usual film speeds are. Pieces hold whole pictures, so that
+/// key pictures fall on their edges.
 fn piece_length(fps: f64) -> f64 {
     let whole = fps.round().max(1.0);
     let fps = if fps <= 0.0 {
@@ -100,7 +104,8 @@ impl Live {
             let head = (self.from..self.count)
                 .find(|k| !self.has(kind, *k))
                 .unwrap_or(self.count);
-            // It is coming. The other kind may ask for the piece before the first one: that is a new beginning too.
+            // It is coming. The other kind may ask for the piece before the first one: that is a
+            // new beginning too.
             if !(self.busy && self.from <= n && n <= head + 3) {
                 self.begin(n, until);
                 return;
@@ -192,7 +197,8 @@ impl Live {
     }
 }
 
-/// Whether films can be converted now: something that has the chip must run this program, and the owner must allow it
+/// Whether films can be converted now: something that has the chip must run this program, and the
+/// owner must allow it
 pub fn able(app: &App) -> bool {
     app.control.is_some() && app.config().convert_live
 }
@@ -232,7 +238,8 @@ pub enum No {
 fn with_sound(film: &str, n: usize) -> String {
     format!("{film} {n}")
 }
-/// Takes the place for this film. `most`: bits a second the viewer's connection manages. `at`: where the film starts, in ticks.
+/// Takes the place for this film. `most`: bits a second the viewer's connection manages. `at`:
+/// where the film starts, in ticks.
 pub fn open(
     app: &Arc<App>,
     i: &Item,
@@ -454,7 +461,8 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                     }) else {
                         return Answer::Missing;
                     };
-                    // Asked once. Later only if the run has ended, so that an old request never pulls the converter back.
+                    // Asked once. Later only if the run has ended, so that an old request never
+                    // pulls the converter back.
                     if first || !l.busy {
                         l.want(k, n)
                     }
@@ -508,7 +516,8 @@ pub fn ended(app: &App, run: u64, b: &Value) {
         prepare::seen(b)
     ));
     l.wrong = Some(e.into());
-    // Not offered again until the next start, so that the viewer gets a clear answer instead of a film that never begins
+    // Not offered again until the next start, so that the viewer gets a clear answer instead of a
+    // film that never begins
     if b["final"] == true {
         let key = l.job["audio"]["index"]
             .as_u64()

@@ -1,5 +1,6 @@
-//! Looks once a day whether there is a newer version, if that is on. It asks for one file of the project on GitHub and sends nothing
-//! about this server. Nothing is ever installed from here: people get told, and the phone app installs when somebody presses the button.
+//! Looks once a day whether there is a newer version, if that is on. It asks for one file of the
+//! project on GitHub and sends nothing about this server. Nothing is ever installed from here:
+//! people get told, and the phone app installs when somebody presses the button.
 use crate::{platform, util::*, App};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};

@@ -89,8 +89,9 @@ pub fn kill(process: u32) {
     }
 }
 
-/// What the media server encrypts saved keys with. Windows itself locks it, so that only this person on this computer can read it.
-/// A copy of the folder on another computer gets a new one, and the key for posters has to be entered again there.
+/// What the media server encrypts saved keys with. Windows itself locks it, so that only this
+/// person on this computer can read it. A copy of the folder on another computer gets a new one,
+/// and the key for posters has to be entered again there.
 pub fn secret(data: &Path, random: fn() -> [u8; 32]) -> Option<[u8; 32]> {
     let f = data.join("secret");
     if let Some(s) = fs::read(&f)
@@ -170,7 +171,8 @@ pub fn tell(text: &str) {
         );
     }
 }
-/// The window of the first start. Its title is the folder with the settings, so that two copies are told apart.
+/// The window of the first start. Its title is the folder with the settings, so that two copies are
+/// told apart.
 fn window(data: &Path) -> Option<HWND> {
     let t = wide(data);
     let h = unsafe { FindWindowW(CLASS, t.as_ptr()) };

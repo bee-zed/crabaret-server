@@ -31,7 +31,8 @@ fn condition(c: &Value, i: &Item, v: Option<&Track>, a: Option<&Track>) -> bool 
         "AudioChannels" => a.and_then(|a| num(a.channels)),
         "AudioSampleRate" => a.and_then(|a| num(a.rate)),
         "AudioProfile" => a.and_then(|a| a.profile.clone()),
-        // Most browsers can only play the first audio track. Playing another language than the chosen one would be worse than an error.
+        // Most browsers can only play the first audio track. Playing another language than the
+        // chosen one would be worse than an error.
         "IsSecondaryAudio" => a.map(|a| {
             i.probe
                 .tracks
@@ -117,7 +118,8 @@ pub fn can_play(i: &Item, profile: &Value, audio: Option<i64>) -> bool {
                 || all("Conditions")
         })
 }
-/// Whether nothing but its place keeps this sound from being played: as the only sound of the film it would be
+/// Whether nothing but its place keeps this sound from being played: as the only sound of the film
+/// it would be
 pub fn only_its_place(i: &Item, profile: &Value, n: usize) -> bool {
     let Some(t) = i.probe.tracks.get(n).filter(|t| t.kind == "Audio") else {
         return false;
@@ -139,8 +141,9 @@ pub fn name_of(t: &Track) -> String {
         format!("{c} video")
     }
 }
-/// Which part of the film the player cannot manage, in words: each track is tried alone, in every kind of file the player knows.
-/// None when no single part is to blame, or when the player said it could and then did not.
+/// Which part of the film the player cannot manage, in words: each track is tried alone, in every
+/// kind of file the player knows. None when no single part is to blame, or when the player said it
+/// could and then did not.
 pub fn in_the_way(i: &Item, profile: &Value, sound: Option<usize>) -> Option<String> {
     let direct: Vec<_> = profile["DirectPlayProfiles"]
         .as_array()?

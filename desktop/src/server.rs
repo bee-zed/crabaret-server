@@ -1,4 +1,5 @@
-//! Runs the media server as a child: starts it, watches it, starts it again when it asks for that, and stops it.
+//! Runs the media server as a child: starts it, watches it, starts it again when it asks for that,
+//! and stops it.
 use crate::{system, Places, Running};
 use std::{
     fs,
@@ -46,7 +47,8 @@ pub fn answers(port: u16) -> bool {
     };
     ask().unwrap_or(false)
 }
-/// Where other devices at home reach this computer. Nothing is sent: the system only says which of its addresses it would use.
+/// Where other devices at home reach this computer. Nothing is sent: the system only says which of
+/// its addresses it would use.
 pub fn elsewhere(port: u16) -> String {
     let own = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
         .and_then(|s| {
@@ -78,7 +80,8 @@ fn port(data: &Path) -> u16 {
 fn used(data: &Path) -> bool {
     data.join("config.json").exists() || data.join("server.db").exists()
 }
-/// At the very first start another program may have the usual port. Then the next free one is taken and written down.
+/// At the very first start another program may have the usual port. Then the next free one is taken
+/// and written down.
 fn first_port(data: &Path) -> std::io::Result<()> {
     let f = data.join("config.json");
     if used(data) || free(PORT) {
@@ -110,7 +113,8 @@ impl Server {
             key: hex(&random()),
         }
     }
-    /// The media server ends by itself when its input closes, after writing down where everybody was
+    /// The media server ends by itself when its input closes, after writing down where everybody
+    /// was
     pub fn stop(self: &Arc<Self>) {
         let mut l = self.line.lock().unwrap();
         self.stopping.store(true, Ordering::SeqCst);
@@ -170,7 +174,8 @@ impl Server {
         });
         Ok(child)
     }
-    /// Runs until it is stopped or cannot go on. `ready` is called each time the server answers, with its address.
+    /// Runs until it is stopped or cannot go on. `ready` is called each time the server answers,
+    /// with its address.
     pub fn run(&self, p: &Places, loud: bool, ready: &dyn Fn(&Running)) -> Result<(), String> {
         first_port(&p.data).map_err(|e| format!("The settings cannot be saved: {e}"))?;
         let (mut worked, mut failed) = (false, 0);

@@ -1,6 +1,8 @@
-//! Which file is being read just now, so that a file that brings the server down (no memory left, for example) can be left alone the
-//! next time. The note goes away as soon as the file is read. It is written into a small file without waiting for the disk: the system
-//! keeps it when this program dies, and only that matters. When the whole device goes off, nobody can tell what the reason was.
+//! Which file is being read just now, so that a file that brings the server down (no memory left,
+//! for example) can be left alone the next time. The note goes away as soon as the file is read. It
+//! is written into a small file without waiting for the disk: the system keeps it when this program
+//! dies, and only that matters. When the whole device goes off, nobody can tell what the reason
+//! was.
 use crate::{platform, util::*};
 use std::{
     collections::HashMap,
@@ -20,7 +22,8 @@ const REST: i64 = 7 * 24 * 3600 * TICKS;
 
 /// Path -> for which state of the file, how often, and when last
 pub type Marks = HashMap<String, (String, u32, i64)>;
-/// Since when the device is on: a name for this start, where the system has one, and the seconds since
+/// Since when the device is on: a name for this start, where the system has one, and the seconds
+/// since
 type Start = (String, u64);
 
 enum Note {
@@ -55,7 +58,8 @@ impl Reading {
                 *n = Note::Open(f)
             }
         }
-        // One write, so that the note is there as a whole or not at all. What is left of a longer one comes after the end of the line.
+        // One write, so that the note is there as a whole or not at all. What is left of a longer
+        // one comes after the end of the line.
         if let Note::Open(f) = &mut *n {
             let _ = f.rewind().and_then(|_| f.write_all(text.as_bytes()));
         }
@@ -92,7 +96,8 @@ impl Reading {
     /// The marks as they hold for the next scan. Also: the files that are left alone from now on.
     pub fn marks(&self, mut m: Marks, t: i64) -> (Marks, Vec<String>) {
         let again = self.again.swap(false, Ordering::SeqCst);
-        // One try is enough to find out that nothing has changed. A time that is still to come is from a clock that was wrong.
+        // One try is enough to find out that nothing has changed. A time that is still to come is
+        // from a clock that was wrong.
         for h in m
             .values_mut()
             .filter(|h| again || t - h.2 > REST || h.2 > t)

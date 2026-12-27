@@ -1,5 +1,6 @@
-//! How people get an account without anybody signed in: the first administrator from another device, and open sign-up.
-//! Both are off until the owner turns them on, and every rule is kept here, whatever an app shows.
+//! How people get an account without anybody signed in: the first administrator from another
+//! device, and open sign-up. Both are off until the owner turns them on, and every rule is kept
+//! here, whatever an app shows.
 use crate::{
     store::{Store, User},
     util::*,
@@ -135,7 +136,8 @@ impl<'a> Door<'a> {
             _ => Ok(()),
         }
     }
-    /// The switch and the administrator come first: a closed door says nothing about which usernames are taken
+    /// The switch and the administrator come first: a closed door says nothing about which
+    /// usernames are taken
     pub fn join(&self, what: What, f: &Form) -> Result<User, No> {
         self.may(what)?;
         if !self.limits.try_once(self.from, self.now) {
@@ -174,9 +176,10 @@ impl<'a> Door<'a> {
         made.map_err(No::Wrong)?.ok_or(No::Refused(FULL))
     }
 }
-/// On a computer: the program that shows the server there opens the browser with a key that is new at each start. The browser keeps it
-/// as a cookie, and may then create the first administrator. To come from this computer is not enough by itself: every website open in
-/// its browser does, and so does everything that a proxy on it passes on.
+/// On a computer: the program that shows the server there opens the browser with a key that is new
+/// at each start. The browser keeps it as a cookie, and may then create the first administrator. To
+/// come from this computer is not enough by itself: every website open in its browser does, and so
+/// does everything that a proxy on it passes on.
 const COOKIE: &str = "crabaret-set-up";
 fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |x, (a, b)| x | (a ^ b)) == 0
