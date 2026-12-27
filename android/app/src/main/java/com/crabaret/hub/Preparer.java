@@ -12,6 +12,7 @@ import org.json.*;
 final class Preparer implements Runnable {
     /** Tenths of a degree. Converting stops this far below the heat limit, at which the servers themselves are paused, and goes on a little lower still. */
     private static final int EARLIER = 50, COOLER = 30;
+    private int lastLimit;
     private final Context c;
     private final Hub hub;
     private final Object bell = new Object();
@@ -41,6 +42,8 @@ final class Preparer implements Runnable {
         int heat = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0);
         // Without a heat limit the owner does not trust this reading, and only the phone's own warning counts
         int limit = hub.heatLimit() * 10;
+        // A new limit counts as it is, also while waiting under the old one
+        if (limit != lastLimit) { cooling = false; lastLimit = limit; }
         cooling = limit > 0 && heat >= limit - EARLIER - (cooling ? COOLER : 0) || Build.VERSION.SDK_INT >= 29 && c.getSystemService(PowerManager.class).getCurrentThermalStatus() >= PowerManager.THERMAL_STATUS_MODERATE;
         return cooling ? "Letting the phone cool down" : "";
     }
