@@ -1,13 +1,95 @@
 //! For administrators: this server's settings, updates, and finding the right title by hand.
+use super::signed::Signed;
 use super::work::work;
-use super::Ctx;
+use super::{Ctx, Out};
 use crate::http::{done, empty, missing, ok, reply};
 use crate::library::Kind;
+use crate::prepare;
+use crate::util::norm_id;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::sync::Semaphore;
+
+// Handlers: each answers one line of the route table in api.rs
+
+/// Which sites a film or series can be looked up on
+pub(super) fn id_sites(r: &Signed, id: &str) -> Out {
+    r.admin()?;
+    let i = norm_id(id)
+        .and_then(|i| r.l.get(&i))
+        .ok_or_else(|| Some(missing()))?;
+    let kind = match i.kind {
+        Kind::Movie => "Movie",
+        Kind::Series => "Series",
+        _ => return Ok(ok(json!([]))),
+    };
+    Ok(ok(json!([
+        { "Name": "TheMovieDb", "Key": "Tmdb", "Type": kind },
+        { "Name": "IMDb", "Key": "Imdb", "Type": kind },
+    ])))
+}
+
+/// What the folder itself says about an item, which nothing found online replaces
+pub(super) fn own_fields(r: &Signed, id: &str) -> Out {
+    r.admin()?;
+    let i = norm_id(id)
+        .and_then(|i| r.l.get(&i))
+        .ok_or_else(|| Some(missing()))?;
+    let below = r.l.descendants(&i.id).iter().any(|x| !x.own.is_empty());
+    Ok(ok(json!({ "Fields": i.own, "Below": below })))
+}
+
+/// This server's own settings, or the folders that can be chosen
+pub(super) async fn settings(r: &Signed<'_>, what: &str) -> Out {
+    r.admin()?;
+    let (a, what, path) = (
+        r.c.app.clone(),
+        what.to_string(),
+        r.c.q.get("path").unwrap_or("").to_string(),
+    );
+    let asked = tokio::task::spawn_blocking(move || {
+        if what == "settings" {
+            Ok(crate::settings::show(&a))
+        } else {
+            crate::settings::folders(&a, &path)
+        }
+    });
+    Ok(answer(asked.await))
+}
+
+pub(super) async fn change_settings(r: &Signed<'_>) -> Out {
+    r.admin()?;
+    let (a, b) = (r.c.app.clone(), r.c.body.clone());
+    let changed = tokio::task::spawn_blocking(move || crate::settings::change(&a, &b));
+    Ok(answer(changed.await))
+}
+
+pub(super) fn update(r: &Signed) -> Out {
+    r.admin()?;
+    Ok(ok(crate::update::show(r.c.app, None)))
+}
+
+pub(super) async fn check_update(r: &Signed<'_>) -> Out {
+    r.admin()?;
+    let a = r.c.app.clone();
+    let checked = tokio::task::spawn_blocking(move || crate::update::check_by_hand(&a));
+    Ok(answer(checked.await))
+}
+
+/// Removes the smaller versions that were made of films
+pub(super) async fn delete_prepared(r: &Signed<'_>) -> Out {
+    r.admin()?;
+    // Otherwise the phone would begin again at once
+    let a = r.c.app.clone();
+    let cleared = tokio::task::spawn_blocking(move || {
+        crate::settings::change(&a, &json!({ "prepare": false }))?;
+        prepare::clear(&a.dir)?;
+        Ok(json!({}))
+    });
+    Ok(answer(cleared.await))
+}
 
 pub(super) fn sorry(s: StatusCode, t: impl Into<String>) -> Response {
     reply(s, "text/plain", t.into())

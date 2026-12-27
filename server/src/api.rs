@@ -631,35 +631,14 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("GET", ["library", "mediafolders"]) => system::media_folders(&r)?,
         ("POST", ["library", "refresh"]) => system::scan(&r)?,
         // finding the right title by hand
-        ("GET", ["items", id, "externalidinfos"]) => {
-            admin()?;
-            let i = norm_id(id)
-                .and_then(|i| l.get(&i))
-                .ok_or_else(|| Some(missing()))?;
-            let kind = match i.kind {
-                Kind::Movie => "Movie",
-                Kind::Series => "Series",
-                _ => return Ok(ok(json!([]))),
-            };
-            ok(
-                json!([{ "Name": "TheMovieDb", "Key": "Tmdb", "Type": kind }, { "Name": "IMDb", "Key": "Imdb", "Type": kind }]),
-            )
-        }
-        ("GET", ["crabaret", "own", id]) => {
-            admin()?;
-            let i = norm_id(id)
-                .and_then(|i| l.get(&i))
-                .ok_or_else(|| Some(missing()))?;
-            ok(
-                json!({ "Fields": i.own, "Below": l.descendants(&i.id).iter().any(|x| !x.own.is_empty()) }),
-            )
-        }
+        ("GET", ["items", id, "externalidinfos"]) => admin::id_sites(&r, id)?,
+        ("GET", ["crabaret", "own", id]) => admin::own_fields(&r, id)?,
         ("POST", ["items", "remotesearch", kind]) => {
-            admin()?;
+            r.admin()?;
             identify(c, kind).await
         }
         ("POST", ["items", "remotesearch", "apply", id]) => {
-            admin()?;
+            r.admin()?;
             apply(c, &norm_id(id).unwrap_or_default()).await
         }
         ("POST", ["items", _, "refresh"]) => system::scan(&r)?,
@@ -670,51 +649,11 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("DELETE", ["devices"]) => system::remove_device(&r)?,
         ("POST", ["system", "restart"]) => system::restart(&r)?,
         // this server's own settings
-        ("GET", ["crabaret", what @ ("settings" | "folders")]) => {
-            admin()?;
-            let (a, what, path) = (
-                app.clone(),
-                what.to_string(),
-                q.get("path").unwrap_or("").to_string(),
-            );
-            answer(
-                tokio::task::spawn_blocking(move || {
-                    if what == "settings" {
-                        Ok(crate::settings::show(&a))
-                    } else {
-                        crate::settings::folders(&a, &path)
-                    }
-                })
-                .await,
-            )
-        }
-        ("POST", ["crabaret", "settings"]) => {
-            admin()?;
-            let (a, b) = (app.clone(), c.body.clone());
-            answer(tokio::task::spawn_blocking(move || crate::settings::change(&a, &b)).await)
-        }
-        ("GET", ["crabaret", "update"]) => {
-            admin()?;
-            ok(crate::update::show(app, None))
-        }
-        ("POST", ["crabaret", "update"]) => {
-            admin()?;
-            let a = app.clone();
-            answer(tokio::task::spawn_blocking(move || crate::update::check_by_hand(&a)).await)
-        }
-        ("DELETE", ["crabaret", "prepared"]) => {
-            admin()?;
-            // Otherwise the phone would begin again at once
-            let a = app.clone();
-            answer(
-                tokio::task::spawn_blocking(move || {
-                    crate::settings::change(&a, &json!({ "prepare": false }))?;
-                    prepare::clear(&a.dir)?;
-                    Ok(json!({}))
-                })
-                .await,
-            )
-        }
+        ("GET", ["crabaret", what @ ("settings" | "folders")]) => admin::settings(&r, what).await?,
+        ("POST", ["crabaret", "settings"]) => admin::change_settings(&r).await?,
+        ("GET", ["crabaret", "update"]) => admin::update(&r)?,
+        ("POST", ["crabaret", "update"]) => admin::check_update(&r).await?,
+        ("DELETE", ["crabaret", "prepared"]) => admin::delete_prepared(&r).await?,
         ("GET", ["localization", "cultures"]) => system::cultures()?,
         ("GET", ["localization", "options"]) => {
             ok(json!([{ "Name": "English", "Value": "en-US" }]))
