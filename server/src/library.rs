@@ -4,6 +4,7 @@ use crate::{
     config::LibraryConfig,
     disc,
     guard::{Marks, TWICE},
+    numbers::{self, Found},
     pack,
     probe::{self, Probe},
     skipped::skipped,
@@ -155,6 +156,14 @@ impl Item {
             &self.view
         }
     }
+    /// The day of an episode without a number, as of a daily show
+    fn day(&self) -> Option<i64> {
+        self.premiere.filter(|_| self.index.is_none())
+    }
+    /// What puts such episodes in the order of their days. One without a day comes last.
+    pub fn day_order(&self) -> i64 {
+        self.day().unwrap_or(i64::MAX)
+    }
     pub fn ticks(&self) -> i64 {
         (self.probe.seconds * TICKS as f64) as i64
     }
@@ -249,6 +258,7 @@ impl Library {
             (
                 e.parent_index.unwrap_or(i64::MAX).wrapping_sub(1) as u64,
                 e.index,
+                e.day_order(),
             )
         });
         v
@@ -427,6 +437,28 @@ pub fn title_year(s: &str) -> (String, Option<i64>) {
         if t.is_empty() { s.trim().into() } else { t },
         found.map(|x| x.1),
     )
+}
+/// Which episode this is. `st` is the file's name without its ending, `told_by` its path in the
+/// library, and `around` the folder it lies in, if that is not the series' own folder.
+fn which_episode(st: &str, told_by: &str, around: Option<&str>) -> Option<Found> {
+    let plain = |(season, episode, end)| Found::Number {
+        season: Some(season),
+        episode,
+        end,
+    };
+    // A download such as "Show.S01E02.720p/abc.mkv" says it in the folder's name alone
+    episode_numbers(st)
+        .map(plain)
+        .or_else(|| numbers::read(told_by))
+        .or_else(|| around.and_then(episode_numbers).map(plain))
+}
+/// "/Show/Season 1/01.mkv": the path from the folder that holds the series folder `root`, and
+/// `ending` after it. What lies above the library says nothing about an episode.
+fn in_library(p: &Path, root: &Path, ending: &str) -> String {
+    let above = root.parent().unwrap_or(root);
+    let parts: Vec<_> = p.strip_prefix(above).unwrap_or(p).iter().collect();
+    let parts: Vec<_> = parts.iter().map(|x| x.to_string_lossy()).collect();
+    format!("/{}{ending}", parts.join("/"))
 }
 /// Season, first episode, last episode: S01E02, s1e2-e3, 1x02
 pub fn episode_numbers(s: &str) -> Option<(i64, i64, Option<i64>)> {
@@ -843,6 +875,19 @@ struct Scan<'a> {
     /// What is known of the lists in the folder that is being looked at
     packs: HashMap<PathBuf, Probe>,
 }
+/// A file that is an episode, and what its names say about it
+struct EpisodeFile<'a> {
+    /// What gives it its id: the file itself, or the folder of a disc
+    key: &'a Path,
+    /// The file that plays
+    path: PathBuf,
+    /// Its name without the ending
+    st: &'a str,
+    /// Which episode that says it is
+    told: Option<Found>,
+    /// The season of the folder it lies in
+    season: Option<i64>,
+}
 /// The state of a file. The number at the front goes up when more is read from a file, so that
 /// known films are read again. AVI and transport streams have a number of their own: when only
 /// their reader learns more, the others need not be read again.
@@ -1244,26 +1289,31 @@ impl<'a> Scan<'a> {
             }),
         }
     }
-    /// One episode. `key` gives it its id: the file itself, or the folder of a disc. `path` is the
-    /// file that plays, `st` the name its number is read from, and `n` the season of its folder.
-    fn episode(
-        &mut self,
-        key: &Path,
-        path: PathBuf,
-        st: &str,
-        n: Option<i64>,
-        files: &[PathBuf],
-        view: &str,
-    ) -> Item {
-        let nums = episode_numbers(st);
+    /// One episode of what `found` says, with `files` beside it
+    fn episode(&mut self, found: EpisodeFile, files: &[PathBuf], view: &str) -> Item {
+        let EpisodeFile {
+            key,
+            path,
+            st,
+            told,
+            season: n,
+        } = found;
         let mut e = Item::new(Kind::Episode, key, String::new(), "", view);
         e.path = path;
-        if let Some((a, b, c)) = nums {
-            (e.parent_index, e.index, e.index_end) = (Some(a), Some(b), c)
+        match told {
+            Some(Found::Number {
+                season,
+                episode,
+                end,
+            }) => (e.parent_index, e.index, e.index_end) = (season, Some(episode), end),
+            Some(Found::Date(day, year)) => (e.premiere, e.year) = (Some(day), Some(year)),
+            None => {}
         }
         e.parent_index = e.parent_index.or(n).or(Some(1));
+        // Only S01E02 and 1x02 give an episode another name than its file's
+        let plain = episode_numbers(st).and(e.index);
         e.name = episode_title(st)
-            .or(e.index.map(|x| format!("Episode {x}")))
+            .or(plain.map(|x| format!("Episode {x}")))
             .unwrap_or_else(|| st.to_string());
         self.video(&mut e, files);
         if disc::title(&e.path).is_some() {
@@ -1273,8 +1323,12 @@ impl<'a> Scan<'a> {
         art(&mut e, files, Some(st), false);
         e.primary = e.primary.or(e.thumb.take());
         nfo(&mut e, files, &[st]);
+        let day = e
+            .day()
+            .map(|d| format!("{} - ", &iso(d)[..10]))
+            .unwrap_or_default();
         e.sort = format!(
-            "{:05} - {:05} - {}",
+            "{:05} - {:05} - {day}{}",
             e.parent_index.unwrap_or(0),
             e.index.unwrap_or(0),
             e.name.to_lowercase()
@@ -1313,15 +1367,36 @@ impl<'a> Scan<'a> {
                     // The season is that of the folder around it, not a number in its own name
                     let around = p.parent().unwrap_or(dir);
                     let n = (depth > 1).then(|| season_number(&file(around))).flatten();
-                    let e = self.episode(&p, stream, &file(&p), n, &d.files, view);
+                    let st = file(&p);
+                    let disc = EpisodeFile {
+                        key: &p,
+                        path: stream,
+                        told: which_episode(&st, &in_library(&p, root, ".mp4"), None),
+                        st: &st,
+                        season: n,
+                    };
+                    let e = self.episode(disc, &d.files, view);
                     found.push((e, n, around.to_path_buf()));
                     continue;
                 }
             }
             let (d, vids) = self.whole(d);
             for v in &vids {
-                let st = Self::home(v, root).map_or_else(|| stem(v), |h| file(&h));
-                let e = self.episode(v, v.clone(), &st, n, &d.files, view);
+                let home = Self::home(v, root);
+                let (st, told_by) = match &home {
+                    Some(h) => (file(h), in_library(h, root, ".mp4")),
+                    None => (stem(v), in_library(v, root, "")),
+                };
+                let around = v.parent().filter(|&x| x != root).map(file);
+                let told = which_episode(&st, &told_by, around.as_deref());
+                let one = EpisodeFile {
+                    key: v,
+                    path: v.clone(),
+                    st: &st,
+                    told,
+                    season: n,
+                };
+                let e = self.episode(one, &d.files, view);
                 found.push((e, n, p.clone()));
             }
             if depth < 3 {
@@ -1787,6 +1862,248 @@ mod tests {
             .map(|e| (e.parent_index, e.index, e.subs.len()))
             .collect();
         assert_eq!(found, [(Some(1), Some(3), 1)]);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Season, episode, last episode. None: the file is listed without a number.
+    type Told = Option<(i64, i64, Option<i64>)>;
+
+    /// The episodes a scan finds for these files of a series library, with their numbers
+    fn numbered(files: &[&str]) -> HashMap<String, Item> {
+        let paths: Vec<_> = files.iter().map(|f| format!("tv/{f}")).collect();
+        let (d, store) = made(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let found = l
+            .items()
+            .filter(|i| i.kind == Kind::Episode)
+            .map(|e| {
+                let under = e.path.strip_prefix(d.join("tv")).unwrap();
+                let parts: Vec<_> = under.iter().map(|p| p.to_string_lossy()).collect();
+                (parts.join("/"), e.clone())
+            })
+            .collect();
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+        found
+    }
+
+    /// The names are mostly those of Jellyfin's own naming tests, with what they expect there
+    #[test]
+    fn episode_numbers_in_other_forms() {
+        let s = |season, episode| Some((season, episode, None));
+        let to = |season, episode, end| Some((season, episode, Some(end)));
+        let table: &[(&str, Told)] = &[
+            // A number alone, or before a title
+            ("A/01.mkv", s(1, 1)),
+            ("A/02 - Ep Name.avi", s(1, 2)),
+            ("A/02-Ep Name.avi", s(1, 2)),
+            ("A/02.EpName.avi", s(1, 2)),
+            ("A/Season 2/02.avi", s(2, 2)),
+            ("A/Season 2/2. Infestation.avi", s(2, 2)),
+            ("A/Season 2/16 Some Title.avi", s(2, 16)),
+            ("A/Season 2/16 - 12 Some Title.avi", s(2, 16)),
+            ("A/Season 2/7 - 12 Angry Men.avi", s(2, 7)),
+            ("A/Season 1/02 - blah 14 blah.avi", s(1, 2)),
+            ("A/S02/03 - Title.mkv", s(2, 3)),
+            ("A/Specials/01 - Title.mkv", s(0, 1)),
+            // Words
+            ("B/Season 2/Episode 16.avi", s(2, 16)),
+            ("B/Season 2/Episode - 16.avi", s(2, 16)),
+            ("B/Season 2/Episode 16 - Some Title.avi", s(2, 16)),
+            ("B/Season 2/Episode 21 - 94 Meetings.mp4", s(2, 21)),
+            ("B/Ep 3.mkv", s(1, 3)),
+            ("B/Foo_ep_02.avi", s(1, 2)),
+            ("B/Show.E07.V2.web-dl.1080p.h264.mkv", s(1, 7)),
+            ("B/E01.mkv", s(1, 1)),
+            ("B/Mini Series Part 2.mkv", s(1, 2)),
+            (
+                "B/Season 3/The Series Season 3 Episode 9 - The title.avi",
+                s(3, 9),
+            ),
+            ("B/Season 3/The Series S3 E9 - The title.avi", s(3, 9)),
+            ("B/Season 3/S003 E009.avi", s(3, 9)),
+            // Name and number
+            ("C/The Simpsons 12.avi", s(1, 12)),
+            ("C/The Simpsons 889.avi", s(1, 889)),
+            ("C/Season 1/seriesname 05.mkv", s(1, 5)),
+            ("C/The Simpsons - 02 Ep Name.avi", s(1, 2)),
+            ("C/GJ Club - 07.mkv", s(1, 7)),
+            ("C/Case Closed - 317.mkv", s(1, 317)),
+            ("C/Season 2/Hunter X Hunter - 101.mkv", s(2, 101)),
+            ("C/Season 1/Show Name - 1234 [720p].mkv", s(1, 1234)),
+            (
+                "C/Season 2/[HorribleSubs] Hunter X Hunter - 136 [720p].mkv",
+                s(2, 136),
+            ),
+            ("C/[HorribleSubs] Log Horizon 2 - 03 [720p].mkv", s(1, 3)),
+            ("C/[BBT-RMX] Ranma ½ - 154 [50AC421A].mkv", s(1, 154)),
+            (
+                "C/[Baz-Bar] Foo - 05 [1080p][Multiple Subtitle].mkv",
+                s(1, 5),
+            ),
+            ("C/[Group] Sousou no Frieren [04][BDRIP].mp4", s(1, 4)),
+            (
+                "C/[CASO&Sumisora][Oda_Nobuna][04][BDRIP][1920x1080][x264_AAC].mp4",
+                s(1, 4),
+            ),
+            ("C/Season 21/One Piece 1001.mkv", s(21, 1001)),
+            ("C/anything_102.mp4", s(1, 2)),
+            ("C/the.show.0807.mkv", s(8, 7)),
+            // S and E, or x, written in ways that the first rule does not know
+            ("D/anything_s01.e02.mp4", s(1, 2)),
+            ("D/S01 E02.mp4", s(1, 2)),
+            ("D/S01xE02 blah.avi", s(1, 2)),
+            ("D/seriesname S01x02 blah.avi", s(1, 2)),
+            ("D/Season 2009/S2009x02 blah.avi", s(2009, 2)),
+            ("D/Series/4-12 - The Woman.mp4", to(4, 12, 12)),
+            // Several episodes in one file
+            ("E/S01E01-E02.mkv", to(1, 1, 2)),
+            ("E/S01E01E02.mkv", to(1, 1, 2)),
+            ("E/1x01-02.mkv", to(1, 1, 2)),
+            ("E/MOONLIGHTING_s01e01-e04.mkv", to(1, 1, 4)),
+            ("E/Season 1/02-03 - blah.avi", to(2, 3, 3)),
+            ("E/Season 2/Episode 16-17.mkv", to(2, 16, 17)),
+            ("E/series-s09e14-1080p.mkv", s(9, 14)),
+            ("E/series-s09e14-720i.mkv", s(9, 14)),
+            (
+                "E/S01E01 The 6-10 to Lubbock [WEBRip-1080p][AV1 Opus].mkv",
+                s(1, 1),
+            ),
+            ("E/S05E23 11-59 [HDTV-1080p][x265 AC3].mkv", s(5, 23)),
+            ("E/S01E01 1-23-45 [Bluray-1080p].mkv", s(1, 1)),
+            // Where Jellyfin reads to the last one, we stop earlier, as before these forms
+            ("E/Season 1/Elementary - S01E23-E24-E26.mp4", to(1, 23, 24)),
+            ("E/Season 2/02x03-04-15 - Ep Name.mp4", to(2, 3, 4)),
+            ("E/Season 2/02x03 - 02x04 - 02x15 - Ep Name.mp4", s(2, 3)),
+            // Not a number
+            ("F/Just a name.mkv", None),
+            ("F/The Movie (2015).mkv", None),
+            ("F/Film [2160p].mkv", None),
+            ("F/Film 1920x1080.mkv", None),
+            ("F/Concert 5.1 DTS x264.mkv", None),
+            ("F/Behind h265.mkv", None),
+            ("F/Trailer 720p x264.mkv", None),
+            ("F/Se7en.mkv", None),
+            ("F/Making of.mkv", None),
+            ("F/Pilot 2019 13 45.mkv", None),
+            // Where Jellyfin reads a number that nobody meant, we do too
+            ("G/Blade Runner 2049.mkv", s(1, 2049)),
+            ("G/Film 2012.mkv", s(1, 2012)),
+            ("G/Show 1080p.mkv", s(1, 1080)),
+            ("G/Film.2012.mkv", s(20, 12)),
+            ("G/Phase1.mkv", s(1, 1)),
+            ("G/Concert 5.1 DTS.mkv", s(1, 5)),
+            ("G (2010-2015)/Pilot.mkv", s(2010, 2015)),
+            // The folder of a download says it
+            ("H/Season 1/Show.S01E02.720p/abc.mkv", s(1, 2)),
+            ("H/Season 1/Disc 1/abc.mkv", None),
+        ];
+        let files: Vec<_> = table.iter().map(|x| x.0).collect();
+        let found = numbered(&files);
+        let wrong: Vec<_> = table
+            .iter()
+            .filter_map(|&(f, want)| {
+                let e = &found[f];
+                let got: Told = e.index.map(|i| (e.parent_index.unwrap(), i, e.index_end));
+                (got != want).then_some((f, got, want))
+            })
+            .collect();
+        assert!(table.len() >= 60 && wrong.is_empty(), "{wrong:#?}");
+    }
+
+    #[test]
+    fn daily_shows_are_in_the_order_of_their_days() {
+        let days = [
+            ("A/anything_1996.11.14.mp4", "1996-11-14"),
+            ("B/anything_1996-11-14.mp4", "1996-11-14"),
+            (
+                "C/james.corden.2017.04.20.anne.hathaway.720p.hdtv.x264-crooks.mkv",
+                "2017-04-20",
+            ),
+            ("D/ABC News 2018_03_24_19_00_00.mkv", "2018-03-24"),
+            ("E/Jeopardy 2023 07 14 HDTV x264 AC3.mkv", "2023-07-14"),
+            ("F/Season 2/Show 17.03.2024.mkv", "2024-03-17"),
+        ];
+        let found = numbered(&days.map(|d| d.0));
+        for (file, day) in days {
+            let e = &found[file];
+            assert_eq!(
+                (e.index, e.premiere, e.year),
+                (None, parse_date(day), day[..4].parse().ok()),
+                "{file}"
+            );
+        }
+        assert_eq!(found[days[5].0].parent_index, Some(2));
+        // By the day, not by the name. An .nfo file knows better than the name.
+        let (d, store) = made(&[
+            "tv/Show/a 2024-03-18.mkv",
+            "tv/Show/b 2024-03-17.mkv",
+            "tv/Show/c 2024-02-30.mkv",
+            "tv/Show/d 2024-03-19.mkv",
+            "tv/Show/d 2024-03-19.nfo",
+        ]);
+        let told = "<episodedetails><aired>2024-03-16</aired></episodedetails>";
+        fs::write(d.join("tv/Show/d 2024-03-19.nfo"), told).unwrap();
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let show = l.items().find(|i| i.kind == Kind::Series).unwrap();
+        let mut episodes = l.episodes(&show.id);
+        let names = |v: &[&Item]| {
+            v.iter()
+                .map(|e| e.name[..1].to_string())
+                .collect::<String>()
+        };
+        // A day that is none gives nothing
+        assert_eq!(names(&episodes), "dbac");
+        episodes.sort_by(|a, b| a.sort.cmp(&b.sort));
+        assert_eq!(names(&episodes), "dbac");
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_new_number_leaves_the_id_and_the_name() {
+        let (d, store) = made(&["tv/Show/Season 1/01 - Pilot.mkv", "tv/Show/Season 1/02.mkv"]);
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let path = d.join("tv/Show/Season 1/01 - Pilot.mkv");
+        let e = l.items().find(|i| i.path == path).unwrap();
+        // The id is made of the kind and the path alone, as before it had a number, so the watched
+        // mark and the place where one stopped are still its own
+        let before = md5_hex(&format!("Episode:{}", path.display()));
+        assert_eq!(
+            (&e.id, e.index, e.name.as_str()),
+            (&before, Some(1), "01 - Pilot")
+        );
+        assert_eq!(of_kind(&l, Kind::Episode), ["01 - Pilot", "02"]);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn odd_names_do_not_end_a_scan() {
+        let long = format!("tv/Show/{}.mkv", "9".repeat(30));
+        let longer = format!("tv/Show/S{}E{}.mkv", "9".repeat(30), "1".repeat(30));
+        let files = [
+            long.as_str(),
+            &longer,
+            "tv/Show/½.mkv",
+            "tv/Show/é½ 1.mkv",
+            "tv/Show/ドラマ 第1話 [01].mkv",
+            "tv/Show/[[[[[[[[[[ - ]]]]]]]]]].mkv",
+            "tv/Show/1-.mkv",
+            "tv/Show/s.mkv",
+            "tv/Show/season/1.mkv",
+        ];
+        let (d, store) = made(&files);
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(
+            l.items().filter(|i| i.kind == Kind::Episode).count(),
+            files.len()
+        );
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }

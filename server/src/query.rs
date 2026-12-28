@@ -210,7 +210,7 @@ fn order(l: &Library, d: &Data, key: &str, a: &Item, b: &Item) -> Ordering {
         "isunplayed" => played(l, d, b).cmp(&played(l, d, a)),
         "indexnumber" => a.index.cmp(&b.index),
         "parentindexnumber" | "airedepisodeorder" => {
-            (a.parent_index, a.index).cmp(&(b.parent_index, b.index))
+            (a.parent_index, a.index, a.day_order()).cmp(&(b.parent_index, b.index, b.day_order()))
         }
         "seriessortname" => series(a).cmp(&series(b)),
         "studio" => a.studios.first().cmp(&b.studios.first()),
