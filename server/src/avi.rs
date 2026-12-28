@@ -21,12 +21,24 @@ fn parse(b: &[u8]) -> Vec<Track> {
     let Some(header) = chunks(body).find_map(|c| list(c, b"hdrl")) else {
         return vec![];
     };
-    chunks(header)
+    let mut tracks: Vec<Track> = chunks(header)
         .filter_map(|c| list(c, b"strl"))
         .take(TRACKS)
         .enumerate()
         .filter_map(|(n, l)| track(n, l))
-        .collect()
+        .collect();
+    if let Some(t) = tracks.iter_mut().find(|t| t.codec == "h264") {
+        profile(t, b);
+    }
+    tracks
+}
+
+/// H.264 says its profile and level in the stream itself, which begins after the list
+fn profile(t: &mut Track, b: &[u8]) {
+    let mut said = t.clone();
+    if crate::headers::h264(&mut said, b).is_some() {
+        (t.profile, t.level, t.bit_depth) = (said.profile, said.level, said.bit_depth);
+    }
 }
 
 /// One `strl` list. `n` is the place of the stream in the file.
