@@ -37,9 +37,9 @@ fn named(lang: &str) -> Option<&'static Encoding> {
     })
 }
 /// How many of the letters are bytes from 0xC0 up, and how many are ASCII. Tags are not counted.
-/// Also how many are the bytes that are alef and lam in Windows-1256.
-fn letters(b: &[u8]) -> (usize, usize, usize) {
-    let (mut high, mut ascii, mut alef_lam, mut tag) = (0, 0, 0, false);
+/// Also how many of the former are from 0xE0 to 0xEF, and from 0xF0 up.
+fn letters(b: &[u8]) -> (usize, usize, usize, usize) {
+    let (mut high, mut ascii, mut e, mut f, mut tag) = (0, 0, 0, 0, false);
     for &c in b {
         match c {
             b'<' | b'{' => tag = true,
@@ -47,31 +47,34 @@ fn letters(b: &[u8]) -> (usize, usize, usize) {
             _ if tag => {}
             0xc0.. => {
                 high += 1;
-                alef_lam += usize::from(c == 0xc7 || c == 0xe1)
+                e += usize::from((0xe0..0xf0).contains(&c));
+                f += usize::from(c >= 0xf0)
             }
             _ => ascii += usize::from(c.is_ascii_alphabetic()),
         }
     }
-    (high, ascii, alef_lam)
+    (high, ascii, e, f)
 }
 /// The character set of a file that is not Unicode. The name counts first. Without it this is a
 /// guess, not a detector. In Western European text the letters from 0xC0 up are accents among ASCII
 /// letters, while in Cyrillic and Arabic whole words are made of them: that part is safe for more
-/// than a few words. Arabic is told from Cyrillic by alef and lam, which are a quarter of its
-/// letters, while the Russian letters in those two places are rare. Greek, Hebrew, Thai and KOI8
-/// without a name in the file's name come out wrong, as they did before.
+/// than a few words. Arabic (with Persian and Urdu) is told from Cyrillic by where the letters lie.
+/// Small Russian letters are often from 0xF0 up, about three in ten, where Arabic has little.
+/// Russian capitals have next to nothing from 0xE0 up, where Arabic has lam, meem, noon and more.
+/// A very short file can go either way. Greek, Hebrew, Thai and KOI8 without a language in the
+/// file's name come out wrong, as they did before.
 fn charset(b: &[u8], lang: Option<&str>) -> &'static Encoding {
     if let Some(e) = lang.and_then(named) {
         return e;
     }
-    let (high, ascii, alef_lam) = letters(b);
+    let (high, ascii, e, f) = letters(b);
     let own_letters = high >= 8 && high > ascii;
     match lang {
         // Serbian is written in both alphabets
         Some("sr" | "srp" | "scc") if own_letters => WINDOWS_1251,
         Some("sr" | "srp" | "scc") => WINDOWS_1250,
         _ if !own_letters => WINDOWS_1252,
-        _ if alef_lam * 100 > high * 15 => WINDOWS_1256,
+        _ if f * 100 < high * 15 && e * 100 > high * 15 => WINDOWS_1256,
         _ => WINDOWS_1251,
     }
 }
@@ -254,6 +257,13 @@ mod tests {
             for lang in [Some(lang), None, Some("web")] {
                 assert_eq!(through(text, of, lang), text, "{lang:?}");
             }
+        }
+        // Persian and Urdu have the alef but little lam
+        for text in [
+            "من ديشب منتظر تو بودم، کجا رفتي؟ چرا زنگ نزدي؟ خيلي نگران شدم.",
+            "تم کہاں تھے؟ مجھے بہت فکر ہوئي. ميں کل رات تمہارا انتظار کر رہا تھا.",
+        ] {
+            assert_eq!(through(text, WINDOWS_1256, None), text);
         }
         // Accents, however many, stay Western European
         for text in [
