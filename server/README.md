@@ -45,10 +45,13 @@ addresses as Jellyfin, so that apps made for Jellyfin work with it.
 3. `api/request.rs`, `handle`: adds the headers that every answer gets, and calls `route`.
 4. `route` cuts the path into parts, finds out who asks (from the token), reads the body, and picks
    the library that this person may see (`access.rs`). All of it goes into a `Ctx`.
-5. `route` then tries the route tables, which are all in `api.rs`:
+5. `route` then tries the route tables in `api.rs`:
    - `module`: addresses under `/_module/`, for the program that runs the server (the phone app);
    - `open`: what anyone may ask without signing in;
-   - `signed_in`: everything else.
+   - `signed_in`: what needs a sign-in.
+
+   Sending films is the exception: `/Videos/...` for streams, subtitles and pieces is picked out in
+   `route` itself and goes to `media_file`, `pack_piece` or `live_piece` in `api/files.rs`.
 6. A route table is one `match` on the method and the parts of the path. For example
    `("GET", ["items", id])` means `GET /items/<something>`, and calls the text in that place `id`.
 7. Each line calls a **handler**, a function in a file of `api/`, which makes the answer. In
@@ -58,8 +61,8 @@ addresses as Jellyfin, so that apps made for Jellyfin work with it.
 8. An address that no table knows is written to the log as `not supported`, and answered with "not
    found".
 
-The web app's own files (`/web/`) are sent by `api/web.rs` before any of this. The live connection
-for open apps (`/socket`) goes to `socket.rs`.
+The web app's own files (`/web/`) are sent by `api/web.rs`: `route` does that first of all, before
+it looks for a sign-in. The live connection for open apps (`/socket`) goes to `socket.rs`.
 
 ## The files
 
@@ -197,5 +200,5 @@ Easiest first. Do not try to understand every line.
 8. `library.rs`, `probe.rs`, `playback.rs`.
 9. Last: `connections.rs`, `live.rs`, `pack.rs`, `mkv.rs`.
 
-A good first change: add a field to an answer in `api/public.rs`, run it, and ask for the address in
-a browser. If the compiler complains, read the whole message: it usually says what to do.
+A good first change: add a field to what `time` answers in `api/public.rs`, run the server, and open
+`/GetUtcTime` in a browser. If the compiler complains, read the whole message: it usually says what to do.
