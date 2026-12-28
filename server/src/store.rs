@@ -100,7 +100,11 @@ pub struct Store {
     sessions: RwLock<HashMap<String, Session>>,
     /// user id -> item id -> data
     data: RwLock<HashMap<String, HashMap<String, UserData>>>,
+    /// picture tag -> its blurred placeholder, empty if none can be made of it
+    blurs: RwLock<HashMap<String, String>>,
 }
+/// Goes up when placeholders are made in another way, so that all are made again
+const BLUR: &str = "1:";
 /// Devices one person can be signed in on, and what apps can keep for them: single settings, how
 /// many, and all together
 const DEVICES: usize = 100;
@@ -185,6 +189,8 @@ impl Store {
                 path text primary key, stamp text not null, probe text not null) without rowid;
             create table if not exists details(
                 item text primary key, at int not null, found text) without rowid;
+            create table if not exists blurs(
+                path text primary key, stamp text not null, hash text not null) without rowid;
             create table if not exists activity(
                 id integer primary key, at int, kind text, name text, detail text, user text,
                 severity text);",
@@ -291,6 +297,14 @@ impl Store {
                 .or_default()
                 .insert(i, serde_json::from_str(&d).unwrap_or_default());
         }
+        let blurs = db
+            .prepare("select stamp,hash from blurs")
+            .map_err(e)?
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))
+            .map_err(e)?
+            .flatten()
+            .filter_map(|(s, h)| Some((s.strip_prefix(BLUR)?.to_string(), h)))
+            .collect();
         Ok(Self {
             adding: Mutex::new(()),
             db: Mutex::new(db),
@@ -304,6 +318,7 @@ impl Store {
             users: RwLock::new(users),
             sessions: RwLock::new(sessions),
             data: RwLock::new(data),
+            blurs: RwLock::new(blurs),
         })
     }
     fn rights_changed(&self) {
@@ -859,6 +874,70 @@ impl Store {
         }
     }
 
+    // blurred placeholders, by the tag of the picture: it changes with the file
+    pub fn blur(&self, tag: &str) -> Option<String> {
+        let all = self.blurs.read().unwrap();
+        all.get(tag).filter(|h| !h.is_empty()).cloned()
+    }
+    /// Whether this picture has been looked at, whether or not something came of it
+    pub fn blurred(&self, tag: &str) -> bool {
+        self.blurs.read().unwrap().contains_key(tag)
+    }
+    /// (path, tag, placeholder)
+    pub fn save_blurs(&self, new: &[(String, String, String)]) {
+        if new.is_empty() {
+            return;
+        }
+        let mut db = self.db.lock().unwrap();
+        let done = (|| -> rusqlite::Result<()> {
+            let t = db.transaction()?;
+            for (path, tag, hash) in new {
+                t.execute(
+                    "insert or replace into blurs values(?1,?2,?3)",
+                    params![path, format!("{BLUR}{tag}"), hash],
+                )?;
+            }
+            t.commit()
+        })();
+        drop(db);
+        if let Err(x) = done {
+            log(format!("could not save the placeholders of pictures: {x}"));
+        }
+        let mut all = self.blurs.write().unwrap();
+        all.extend(new.iter().map(|(_, t, h)| (t.clone(), h.clone())));
+    }
+    /// Forgets the pictures that are gone
+    pub fn tidy_blurs(&self, there: impl Fn(&str) -> bool) {
+        let mut db = self.db.lock().unwrap();
+        let done = (|| -> rusqlite::Result<Vec<String>> {
+            let gone: Vec<(String, String)> = db
+                .prepare("select path,stamp from blurs")?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .flatten()
+                .filter(|(p, _): &(String, _)| !there(p))
+                .collect();
+            let t = db.transaction()?;
+            for (path, _) in &gone {
+                t.execute("delete from blurs where path=?1", [path])?;
+            }
+            t.commit()?;
+            Ok(gone
+                .into_iter()
+                .filter_map(|(_, s)| Some(s.strip_prefix(BLUR)?.to_string()))
+                .collect())
+        })();
+        drop(db);
+        match done {
+            Ok(gone) => {
+                let mut all = self.blurs.write().unwrap();
+                gone.iter().for_each(|t| {
+                    all.remove(t);
+                })
+            }
+            Err(x) => log(format!("could not tidy the placeholders of pictures: {x}")),
+        }
+    }
+
     // what was found online: item id -> (when, details or nothing)
     pub fn details(&self) -> HashMap<String, (i64, Option<crate::details::Found>)> {
         let db = self.db.lock().unwrap();
@@ -1005,6 +1084,29 @@ mod tests {
             (34, true, true)
         );
         drop(s);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn placeholders_survive_a_restart_and_go_with_their_picture() {
+        let d = std::env::temp_dir().join(format!("blurs-{}", random_hex(8)));
+        let s = Store::open(&d).unwrap();
+        let of = |p: &str, t: &str, h: &str| (p.to_string(), t.to_string(), h.to_string());
+        s.save_blurs(&[
+            of("/a.jpg", "a1", "001La6"),
+            of("/b.gif", "b1", ""),
+            of("/c.jpg", "c1", "001La6"),
+        ]);
+        // The file has changed: its new tag replaces the old one
+        s.save_blurs(&[of("/a.jpg", "a2", "000000")]);
+        drop(s);
+        let s = Store::open(&d).unwrap();
+        assert_eq!(s.blur("a2").as_deref(), Some("000000"));
+        assert!(s.blur("a1").is_none() && !s.blurred("a1"));
+        assert!(s.blur("b1").is_none() && s.blurred("b1"));
+        s.tidy_blurs(|p| p != "/c.jpg");
+        assert!(!s.blurred("c1") && s.blurred("a2"));
+        drop(s);
+        assert!(!Store::open(&d).unwrap().blurred("c1"));
         std::fs::remove_dir_all(d).unwrap();
     }
     #[test]
