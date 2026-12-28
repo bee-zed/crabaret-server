@@ -12,7 +12,7 @@ pub const SIDE: usize = 32;
 /// Larger pictures are not read
 const MOST: u64 = 40_000_000;
 /// A progressive JPEG is held in memory at full size, even when it is decoded small
-const MOST_PROGRESSIVE: u64 = 16_000_000;
+const MOST_PROGRESSIVE: u64 = 8_000_000;
 const LONGEST: u32 = 20_000;
 
 /// A shrunk picture, three bytes (red, green, blue) for each dot
@@ -114,7 +114,9 @@ fn jpeg(f: BufReader<File>) -> Result<Small, Fail> {
     let i = d.info().ok_or(Fail::Never)?;
     let most = match i.coding_process {
         CodingProcess::DctProgressive => MOST_PROGRESSIVE,
-        _ => MOST,
+        CodingProcess::DctSequential => MOST,
+        // Decoded at full size whatever is asked for, and no poster is made so
+        CodingProcess::Lossless => return Err(Fail::Never),
     };
     if u64::from(i.width) * u64::from(i.height) > most {
         return Err(Fail::Never);
@@ -590,6 +592,11 @@ mod tests {
         let at = huge.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
         huge[at + 5..at + 9].copy_from_slice(&[0x4e, 0x20, 0x4e, 0x20]);
         assert!(never("huge.jpg", &huge));
+        // Marked as a lossless one, which would be decoded at full size
+        let mut lossless = PLAIN.to_vec();
+        let at = lossless.windows(2).position(|w| w == [0xff, 0xc0]).unwrap();
+        lossless[at + 1] = 0xc3;
+        assert!(never("lossless.jpg", &lossless));
         // A file that is not there may be there next time
         assert!(matches!(
             shrink(Path::new("/nowhere/poster.jpg")),
