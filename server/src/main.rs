@@ -4,6 +4,7 @@
 mod access;
 mod api;
 mod blurhash;
+mod blurring;
 mod brand;
 mod charsets;
 mod config;
@@ -64,6 +65,8 @@ pub struct App {
     pub live: RwLock<HashMap<String, Live>>,
     pub news: tokio::sync::broadcast::Sender<(&'static str, Value)>,
     pub scanning: AtomicBool,
+    /// a new list of films is there, whose pictures may need placeholders
+    pub unblurred: tokio::sync::Notify,
     /// how the online search for posters and descriptions is going
     pub details: Mutex<Value>,
     looking: AtomicBool,
@@ -232,7 +235,8 @@ impl App {
                 ));
                 if l.problems.is_empty() {
                     embedded::tidy(&self.dir, |id| l.get(id).is_some());
-                    prepare::tidy(&self.dir, &l)
+                    prepare::tidy(&self.dir, &l);
+                    blurring::tidy(&self.store, &l)
                 }
                 let views: Vec<_> = l.views().map(|v| v.id.clone()).collect();
                 // For whom each change is, as not everybody may see every folder. Taken out again
@@ -254,6 +258,7 @@ impl App {
                     .collect();
                 let later = l.later;
                 *self.lib.write().unwrap() = Arc::new(l);
+                self.unblurred.notify_one();
                 if !added.is_empty() || !gone.is_empty() || !updated.is_empty() {
                     self.tell(
                         "LibraryChanged",
@@ -459,6 +464,7 @@ fn main() {
         live: Default::default(),
         news: tokio::sync::broadcast::channel(32).0,
         scanning: AtomicBool::new(false),
+        unblurred: Default::default(),
         details: Mutex::new(Value::Null),
         looking: AtomicBool::new(false),
         look_again: AtomicBool::new(false),
@@ -537,6 +543,7 @@ async fn run(app: Arc<App>, parent: bool) {
         log("the first administrator can be created from another device until there is one")
     }
     app.forget_folders();
+    tokio::spawn(blurring::run(app.clone()));
     app.scan();
     if app.config().discovery {
         tokio::spawn(discovery::run(app.clone()));

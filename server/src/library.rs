@@ -177,6 +177,16 @@ impl Library {
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().map(|i| &**i)
     }
+    /// Every picture of everything, also of what only some people see: posters first, as they are
+    /// what lists show most
+    pub fn pictures(&self) -> impl Iterator<Item = &Image> {
+        let all = || self.items.iter().chain(&self.twins);
+        all()
+            .filter_map(|i| i.primary.as_ref())
+            .chain(all().filter_map(|i| i.backdrop.as_ref()))
+            .chain(all().filter_map(|i| i.thumb.as_ref()))
+            .chain(all().filter_map(|i| i.logo.as_ref()))
+    }
     /// What a scan would have found with these folders alone. Everything else is not in it, under
     /// no id and in no list.
     pub fn only(&self, folders: &[String]) -> Library {
