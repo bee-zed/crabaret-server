@@ -1455,7 +1455,8 @@ impl<'a> Scan<'a> {
                 // Jellyfin. Without that it is not listed: it might hold a whole season.
                 let st = file(&p);
                 let told = which_episode(&st, &in_library(&p, root, ".mp4"), None);
-                let season = seasons::number(&st, &file(root));
+                // Only what Jellyfin takes for a season folder: "S01E03" is none
+                let season = seasons::as_jellyfin(&st, &file(root));
                 if told
                     .as_ref()
                     .is_some_and(|t| is_one_episode(season, t, depth))
@@ -2040,6 +2041,8 @@ mod tests {
     fn a_disc_in_a_series_is_an_episode_if_it_says_which() {
         let (d, store) = made(&[
             "tv/Show/Season 1/Show S01E03/BDMV/STREAM/00000.m2ts",
+            "tv/Show/S01E04/BDMV/STREAM/00000.m2ts",
+            "tv/24/24 S01E01/BDMV/STREAM/00000.m2ts",
             "tv/Show/Season 1/Show S01E03/Show S01E03.en.srt",
             "tv/Show/Season 1/Disc 2/BDMV/STREAM/00000.m2ts",
             "tv/Show/Season 1/Making of/BDMV/STREAM/00000.m2ts",
@@ -2048,7 +2051,7 @@ mod tests {
         ]);
         let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
         let l = scan(&libs, &store, false, &|| false).unwrap();
-        assert_eq!(of_kind(&l, Kind::Series), ["Show"]);
+        assert_eq!(of_kind(&l, Kind::Series), ["24", "Show"]);
         let found: Vec<_> = l
             .items()
             .filter(|i| i.kind == Kind::Episode)
@@ -2056,7 +2059,15 @@ mod tests {
             .collect();
         let mut found = found;
         found.sort();
-        assert_eq!(found, [(Some(1), Some(2), 0), (Some(1), Some(3), 1)]);
+        assert_eq!(
+            found,
+            [
+                (Some(1), Some(1), 0),
+                (Some(1), Some(2), 0),
+                (Some(1), Some(3), 1),
+                (Some(1), Some(4), 0),
+            ]
+        );
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
