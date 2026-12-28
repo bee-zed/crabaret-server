@@ -62,10 +62,11 @@ pub fn fill(items: &mut [Item], store: &Store) {
         let f = f.clone();
         let pic = |n: Option<String>| n.and_then(|n| image(&store.pictures.join(n)));
         if let Some(t) = f.title.filter(|t| !i.named && !t.is_empty()) {
-            if i.kind != Kind::Episode {
-                i.sort = sort_name(&t)
+            if i.kind == Kind::Episode {
+                i.name = t;
+            } else {
+                i.set_title(&t)
             }
-            i.name = t;
         }
         i.original = i.original.take().or(f.original);
         i.overview = i.overview.take().or(f.overview);
@@ -279,13 +280,13 @@ impl Tmdb {
         let ask = |y: Option<i64>| {
             self.get(&format!(
                 "/search/{kind}?query={}{}",
-                enc(&i.name),
+                enc(i.title()),
                 y.map(|y| format!("&{year}={y}")).unwrap_or_default()
             ))
         };
-        let mut n = best(&ask(i.year)?, &i.name, i.year);
+        let mut n = best(&ask(i.year)?, i.title(), i.year);
         if n.is_none() && i.year.is_some() {
-            n = best(&ask(None)?, &i.name, i.year)
+            n = best(&ask(None)?, i.title(), i.year)
         }
         Ok(n)
     }

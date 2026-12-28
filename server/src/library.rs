@@ -104,6 +104,8 @@ pub struct Item {
     pub dated: bool,
     /// What the folder itself says, which nothing found online replaces
     pub own: Vec<&'static str>,
+    /// Which disc of its film this is, such as "Disc 2". It ends the name that is shown.
+    pub disc: Option<String>,
 }
 impl Item {
     pub fn new(kind: Kind, path: &Path, name: String, parent: &str, view: &str) -> Self {
@@ -146,6 +148,7 @@ impl Item {
             named: false,
             dated: false,
             own: vec![],
+            disc: None,
         }
     }
     /// The id of the folder it lies in; a folder lies in itself
@@ -155,6 +158,21 @@ impl Item {
         } else {
             &self.view
         }
+    }
+    /// Names it `title`, followed by which disc it is where it is one of a film's discs
+    pub fn set_title(&mut self, title: &str) {
+        self.name = match &self.disc {
+            Some(disc) => format!("{title} - {disc}"),
+            None => title.to_string(),
+        };
+        self.sort = sort_name(&self.name);
+    }
+    /// The name without the disc: what the film is called, and what to look for online
+    pub fn title(&self) -> &str {
+        self.disc
+            .as_ref()
+            .and_then(|d| self.name.strip_suffix(d.as_str())?.strip_suffix(" - "))
+            .unwrap_or(&self.name)
     }
     /// The day of an episode without a number, as of a daily show
     fn day(&self) -> Option<i64> {
@@ -893,6 +911,16 @@ struct Scan<'a> {
     /// What is known of the lists in the folder that is being looked at
     packs: HashMap<PathBuf, Probe>,
 }
+/// What lies around a disc's folder
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Inside {
+    /// The disc's folder is the library's own
+    Nothing,
+    /// It lies directly in the library
+    Library,
+    /// It lies in a folder of the library, which may be the film's
+    AFolder,
+}
 /// A file that is an episode, and what its names say about it
 struct EpisodeFile<'a> {
     /// What gives it its id: the file itself, or the folder of a disc
@@ -1124,27 +1152,58 @@ impl<'a> Scan<'a> {
             None
         })
     }
-    /// The disc in folder `dir` as one film called `name`, with `d` holding what is beside it. Its
-    /// id comes from the folder, so that it stays when another stream is the largest one.
-    fn disc_film(
-        &mut self,
-        dir: &Path,
-        name: &str,
-        stream: PathBuf,
-        d: &Dir,
-        alone: bool,
-        view: &str,
-    ) {
-        let (title, year) = title_year(name);
-        let mut i = Item::new(Kind::Movie, dir, title, view, view);
+    /// The disc in folder `dir` as one film, with `d` holding what is beside it. Its id comes from
+    /// the folder, so that it stays when another stream is the largest one, and each disc of a
+    /// film has its own. `inside`: the folder around `dir` is in the library, not the library
+    /// itself, so it may be the film's own.
+    fn disc_film(&mut self, dir: &Path, stream: PathBuf, d: &Dir, inside: Inside, view: &str) {
+        let folder = file(dir);
+        let around = dir.parent().filter(|_| inside == Inside::AFolder);
+        let mark = disc::mark(&folder);
+        // The folder around it is the film's where the disc's own says only which disc it is, or
+        // names the same film
+        let films = around.filter(|a| {
+            mark.as_ref().is_some_and(|(before, _)| {
+                let same = title_year(before).0.to_lowercase();
+                before.is_empty() || same == title_year(&file(a)).0.to_lowercase()
+            })
+        });
+        // Which name the film has: without a film's folder, "Disc 1" is all there is
+        let (name, disc) = match (&mark, films) {
+            (Some(("", disc)), Some(film)) => (file(film), Some(disc.clone())),
+            (Some((before, disc)), _) if !before.is_empty() => {
+                (before.to_string(), Some(disc.clone()))
+            }
+            _ => (folder.clone(), None),
+        };
+        let (title, year) = title_year(&name);
+        let mut i = Item::new(Kind::Movie, dir, title.clone(), view, view);
         i.year = year;
+        i.disc = disc;
+        i.set_title(&title);
         i.path = stream;
         self.video(&mut i, &d.files);
-        // Subtitles beside BDMV have the folder's name, not the stream's
-        i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
-        art(&mut i, &d.files, Some(name), alone);
-        let names = [name, "movie"];
-        nfo(&mut i, &d.files, if alone { &names } else { &names[..1] });
+        // Subtitles beside BDMV have the disc folder's name, not the stream's
+        i.subs = subtitles(&dir.join(format!("{folder}.m2ts")), &d.files);
+        // The disc's own pictures and .nfo come first, then the film's
+        let mut beside = d.files.clone();
+        beside.extend(films.map(|f| self.list(f).files).unwrap_or_default());
+        art(&mut i, &beside, Some(&name), inside != Inside::Nothing);
+        let film = films.map(file).unwrap_or_default();
+        let names = [folder.as_str(), name.as_str(), "movie", film.as_str()];
+        nfo(
+            &mut i,
+            &beside,
+            &names[..if inside == Inside::Nothing { 1 } else { 4 }],
+        );
+        if i.named {
+            // The .nfo file names the film, not the disc
+            let (title, sort) = (i.name.clone(), i.sort.clone());
+            i.set_title(&title);
+            if sort != sort_name(&title) {
+                i.sort = format!("{sort} {}", sort_name(i.disc.as_deref().unwrap_or("")));
+            }
+        }
         self.items.push(i);
     }
     /// For Film (2020)/hls/master.m3u8: the folder that has the film's name
@@ -1215,7 +1274,12 @@ impl<'a> Scan<'a> {
         let mut d = self.list(dir);
         match self.disc(&mut d) {
             Some(Disc::Film(stream)) => {
-                self.disc_film(dir, &file(dir), stream, &d, depth > 0, view);
+                let inside = match depth {
+                    0 => Inside::Nothing,
+                    1 => Inside::Library,
+                    _ => Inside::AFolder,
+                };
+                self.disc_film(dir, stream, &d, inside, view);
                 // The whole folder is this film. Only at the top of a library may others lie
                 // beside it.
                 if depth > 0 {
@@ -1918,6 +1982,56 @@ mod tests {
         assert_eq!(ids(Kind::Movie), as_before(Kind::Movie, &films));
         assert_eq!(ids(Kind::Episode), as_before(Kind::Episode, &episodes));
         assert_eq!(of_kind(&l, Kind::Movie)[0], "00000");
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn each_disc_of_a_film_is_a_film_of_its_own() {
+        let (d, store) = made(&[
+            "films/Long (2001)/Disc 2/BDMV/STREAM/00000.m2ts",
+            "films/Long (2001)/Disc 1/BDMV/STREAM/00000.m2ts",
+            "films/Long (2001)/poster.jpg",
+            "films/Both (2002) Disc 2/BDMV/STREAM/00000.m2ts",
+            "films/Both (2002) Disc 1/BDMV/STREAM/00000.m2ts",
+            "films/Both (2002) Disc 1/poster.jpg",
+            "films/Told/CD1/BDMV/STREAM/00000.m2ts",
+            "films/Told/CD2/BDMV/STREAM/00000.m2ts",
+            "films/CD3/BDMV/STREAM/00000.m2ts",
+        ]);
+        let nfo = "<movie><title>As Told</title><year>1999</year></movie>";
+        fs::write(d.join("films/Told/movie.nfo"), nfo).unwrap();
+        let libs = [library_of("Films", "movies", &[d.join("films")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let mut films: Vec<_> = l.items().filter(|i| i.kind == Kind::Movie).collect();
+        films.sort_by(|a, b| a.sort.cmp(&b.sort));
+        let told: Vec<_> = films
+            .iter()
+            .map(|i| (i.name.as_str(), i.title(), i.year))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                ("As Told - Disc 1", "As Told", Some(1999)),
+                ("As Told - Disc 2", "As Told", Some(1999)),
+                ("Both - Disc 1", "Both", Some(2002)),
+                ("Both - Disc 2", "Both", Some(2002)),
+                // At the top of the library there is no film's folder to ask
+                ("CD3", "CD3", None),
+                ("Long - Disc 1", "Long", Some(2001)),
+                ("Long - Disc 2", "Long", Some(2001)),
+            ]
+        );
+        // The film's poster serves both discs; each disc has its own id and its own stream
+        let long = d.join("films/Long (2001)");
+        for (film, disc) in films[5..].iter().zip(["Disc 1", "Disc 2"]) {
+            let folder = long.join(disc);
+            assert_eq!(
+                film.id,
+                Item::new(Kind::Movie, &folder, "".into(), "", "").id
+            );
+            assert!(film.path.starts_with(&folder) && film.primary.is_some());
+        }
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }

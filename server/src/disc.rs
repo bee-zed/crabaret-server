@@ -56,19 +56,91 @@ pub fn read(bdmv: &Path) -> io::Result<Option<Disc>> {
         .map(Disc::Film))
 }
 
+/// The disc mark that a folder's name ends with, as "Disc 1" of "Film (2019) Disc 1" or "CD2": the
+/// name before it, which is empty where the mark is all there is, and the mark as we show it.
+/// "D1" counts alone or after a bracket only: "Formula D1" may be the name of a film. "Part 2" is
+/// not one, since it may be the second film of two.
+pub fn mark(name: &str) -> Option<(&str, String)> {
+    let low = name.to_ascii_lowercase();
+    let apart = [' ', '_', '.', '-'];
+    let mut rest = low.strip_suffix([')', ']']).unwrap_or(&low);
+    // A number, or one letter from a to d
+    let digits = rest.len() - rest.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let length = if digits > 0 {
+        digits
+    } else {
+        usize::from(rest.ends_with(['a', 'b', 'c', 'd']))
+    };
+    let number = &rest[rest.len() - length..];
+    let number = match number.parse::<u32>() {
+        Ok(n) => n.to_string(),
+        Err(_) if digits == 0 && length == 1 => number.to_ascii_uppercase(),
+        Err(_) => return None,
+    };
+    rest = rest[..rest.len() - length].trim_end_matches(apart);
+    let word = ["disc", "disk", "dvd", "cd", "d"]
+        .into_iter()
+        .find(|w| rest.ends_with(w))?;
+    rest = &rest[..rest.len() - word.len()];
+    rest = rest.strip_suffix(['(', '[']).unwrap_or(rest);
+    let before = rest.trim_end_matches(apart);
+    let bracket = before.ends_with([']', ')', '}']);
+    let marked_off = before.is_empty() || bracket || before.len() < rest.len();
+    let short = word == "d" && (digits == 0 || !(before.is_empty() || bracket));
+    // Only ASCII letters were made small, so the places are those of the name as written
+    (marked_off && !short).then(|| (&name[..before.len()], format!("Disc {number}")))
+}
+
 /// The name of the disc's folder, if `path` is a stream of a disc. "00800" says nothing to anyone.
 pub fn title(path: &Path) -> Option<String> {
     let stream = path.parent()?;
     let bdmv = stream.parent()?;
     let film = ext(path) == "m2ts" && !in_a_cameras_folder(bdmv);
-    (film && file(stream).eq_ignore_ascii_case("stream") && is_bdmv(bdmv))
-        .then(|| bdmv.parent().map(file))?
-        .filter(|name| !name.is_empty())
+    let folder = (film && file(stream).eq_ignore_ascii_case("stream") && is_bdmv(bdmv))
+        .then(|| bdmv.parent())??;
+    let name = Some(file(folder)).filter(|name| !name.is_empty())?;
+    // "Disc 1" alone says nothing about which film
+    match (mark(&name), folder.parent().map(file)) {
+        (Some(("", disc)), Some(film)) if !film.is_empty() => Some(format!("{film} - {disc}")),
+        _ => Some(name),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn disc_marks() {
+        for (name, before, shown) in [
+            ("Disc 1", "", "Disc 1"),
+            ("CD2", "", "Disc 2"),
+            ("D1", "", "Disc 1"),
+            ("disk 02", "", "Disc 2"),
+            ("DVD b", "", "Disc B"),
+            ("Film (2019) Disc 1", "Film (2019)", "Disc 1"),
+            ("Film.CD2", "Film", "Disc 2"),
+            ("Film - [Disk 10]", "Film", "Disc 10"),
+            ("Film (2019) D1", "Film (2019)", "Disc 1"),
+            ("Ünd (2001)disc 3", "Ünd (2001)", "Disc 3"),
+        ] {
+            assert_eq!(mark(name), Some((before, shown.into())), "{name}");
+        }
+        for name in [
+            "Formula D1",
+            "Film D",
+            "Filmdisc 1",
+            "Film 2",
+            "Film Disc",
+            "Dune Part 2",
+            "ABCD 1",
+            "Disc 99999999999",
+            "1",
+            "",
+        ] {
+            assert_eq!(mark(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn a_stream_is_called_after_the_folder_of_its_disc() {
@@ -78,6 +150,8 @@ mod tests {
             Some("Film (2019)")
         );
         assert_eq!(of("f/Old/bdmv/stream/1.M2TS").as_deref(), Some("Old"));
+        let second = of("f/Film (2019)/Disc 2/BDMV/STREAM/1.m2ts");
+        assert_eq!(second.as_deref(), Some("Film (2019) - Disc 2"));
         // A camcorder's recordings are called by their own names
         let camera = ["f/AVCHD/BDMV/STREAM/1.m2ts", "f/Trip/BDMV/STREAM/1.mts"];
         for other in ["f/Film.m2ts", "f/STREAM/1.m2ts", "f/BDMV/1.m2ts"]
