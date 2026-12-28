@@ -1,5 +1,6 @@
 //! SRT and WebVTT files, turned into what each player asks for.
 use crate::util::TICKS;
+use encoding_rs::*;
 use serde_json::{json, Value};
 
 pub struct Cue {
@@ -21,14 +22,61 @@ fn time(s: &str) -> Option<i64> {
     })?;
     Some(secs * TICKS + format!("{ms:0<3}").get(..3)?.parse::<i64>().ok()? * 10_000)
 }
-/// What Windows-1252 has where Latin-1 has nothing to show: dashes, curly quotes, œ
-const CP1252: [char; 32] = [
-    '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž', '\u{8f}',
-    '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}', 'ž', 'Ÿ',
-];
-/// UTF-16 says so with a mark at the start. Files that are neither that nor UTF-8 are nearly always
-/// Western European.
-fn decode(b: &[u8]) -> String {
+/// The character set that goes with the language in a subtitle file's name, as three letters where
+/// `library::three_letters` knows them and two where it does not
+fn named(lang: &str) -> Option<&'static Encoding> {
+    Some(match lang {
+        "rus" | "ukr" | "bg" | "bul" | "be" | "bel" | "mk" | "mkd" | "mac" => WINDOWS_1251,
+        "ara" | "fa" | "fas" | "per" | "ur" | "urd" => WINDOWS_1256,
+        "heb" => WINDOWS_1255,
+        "ell" | "gre" => WINDOWS_1253,
+        "tur" => WINDOWS_1254,
+        "pol" | "ces" | "cze" | "hun" | "ron" | "rum" | "hr" | "hrv" | "sk" | "slk" | "slo"
+        | "sl" | "slv" => WINDOWS_1250,
+        _ => return None,
+    })
+}
+/// How many of the letters are bytes from 0xC0 up, and how many are ASCII. Tags are not counted.
+/// Also how many are the bytes that are alef and lam in Windows-1256.
+fn letters(b: &[u8]) -> (usize, usize, usize) {
+    let (mut high, mut ascii, mut alef_lam, mut tag) = (0, 0, 0, false);
+    for &c in b {
+        match c {
+            b'<' | b'{' => tag = true,
+            b'>' | b'}' | b'\n' => tag = false,
+            _ if tag => {}
+            0xc0.. => {
+                high += 1;
+                alef_lam += usize::from(c == 0xc7 || c == 0xe1)
+            }
+            _ => ascii += usize::from(c.is_ascii_alphabetic()),
+        }
+    }
+    (high, ascii, alef_lam)
+}
+/// The character set of a file that is not Unicode. The name counts first. Without it this is a
+/// guess, not a detector. In Western European text the letters from 0xC0 up are accents among ASCII
+/// letters, while in Cyrillic and Arabic whole words are made of them: that part is safe for more
+/// than a few words. Arabic is told from Cyrillic by alef and lam, which are a quarter of its
+/// letters, while the Russian letters in those two places are rare. Greek, Hebrew, Thai and KOI8
+/// without a name in the file's name come out wrong, as they did before.
+fn charset(b: &[u8], lang: Option<&str>) -> &'static Encoding {
+    if let Some(e) = lang.and_then(named) {
+        return e;
+    }
+    let (high, ascii, alef_lam) = letters(b);
+    let own_letters = high >= 8 && high > ascii;
+    match lang {
+        // Serbian is written in both alphabets
+        Some("sr" | "srp" | "scc") if own_letters => WINDOWS_1251,
+        Some("sr" | "srp" | "scc") => WINDOWS_1250,
+        _ if !own_letters => WINDOWS_1252,
+        _ if alef_lam * 100 > high * 15 => WINDOWS_1256,
+        _ => WINDOWS_1251,
+    }
+}
+/// A mark at the start says which Unicode it is. Without one, a file that is valid UTF-8 is that.
+fn decode(b: &[u8], lang: Option<&str>) -> String {
     let wide = |b: &[u8], of: fn([u8; 2]) -> u16| {
         char::decode_utf16(b.as_chunks::<2>().0.iter().map(|&c| of(c)))
             .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
@@ -37,26 +85,21 @@ fn decode(b: &[u8]) -> String {
     match b {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
-        _ => {
-            let b = b.strip_prefix(b"\xef\xbb\xbf").unwrap_or(b);
-            std::str::from_utf8(b)
-                .map(String::from)
-                .unwrap_or_else(|_| {
-                    b.iter()
-                        .map(|&c| {
-                            if (0x80..0xa0).contains(&c) {
-                                CP1252[c as usize - 0x80]
-                            } else {
-                                c as char
-                            }
-                        })
-                        .collect()
-                })
-        }
+        [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
+        _ => std::str::from_utf8(b).map_or_else(
+            |_| {
+                charset(b, lang)
+                    .decode_without_bom_handling(b)
+                    .0
+                    .into_owned()
+            },
+            String::from,
+        ),
     }
 }
-pub fn read(b: &[u8]) -> Vec<Cue> {
-    let text = decode(b);
+/// `lang`: the language that the file's name gives, if it is a file of its own
+pub fn read(b: &[u8], lang: Option<&str>) -> Vec<Cue> {
+    let text = decode(b, lang);
     let mut out: Vec<Cue> = vec![];
     let mut open = false;
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
@@ -148,6 +191,7 @@ mod tests {
             00:01:02,000\r\nHello\r\n<i>there</i>\r\n\r\n2\r\nbroken --> \
             x\r\n\r\n3\r\n01:00:00,000 --> 01:00:01,000\r\nEnd"
                 .as_bytes(),
+            None,
         );
         assert_eq!(
             (c.len(), c[0].from, c[0].text.as_str()),
@@ -158,11 +202,15 @@ mod tests {
             .1
             .starts_with("WEBVTT\n\n00:00:01.500 --> 00:01:02.000\nHello"));
         assert_eq!(
-            read(b"1\n00:00:01,000 --> 00:00:02,000\ncaf\xe9")[0].text,
+            read(b"1\n00:00:01,000 --> 00:00:02,000\ncaf\xe9", None)[0].text,
             "café"
         );
         assert_eq!(
-            read(b"1\n00:00:01,000 --> 00:00:02,000\n\x93c\x9cur\x94 \x96 l\x92\x81")[0].text,
+            read(
+                b"1\n00:00:01,000 --> 00:00:02,000\n\x93c\x9cur\x94 \x96 l\x92\x81",
+                None
+            )[0]
+            .text,
             "“cœur” – l’\u{81}"
         );
         let srt = "1\r\n00:00:01,000 --> 00:00:02,000\r\n日本 🎬";
@@ -174,7 +222,62 @@ mod tests {
             b.extend(srt.encode_utf16().flat_map(of));
             // Half a letter at the end of a cut file does no harm
             b.push(0);
-            assert_eq!(read(&b)[0].text, "日本 🎬");
+            assert_eq!(read(&b, None)[0].text, "日本 🎬");
         }
+    }
+    /// What comes out of a file with this text in this character set
+    fn through(text: &str, of: &'static Encoding, lang: Option<&str>) -> String {
+        let (bytes, _, lost) = of.encode(text);
+        assert!(!lost, "{text}");
+        let mut b = b"1\n00:00:01,000 --> 00:00:02,000\n<font color=\"#ffffff\">".to_vec();
+        b.extend_from_slice(&bytes);
+        read(&b, lang)[0].text.split_once('>').unwrap().1.into()
+    }
+    #[test]
+    fn other_alphabets() {
+        // "Привет, мир" in Windows-1251 and "مرحبا" in Windows-1256, byte for byte
+        let head = b"1\n00:00:01,000 --> 00:00:02,000\n";
+        let ru = [&head[..], b"\xcf\xf0\xe8\xe2\xe5\xf2, \xec\xe8\xf0"].concat();
+        let ar = [&head[..], b"\xe3\xd1\xcd\xc8\xc7"].concat();
+        assert_eq!(read(&ru, Some("rus"))[0].text, "Привет, мир");
+        assert_eq!(read(&ar, Some("ara"))[0].text, "مرحبا");
+
+        let russian = "Где ты был вчера вечером? Я ждал тебя, John.";
+        let capitals = "ЗДРАВСТВУЙТЕ! ЭТО ЗА БОЛЬШИМ ЗАБОРОМ.";
+        let arabic = "أين كنت الليلة الماضية؟ لقد انتظرتك طويلا.";
+        for (text, of, lang) in [
+            (russian, WINDOWS_1251, "rus"),
+            (capitals, WINDOWS_1251, "bg"),
+            (arabic, WINDOWS_1256, "ara"),
+        ] {
+            // By the name, without one, and with a word in the name that is no language
+            for lang in [Some(lang), None, Some("web")] {
+                assert_eq!(through(text, of, lang), text, "{lang:?}");
+            }
+        }
+        // Accents, however many, stay Western European
+        for text in [
+            "Été à côté, très gêné: où ça ?",
+            "Über die Brücke läuft ein schöner Bär.",
+            "Þú átt að fá það núna, sjáðu!",
+        ] {
+            assert_eq!(through(text, WINDOWS_1252, None), text);
+        }
+        for (text, of, lang) in [
+            ("Zażółć gęślą jaźń", WINDOWS_1250, "pol"),
+            ("Příliš žluťoučký kůň", WINDOWS_1250, "ces"),
+            ("Şimdi ağır ol, İpek", WINDOWS_1254, "tur"),
+            ("Καλημέρα σας", WINDOWS_1253, "ell"),
+            ("שלום לכולם", WINDOWS_1255, "heb"),
+            ("Добар дан свима", WINDOWS_1251, "sr"),
+            ("Čovek je došao kući", WINDOWS_1250, "sr"),
+        ] {
+            assert_eq!(through(text, of, Some(lang)), text);
+        }
+        // Unicode is taken as it is, whatever the name says
+        assert_eq!(
+            read(&[&head[..], "café".as_bytes()].concat(), Some("rus"))[0].text,
+            "café"
+        );
     }
 }

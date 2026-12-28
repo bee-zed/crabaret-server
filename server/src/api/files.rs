@@ -56,7 +56,7 @@ pub(super) async fn media_file(c: &Ctx<'_>, s: &[&str]) -> Option<Response> {
                     .flatten(),
                 };
                 return Some(
-                    b.and_then(|b| subtitles::write(&subtitles::read(&b), &format))
+                    b.and_then(|b| subtitles::write(&subtitles::read(&b, None), &format))
                         .map_or_else(missing, |(k, t)| reply(StatusCode::OK, k, t)),
                 );
             }
@@ -71,7 +71,7 @@ pub(super) async fn media_file(c: &Ctx<'_>, s: &[&str]) -> Option<Response> {
                 return Some(missing());
             };
             return Some(
-                subtitles::write(&subtitles::read(&b), &format)
+                subtitles::write(&subtitles::read(&b, sub.lang.as_deref()), &format)
                     .map_or_else(missing, |(k, t)| reply(StatusCode::OK, k, t)),
             );
         }

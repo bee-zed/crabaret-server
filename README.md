@@ -13,7 +13,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 - Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them (also `tvshow.nfo` for a series and `season.nfo` for a season)
 - Libraries with one folder or several, as in Jellyfin: the same series in two folders is one
 - Browsing, search, filters, similar titles, resume, next up, watched, favourites
-- Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files
+- Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files. These may be Unicode or a Windows character set: the language in the name (`Film.ru.srt`) says which; without it Western European, Cyrillic and Arabic are told apart by guessing.
 - Subtitles inside MKV and MP4 files (SRT, WebVTT, ASS and MP4 text). They are taken out the first time somebody chooses one, and kept. ASS is shown as plain text, unless the player reads it from the film itself.
 - The audio and subtitles a person chose for each film and episode, also in the next episode
 - Films that are already cut into pieces: HLS (`.m3u8`) and DASH (`.mpd`, MP4 pieces). Nothing is converted. For DASH the server writes matching HLS lists, so apps made for Jellyfin play both. Put each film in its own folder, for example `Film (2020)/master.m3u8` or `Film (2020)/hls/master.m3u8`.
