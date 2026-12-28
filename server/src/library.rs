@@ -1259,13 +1259,20 @@ pub fn scan(
         let id = v.id.clone();
         let from = s.items.len();
         if l.kind == "tvshows" {
-            let d = s.list(l.path());
-            for x in d.dirs {
-                s.series(&x, &id)
+            // The pictures of all folders together, so that the first folder that has one wins
+            let mut files = vec![];
+            for folder in &l.paths {
+                let d = s.list(folder);
+                for x in d.dirs {
+                    s.series(&x, &id)
+                }
+                files.extend(d.files);
             }
-            art(&mut v, &d.files, None, true);
+            art(&mut v, &files, None, true);
         } else {
-            s.movies(l.path(), &id, 0);
+            for folder in &l.paths {
+                s.movies(folder, &id, 0);
+            }
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
         s.items.push(v);
@@ -1476,6 +1483,65 @@ mod tests {
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
+    /// An empty store and these files under a new folder
+    fn made(files: &[&str]) -> (PathBuf, Store) {
+        let d = std::env::temp_dir().join(format!("folders-{}", random_hex(8)));
+        for f in files {
+            let p = d.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, "x").unwrap()
+        }
+        let store = Store::open(&d.join("data")).unwrap();
+        (crate::platform::plain(d), store)
+    }
+    fn of_kind(l: &Library, kind: Kind) -> Vec<String> {
+        let mut v: Vec<_> = l.items().filter(|i| i.kind == kind).collect();
+        v.sort_by(|a, b| (&a.name, &a.sort).cmp(&(&b.name, &b.sort)));
+        v.iter().map(|i| i.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_library_of_two_folders() {
+        let (d, store) = made(&[
+            "disk/One (2001).mp4",
+            "card/Two (2002).mp4",
+            "card/One (2001).mp4",
+            "card/poster.jpg",
+        ]);
+        let folders = [d.join("disk"), d.join("card")];
+        let both = [library_of("Films", "movies", &folders)];
+        let l = scan(&both, &store, false, &|| false).unwrap();
+        // The same film twice is two entries, as in Jellyfin
+        assert_eq!(of_kind(&l, Kind::Movie), ["One", "One", "Two"]);
+        assert_eq!((l.views().count(), l.children(&both[0].id).count()), (1, 3));
+        // Somebody who may see this library has what is in both folders
+        assert_eq!(
+            of_kind(&l.only(&[both[0].id.clone()]), Kind::Movie).len(),
+            3
+        );
+        // A film keeps its id whatever folders its library has
+        let ids = |l: &Library| -> HashSet<String> {
+            let films = l.items().filter(|i| i.kind == Kind::Movie);
+            films.map(|i| i.id.clone()).collect()
+        };
+        let first = [library_of("Films", "movies", &folders[..1])];
+        let less = scan(&first, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&less, Kind::Movie), ["One"]);
+        assert!(ids(&less).is_subset(&ids(&l)) && first[0].id == both[0].id);
+        // A folder inside another one: each film once
+        let nested = [library_of("Films", "movies", &[d.join("card"), d.clone()])];
+        let l = scan(&nested, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One", "One", "Two"]);
+        assert_eq!(
+            l.only(&[nested[0].id.clone()])
+                .children(&nested[0].id)
+                .count(),
+            3
+        );
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn a_file_that_stops_the_server_is_left_alone() {
         let d = std::env::temp_dir().join(format!("hard-{}", random_hex(8)));
