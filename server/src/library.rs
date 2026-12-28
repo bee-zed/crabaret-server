@@ -63,6 +63,8 @@ pub struct Item {
     pub name: String,
     pub sort: String,
     pub path: PathBuf,
+    /// All folders of a library, for a View. `path` is the first one.
+    pub folders: Vec<PathBuf>,
     pub parent: String,
     pub view: String,
     pub series: Option<String>,
@@ -108,6 +110,7 @@ impl Item {
             sort: sort_name(&name),
             name,
             path: path.into(),
+            folders: vec![],
             parent: parent.into(),
             view: view.into(),
             series: None,
@@ -1326,6 +1329,7 @@ pub fn scan(
     for l in libs {
         let mut v = Item::new(Kind::View, l.path(), l.name.clone(), "root", "");
         v.id = l.id.clone();
+        v.folders = l.paths.clone();
         v.collection = l.kind.clone();
         let id = v.id.clone();
         let from = s.items.len();

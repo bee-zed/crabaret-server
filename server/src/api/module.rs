@@ -89,6 +89,7 @@ pub(super) fn status(c: &Ctx) -> Response {
                     "name": v.name,
                     "kind": v.collection,
                     "path": v.path,
+                    "paths": v.folders,
                     "items": l.children(&v.id).count(),
                 })
             })

@@ -75,7 +75,10 @@ pub(super) fn storage(r: &Signed) -> Out {
     let d = f(&app.dir);
     let libs: Vec<_> =
         r.l.views()
-            .map(|v| json!({ "Id": dashed(&v.id), "Name": v.name, "Folders": [f(&v.path)] }))
+            .map(|v| {
+                let folders: Vec<_> = v.folders.iter().map(|p| f(p)).collect();
+                json!({ "Id": dashed(&v.id), "Name": v.name, "Folders": folders })
+            })
             .collect();
     Ok(ok(json!({
         "ProgramDataFolder": d,
@@ -143,16 +146,17 @@ pub(super) fn virtual_folders(r: &Signed) -> Out {
     let all: Vec<_> =
         r.l.views()
             .map(|v| {
+                let paths: Vec<_> = v.folders.iter().map(|p| json!({ "Path": p })).collect();
                 let mut j = json!({
                     "Name": v.name,
-                    "Locations": [v.path],
+                    "Locations": v.folders,
                     "CollectionType": v.collection,
                     "ItemId": v.id,
                     "RefreshStatus": if busy { "Active" } else { "Idle" },
                     "LibraryOptions": {
                         "Enabled": true,
                         "EnableRealtimeMonitor": false,
-                        "PathInfos": [{ "Path": v.path }],
+                        "PathInfos": paths,
                         "TypeOptions": [],
                         "SaveLocalMetadata": false,
                     },
