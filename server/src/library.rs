@@ -1253,19 +1253,19 @@ pub fn scan(
 ) -> Option<Library> {
     let mut s = Scan::new(store, last, stop);
     for l in libs {
-        let mut v = Item::new(Kind::View, &l.path, l.name.clone(), "root", "");
-        v.id = crate::access::folder_id(l);
+        let mut v = Item::new(Kind::View, l.path(), l.name.clone(), "root", "");
+        v.id = l.id.clone();
         v.collection = l.kind.clone();
         let id = v.id.clone();
         let from = s.items.len();
         if l.kind == "tvshows" {
-            let d = s.list(&l.path);
+            let d = s.list(l.path());
             for x in d.dirs {
                 s.series(&x, &id)
             }
             art(&mut v, &d.files, None, true);
         } else {
-            s.movies(&l.path, &id, 0);
+            s.movies(l.path(), &id, 0);
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
         s.items.push(v);
@@ -1302,6 +1302,18 @@ pub fn scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A library as the settings would have it
+    fn library_of(name: &str, kind: &str, paths: &[PathBuf]) -> LibraryConfig {
+        let mut l = [LibraryConfig {
+            id: String::new(),
+            name: name.into(),
+            kind: kind.into(),
+            paths: paths.to_vec(),
+        }];
+        crate::config::give_ids(&mut l);
+        let [l] = l;
+        l
+    }
     #[test]
     fn names() {
         for (s, t, y) in [
@@ -1421,10 +1433,8 @@ mod tests {
             fs::create_dir_all(p.parent().unwrap()).unwrap();
             fs::write(p, "x").unwrap()
         }
-        let lib = |name: &str, kind: &str, path: &str| LibraryConfig {
-            name: name.into(),
-            kind: kind.into(),
-            path: crate::platform::plain(d.join(path)),
+        let lib = |name: &str, kind: &str, path: &str| {
+            library_of(name, kind, &[crate::platform::plain(d.join(path))])
         };
         let libs = [
             lib("All", "movies", "all"),
@@ -1432,7 +1442,7 @@ mod tests {
             lib("Series", "tvshows", "tv"),
         ];
         let l = scan(&libs, &store, false, &|| false).unwrap();
-        let [all, kids, tv] = [0, 1, 2].map(|n| crate::access::folder_id(&libs[n]));
+        let [all, kids, tv] = [0, 1, 2].map(|n| libs[n].id.clone());
         let names = |l: &Library| {
             let mut v: Vec<_> = l.items().map(|i| i.name.clone()).collect();
             v.sort();
@@ -1462,10 +1472,7 @@ mod tests {
             ("All,One,Two", "Episode 1,Season 1,Series,Show", 0, 0)
         );
         // A new name keeps the id, another place does not
-        assert_eq!(
-            crate::access::folder_id(&lib("Other", "movies", "all")),
-            crate::access::folder_id(&libs[0])
-        );
+        assert_eq!(lib("Other", "movies", "all").id, libs[0].id);
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
@@ -1476,11 +1483,7 @@ mod tests {
         fs::create_dir_all(d.join("films")).unwrap();
         fs::write(&film, b"some bytes").unwrap();
         let store = Store::open(&d.join("data")).unwrap();
-        let libs = [LibraryConfig {
-            name: "a".into(),
-            kind: "movies".into(),
-            path: d.join("films"),
-        }];
+        let libs = [library_of("a", "movies", &[d.join("films")])];
         let mut reads = 0;
         let last = |bytes: &str, read: &mut dyn FnMut()| {
             let mut s = Scan::new(&store, true, &|| false);

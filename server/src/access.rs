@@ -2,7 +2,6 @@
 //! which the films and series of other folders do not exist. So every address answers for them as
 //! it does for an id that nobody has.
 use crate::{
-    config::LibraryConfig,
     library::{Image, Library},
     platform,
     store::User,
@@ -63,11 +62,6 @@ fn sort(p: &Path) -> Option<u8> {
         },
     )
 }
-/// The id of a folder, from its kind and its place, so that a new name changes nothing
-pub fn folder_id(l: &LibraryConfig) -> String {
-    md5_hex(&format!("View:{}:{}", l.kind, l.path.display()))
-}
-
 impl App {
     /// For the program itself and for what only administrators may ask
     pub fn everything(&self) -> Seen {
@@ -190,7 +184,7 @@ impl App {
             .config()
             .libraries
             .iter()
-            .map(|l| l.path.clone())
+            .flat_map(|l| l.paths.clone())
             .collect();
         let data = platform::real(&self.dir).ok();
         let own = data.as_ref().is_some_and(|d| real.starts_with(d));
@@ -216,10 +210,18 @@ impl App {
         }
         fits
     }
+    /// The ids of the libraries in the settings, which is what a person's limits name
+    fn library_ids(&self) -> Vec<String> {
+        self.config()
+            .libraries
+            .iter()
+            .map(|l| l.id.clone())
+            .collect()
+    }
     /// Forgets folders that are gone from the settings, so that one that comes later in the same
     /// place is a new one
     pub fn forget_folders(&self) {
-        let known: Vec<_> = self.config().libraries.iter().map(folder_id).collect();
+        let known = self.library_ids();
         self.store.keep_folders(&known);
         let old = |c: &crate::config::Config| c.sign_up_folders.iter().any(|f| !known.contains(f));
         if !old(&self.config()) {
@@ -257,7 +259,7 @@ impl App {
         }
     }
     pub fn known_folders(&self, a: &[Value]) -> Result<Vec<String>, String> {
-        let known: Vec<_> = self.config().libraries.iter().map(folder_id).collect();
+        let known = self.library_ids();
         let mut v = vec![];
         for x in a {
             let id = x

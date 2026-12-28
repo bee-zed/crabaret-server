@@ -2,13 +2,14 @@
 //! pages. The settings file is the only place where settings live: this program and the app that
 //! runs it both change single values in it and leave the rest.
 use crate::{
-    config::{Config, LibraryConfig},
+    config::{self, Config, LibraryConfig},
     platform, prepare,
     util::*,
     App,
 };
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{atomic::Ordering, Arc},
 };
@@ -102,20 +103,19 @@ pub fn folders(app: &App, path: &str) -> Result<Value, String> {
 pub fn show(app: &App) -> Value {
     let (c, l) = (app.config().clone(), app.library());
     let (made, _) = prepare::look(&app.dir, &l, &c);
-    let items_in = |path: &Path| {
-        let view = l.views().find(|v| v.path == path);
-        view.map_or(0, |v| l.children(&v.id).count())
-    };
+    // The last scan may not know a new library yet
+    let items_in = |id: &str| l.children(id).count();
     let libraries: Vec<_> = c
         .libraries
         .iter()
         .map(|x| {
             json!({
-                "id": crate::access::folder_id(x),
+                "id": x.id,
                 "name": x.name,
                 "kind": x.kind,
-                "path": x.path,
-                "items": items_in(&x.path),
+                "path": x.path(),
+                "paths": x.paths,
+                "items": items_in(&x.id),
             })
         })
         .collect();
@@ -149,6 +149,118 @@ pub fn show(app: &App) -> Value {
         // start it again
         "canPrepare": app.control.is_some(), "restartsItself": app.restarts,
     })
+}
+/// One entry of the list of libraries, as it was sent
+struct Sent {
+    id: String,
+    name: String,
+    kind: String,
+    folders: Vec<String>,
+    /// Only `path` was sent, as scripts and older apps do, which know of one folder
+    one: bool,
+}
+impl Sent {
+    fn read(x: &Value) -> Result<Self, String> {
+        let s = |k: &str| x[k].as_str().unwrap_or("").trim().to_string();
+        let (id, name, kind) = (s("id"), s("name"), s("kind"));
+        if name.is_empty() || name.chars().count() > 60 {
+            return Err("Give each library a name of up to 60 characters.".into());
+        }
+        if kind != "movies" && kind != "tvshows" {
+            return Err("A library holds films or series.".into());
+        }
+        // The full list counts where there is one, also when `path` says something else
+        let (folders, one) = match &x["paths"] {
+            Value::Null => (vec![s("path")], true),
+            Value::Array(a) => {
+                let folders = a.iter().map(|p| p.as_str().map(|p| p.trim().to_string()));
+                let folders: Option<Vec<_>> = folders.collect();
+                (folders.ok_or("The folders are not valid.")?, false)
+            }
+            _ => return Err("The folders are not valid.".into()),
+        };
+        if folders.is_empty() {
+            return Err("A library needs a folder.".into());
+        }
+        Ok(Self {
+            id,
+            name,
+            kind,
+            folders,
+            one,
+        })
+    }
+}
+/// The new list of libraries. `old`: the list until now. `check`: whether a folder that is new may
+/// be used, and its real place.
+fn libraries(
+    old: &[LibraryConfig],
+    v: &Value,
+    check: &dyn Fn(&str) -> Result<PathBuf, String>,
+) -> Result<Vec<LibraryConfig>, String> {
+    let sent = v.as_array().ok_or("The folders are not valid.")?;
+    let sent = sent.iter().map(Sent::read).collect::<Result<Vec<_>, _>>()?;
+    // Which of the old libraries each one is: by its id, or else by its first folder
+    let mut claimed = vec![false; old.len()];
+    let mut was: Vec<Option<&LibraryConfig>> = vec![None; sent.len()];
+    for by_id in [true, false] {
+        for (n, x) in sent.iter().enumerate() {
+            if was[n].is_some() {
+                continue;
+            }
+            let found = (0..old.len()).find(|&i| {
+                !claimed[i]
+                    && if by_id {
+                        old[i].id == x.id
+                    } else {
+                        old[i].path() == Path::new(&x.folders[0])
+                    }
+            });
+            if let Some(i) = found {
+                claimed[i] = true;
+                was[n] = Some(&old[i]);
+            }
+        }
+    }
+    // A new library never gets the id of one that was there, or people who may see that one
+    // would see this one
+    let mut taken: HashSet<String> = old.iter().map(|l| l.id.clone()).collect();
+    let mut new: Vec<LibraryConfig> = vec![];
+    for (x, was) in sent.into_iter().zip(was) {
+        let asked: Vec<PathBuf> = match was {
+            // Whoever knows of one folder only does not take the others away
+            Some(o) if x.one && o.path() == Path::new(&x.folders[0]) => o.paths.clone(),
+            _ => x.folders.iter().map(PathBuf::from).collect(),
+        };
+        let mut paths: Vec<PathBuf> = vec![];
+        for p in asked {
+            // A folder that is there already may stay, also when its card is out of the phone
+            // just now
+            let path = match old.iter().flat_map(|l| &l.paths).find(|o| **o == p) {
+                Some(o) => o.clone(),
+                None => check(&p.to_string_lossy())?,
+            };
+            if paths.contains(&path) {
+                return Err("This folder is already in this library.".into());
+            }
+            if new.iter().any(|l| l.paths.contains(&path)) {
+                return Err("This folder is already in another library.".into());
+            }
+            paths.push(path);
+        }
+        let id = match was.filter(|o| o.kind == x.kind) {
+            Some(o) => o.id.clone(),
+            None => config::new_id(&x.kind, &paths[0], &taken),
+        };
+        taken.insert(id.clone());
+        new.push(LibraryConfig {
+            id,
+            name: x.name,
+            kind: x.kind,
+            paths,
+        });
+    }
+    Ok(new)
 }
 /// Changes only what is named. Says whether the program has to start again for it.
 pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
@@ -219,29 +331,7 @@ pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
                 c.port = n;
             }
             "libraries" => {
-                let mut new: Vec<LibraryConfig> = vec![];
-                for x in v.as_array().ok_or("The folders are not valid.")? {
-                    let s = |k: &str| x[k].as_str().unwrap_or("").trim().to_string();
-                    let (name, kind, path) = (s("name"), s("kind"), s("path"));
-                    if name.is_empty() || name.chars().count() > 60 {
-                        return Err("Give each folder a name of up to 60 characters.".into());
-                    }
-                    if kind != "movies" && kind != "tvshows" {
-                        return Err("Folders hold films or series.".into());
-                    }
-                    // A folder that is there already may stay, also when its card is out of the
-                    // phone just now
-                    let path = if c.libraries.iter().any(|o| o.path == Path::new(&path)) {
-                        PathBuf::from(&path)
-                    } else {
-                        allowed(app, &path)?
-                    };
-                    if new.iter().any(|o| o.path == path) {
-                        return Err("This folder is already in the list.".into());
-                    }
-                    new.push(LibraryConfig { name, kind, path });
-                }
-                c.libraries = new;
+                c.libraries = libraries(&c.libraries, v, &|p| allowed(app, p))?;
             }
             _ => return Err(format!("There is no setting {k}.")),
         }
@@ -260,4 +350,69 @@ pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
         "needsRestart": restart && !app.restarts,
         "port": c.port,
     }))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a script or the web app sends, applied to `old`. Every folder that is new is allowed.
+    fn change(old: &[LibraryConfig], v: Value) -> Result<Vec<LibraryConfig>, String> {
+        libraries(old, &v, &|p| Ok(PathBuf::from(p)))
+    }
+    fn folders(l: &LibraryConfig) -> Vec<&str> {
+        l.paths.iter().map(|p| p.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn folders_come_and_go_and_the_library_stays() {
+        let films = |path: &str| json!({ "name": "Films", "kind": "movies", "path": path });
+        let one = change(&[], json!([films("/a")])).unwrap();
+        let id = one[0].id.clone();
+        assert_eq!(id, md5_hex("View:movies:/a"));
+        let with = |paths: Value| json!([{ "id": id, "name": "Films", "kind": "movies", "path": "/a", "paths": paths }]);
+        let two = change(&one, with(json!(["/a", "/b"]))).unwrap();
+        assert_eq!((&two[0].id, folders(&two[0])), (&id, vec!["/a", "/b"]));
+        // A script or an older app knows the first folder only: the others stay
+        let same = change(&two, json!([films("/a")])).unwrap();
+        assert_eq!(same, two);
+        // The first folder goes, while `path` still names it
+        let moved = change(&two, with(json!(["/b"]))).unwrap();
+        assert_eq!((&moved[0].id, folders(&moved[0])), (&id, vec!["/b"]));
+        // A new library in the folder it began with is another one
+        let both = change(
+            &moved,
+            json!([moved[0], { "name": "Old", "kind": "movies", "path": "/a" }]),
+        )
+        .unwrap();
+        assert_eq!(both[0].id, id);
+        assert_ne!(both[1].id, id);
+        // Also when the first one is taken away in the same step
+        let other = change(&moved, json!([films("/a")])).unwrap();
+        assert_ne!(other[0].id, id);
+        // Series instead of films is another library
+        let kind = json!([{ "id": id, "name": "Films", "kind": "tvshows", "paths": ["/b"] }]);
+        assert_ne!(change(&moved, kind).unwrap()[0].id, id);
+    }
+
+    #[test]
+    fn a_folder_is_in_one_library_once() {
+        let twice = json!([{ "name": "Films", "kind": "movies", "paths": ["/a", "/a/"] }]);
+        assert_eq!(
+            change(&[], twice).unwrap_err(),
+            "This folder is already in this library."
+        );
+        let two = json!([
+            { "name": "Films", "kind": "movies", "paths": ["/a", "/b"] },
+            { "name": "More", "kind": "movies", "path": "/b" },
+        ]);
+        assert_eq!(
+            change(&[], two).unwrap_err(),
+            "This folder is already in another library."
+        );
+        let none = json!([{ "name": "Films", "kind": "movies", "paths": [] }]);
+        assert_eq!(change(&[], none).unwrap_err(), "A library needs a folder.");
+        // A folder inside another one is allowed, as between two libraries
+        let inside = json!([{ "name": "Films", "kind": "movies", "paths": ["/a", "/a/b"] }]);
+        assert!(change(&[], inside).is_ok());
+    }
 }

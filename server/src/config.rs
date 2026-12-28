@@ -1,9 +1,10 @@
 //! Settings, written by whatever runs this module (the phone app, or you by hand). See
 //! docs/modules.md.
-use crate::platform;
+use crate::{platform, util::md5_hex};
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     net::{IpAddr, SocketAddr},
     path::{Path, PathBuf},
 };
@@ -62,11 +63,90 @@ fn unseal(secret: &[u8; 32], sealed: &str) -> Option<String> {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(try_from = "Written", into = "Written")]
 pub struct LibraryConfig {
+    /// What users' limits and apps know the library by. Stays when folders come and go.
+    pub id: String,
     pub name: String,
     /// "movies" or "tvshows"
     pub kind: String,
-    pub path: PathBuf,
+    /// The folders, never none. What is added later goes to the end.
+    pub paths: Vec<PathBuf>,
+}
+impl LibraryConfig {
+    /// The first folder: the one that older versions of the server and older apps know
+    pub fn path(&self) -> &Path {
+        &self.paths[0]
+    }
+}
+/// A library as it stands in the settings file. `path` is the first folder, so that an older version
+/// can still read the file. `paths` has all folders, and is left out when there is only one.
+#[derive(Serialize, Deserialize)]
+struct Written {
+    #[serde(default)]
+    id: String,
+    name: String,
+    kind: String,
+    #[serde(default)]
+    path: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    paths: Vec<PathBuf>,
+}
+impl TryFrom<Written> for LibraryConfig {
+    type Error = String;
+    fn try_from(w: Written) -> Result<Self, String> {
+        let mut paths = w.paths;
+        if paths.is_empty() {
+            paths.extend(w.path)
+        }
+        if paths.is_empty() {
+            return Err(format!("the library {} has no folder", w.name));
+        }
+        Ok(Self {
+            id: w.id,
+            name: w.name,
+            kind: w.kind,
+            paths,
+        })
+    }
+}
+impl From<LibraryConfig> for Written {
+    fn from(l: LibraryConfig) -> Self {
+        Self {
+            id: l.id,
+            name: l.name,
+            kind: l.kind,
+            path: l.paths.first().cloned(),
+            paths: if l.paths.len() > 1 { l.paths } else { vec![] },
+        }
+    }
+}
+/// The id a new library gets: from its kind and first folder, as ids were always made, so that an
+/// old settings file gives the ids it gave before. If another library has that one already (it
+/// began with this folder and has others now), a number is added.
+pub fn new_id(kind: &str, first: &Path, taken: &HashSet<String>) -> String {
+    let plain = format!("View:{kind}:{}", first.display());
+    let mut id = md5_hex(&plain);
+    let mut n = 1;
+    while taken.contains(&id) {
+        n += 1;
+        id = md5_hex(&format!("{plain}:{n}"));
+    }
+    id
+}
+/// Gives an id to each library that has none, as in a file from before libraries kept one
+pub fn give_ids(libraries: &mut [LibraryConfig]) {
+    let good =
+        |id: &str| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+    let mut taken: HashSet<String> = libraries
+        .iter()
+        .filter(|l| good(&l.id))
+        .map(|l| l.id.clone())
+        .collect();
+    for l in libraries.iter_mut().filter(|l| !good(&l.id)) {
+        l.id = new_id(&l.kind, l.path(), &taken);
+        taken.insert(l.id.clone());
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -240,9 +320,10 @@ impl Config {
             Ok(b) => {
                 let mut c: Self = serde_json::from_slice(&b)
                     .map_err(|e| format!("{} is not valid: {e}", p.display()))?;
-                for l in &mut c.libraries {
-                    l.path = platform::plain(std::mem::take(&mut l.path))
+                for p in c.libraries.iter_mut().flat_map(|l| &mut l.paths) {
+                    *p = platform::plain(std::mem::take(p))
                 }
+                give_ids(&mut c.libraries);
                 if c.tmdb_key.starts_with(SEALED) {
                     match secret.and_then(|s| unseal(s, &c.tmdb_key)) {
                         Some(k) => c.tmdb_key = k,
@@ -396,6 +477,67 @@ mod tests {
             (of("10.0.0.1", ""), of("10.0.0.1", "nonsense")),
             ("10.0.0.1".into(), "10.0.0.1".into())
         );
+    }
+    #[test]
+    fn an_old_file_keeps_its_ids() {
+        let d = std::env::temp_dir().join(format!("ids-{}", crate::util::random_hex(4)));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("config.json");
+        let text = r#"{"libraries":[{"name":"Films","kind":"movies","path":"/films"},
+            {"name":"Series","kind":"tvshows","path":"/tv"}]}"#;
+        std::fs::write(&p, text).unwrap();
+        // As versions up to 0.4.2 made them
+        let before = [md5_hex("View:movies:/films"), md5_hex("View:tvshows:/tv")];
+        let mut c = Config::load_with(&p, None).unwrap();
+        assert_eq!(
+            [&c.libraries[0].id, &c.libraries[1].id],
+            [&before[0], &before[1]]
+        );
+        // Written down with the next save. One folder: the file says `path` alone, as before.
+        c.save_with(&p, None).unwrap();
+        let written = std::fs::read_to_string(&p).unwrap();
+        assert!(written.contains(&before[0]) && written.contains(r#""path":"/films""#));
+        assert!(!written.contains("paths"));
+        // With two folders the first is still in `path`, and neither changes the id
+        c.libraries[0].paths.push("/more".into());
+        c.save_with(&p, None).unwrap();
+        let written = std::fs::read_to_string(&p).unwrap();
+        assert!(
+            written.contains(r#""path":"/films","paths":["/films","/more"]"#),
+            "{written}"
+        );
+        let mut again = Config::load_with(&p, None).unwrap();
+        assert_eq!(again.libraries, c.libraries);
+        // The first folder goes: the library stays the same one
+        again.libraries[0].paths.remove(0);
+        again.save_with(&p, None).unwrap();
+        let c = Config::load_with(&p, None).unwrap();
+        assert_eq!(
+            (&c.libraries[0].id, c.libraries[0].path()),
+            (&before[0], Path::new("/more"))
+        );
+        std::fs::remove_dir_all(d).ok();
+    }
+    #[test]
+    fn no_two_libraries_get_one_id() {
+        let first = md5_hex("View:movies:/films");
+        let mut l = [
+            LibraryConfig {
+                id: first.clone(),
+                name: "Moved on".into(),
+                kind: "movies".into(),
+                paths: vec!["/more".into()],
+            },
+            LibraryConfig {
+                id: String::new(),
+                name: "New".into(),
+                kind: "movies".into(),
+                paths: vec!["/films".into()],
+            },
+        ];
+        give_ids(&mut l);
+        assert_eq!(l[0].id, first);
+        assert!(l[1].id != first && l[1].id.len() == 32);
     }
     #[test]
     fn only_new_servers_get_the_new_port() {
