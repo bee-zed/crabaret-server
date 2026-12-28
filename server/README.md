@@ -90,6 +90,7 @@ Sizes differ a lot. The first line of each file says what it is for.
 | `api/public.rs` | Answers for people who are not signed in. |
 | `api/accounts.rs` | Users, signing in, new accounts, rights. |
 | `api/items.rs` | Browsing and searching. |
+| `api/home.rs` | The rows of the home screen. |
 | `api/userdata.rs` | Watched, progress, favourites. |
 | `api/sessions.rs` | What apps report while they play; who is connected. |
 | `api/playback_info.rs` | How a film should be played. |
@@ -101,12 +102,51 @@ Sizes differ a lot. The first line of each file says what it is for.
 | `api/web.rs` | The web app's files. |
 | `api/work.rs` | A limit on how much heavy work runs at once. |
 
+### The rows of the home screen
+
+The server chooses them, so that the web app and the Android app show the same. An app only draws
+what it gets, under what it builds itself from Jellyfin's answers (Continue watching, Next up).
+
+`GET /Crabaret/Home/Rows` (signed in). `userId`: an administrator may name somebody else.
+`fields`: as for lists. `limit`: the most rows, 8 at most. The answer:
+
+```
+{ "Rows": [ { "Id": "genre-comedy", "Kind": "Genre", "Title": "More Comedy", "Subject": "Comedy",
+              "Items": [ …as in a list… ], "More": { …or null } } ] }
+```
+
+`Title` is English. `Kind` and `Subject` let an app word it itself. `More` holds the query for
+`/Users/{id}/Items` that shows the whole row; it may also list some that the row left out (no room,
+already in two other rows, or begun). Without rows the answer is `{"Rows":[]}`.
+
+The rows, in their order. "Unseen" means neither watched nor begun.
+
+| `Kind` | `Subject` | What is in it |
+| --- | --- | --- |
+| `TopUnseen` | | Unseen with a rating, best first. |
+| `Genre` | the genre | Up to three: the genres watched most, lately watched weighing more, else the largest. Unwatched first, then by rating. |
+| `Recent` | | Unseen from this year and last, newest first. |
+| `Decade` | `1990` | One decade, another one on another day. |
+| `Short` | | Unseen films under 90 minutes. |
+| `Again` | | Watched more than 180 days ago, or watched and a favourite. |
+| `Favourites` | | Favourites. |
+| `Actor`, `Director` | the name | One row: who has the most among the unseen. |
+
+Rules for all of them:
+
+- Films and series only, and only those with a poster.
+- A row has at least 6 items and at most 20. An item stands in two rows at most, the first ones.
+- A genre that would repeat more than half of a row already there is passed over.
+- At most 8 rows, so in a large library the last kinds may find no room.
+- The same all day (UTC) for the same person; what is watched or marked can change it.
+
 ### What is behind the addresses
 
 | File | What it is for |
 | --- | --- |
 | `library.rs` | Finds films and series in folders and understands their names. |
 | `query.rs` | Filtering, searching and sorting. |
+| `rows.rs` | Which films and series make the rows of the home screen. |
 | `dto.rs` | Turns our data into the JSON that Jellyfin apps expect. |
 | `store.rs` | The database: users, sign-ins, progress, preferences. |
 | `access.rs` | Which folders each person may see. |
