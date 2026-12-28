@@ -11,6 +11,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 ## What works
 - Sign-in, users, administrators, changing passwords
 - Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them
+- Libraries with one folder or several, as in Jellyfin: the same series in two folders is one
 - Browsing, search, filters, similar titles, resume, next up, watched, favourites
 - Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files
 - Subtitles inside MKV and MP4 files (SRT, WebVTT, ASS and MP4 text). They are taken out the first time somebody chooses one, and kept. ASS is shown as plain text, unless the player reads it from the film itself.
@@ -66,3 +67,5 @@ For step by step instructions see `docs/running.md`. By hand, on a computer: `me
 ```json
 { "serverName": "Living room", "port": 16192, "libraries": [{ "name": "Films", "kind": "movies", "path": "/media/films" }] }
 ```
+
+A library with several folders has them in `paths`, see `docs/modules.md`, "Libraries and their folders".

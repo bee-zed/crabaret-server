@@ -84,7 +84,7 @@ Piece `n` holds the film from `n * pieceSeconds` on. The files are `v-start.mp4`
 
 ## Accounts without anybody signed in
 
-A setting with `"people": "first"` in `module.json` is a switch under Phone options, Users, as long as there is no administrator (`administrator` in `status`). After that the page Users has the people, those who wait, and the switches for sign-up. `status` has what it needs: `waiting` (a number), `signUp` (`open`, `approval`, `allFolders`, `folders`) and the `id` of each folder in `libraries`.
+A setting with `"people": "first"` in `module.json` is a switch under Phone options, Users, as long as there is no administrator (`administrator` in `status`). After that the page Users has the people, those who wait, and the switches for sign-up. `status` has what it needs: `waiting` (a number), `signUp` (`open`, `approval`, `allFolders`, `folders`) and in `libraries` each library's `id`, `name`, `kind`, `path` (its first folder), `paths` (all of them) and `items`.
 
 | Setting | Meaning |
 | --- | --- |
@@ -141,13 +141,34 @@ Only the phone app installs, and only after a press (`android/app/src/updates`).
 
 `-Pstore` builds the app without any of this, and without the permission `REQUEST_INSTALL_PACKAGES`. It starts the server with `UPDATE_CHECK=off`. The test copy (`-Pbench`) has none of it either. For tests, `UPDATE_FILE` names another address and `UPDATE_WAIT` the seconds until the first look.
 
+## Libraries and their folders
+
+A library holds films or series and has one folder or several, as in Jellyfin. What is in its folders shows as one library. `libraries` in `POST /Crabaret/Settings` is the whole list; in the settings file it has the same form.
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `kind` | `kind` is `movies` or `tvshows` |
+| `path` | The first folder. Older versions of the server and older apps know only this one |
+| `paths` | All folders, the first one first. Counts wherever it is given. The settings file leaves it out when there is one folder |
+| `id` | Made by the server, never by the sender. Send it back, so that the library stays the same one |
+
+A sender that gives only `path`, and names the first folder of a library that is there, keeps all folders of that library. A folder may be in one library once. `GET /Library/VirtualFolders` lists the folders in `Locations` and `PathInfos`; Jellyfin's addresses for changing them are not there.
+
+- The same series in two folders of a library is one series: same folder name, and no different year or number in `tvshow.nfo`. The first folder gives the series its id. Two folders of series inside one folder stay two.
+- The same film in two folders is two entries, as in Jellyfin.
+
+An older version of the server reads such a file and shows only the first folder of each library. When it saves settings it drops the others, and the ids. It makes a library's id from its first folder, so where the folder a library began with has been removed, people who are limited to some libraries lose that one until an administrator chooses it again.
+
 ## Folders per person
+
+(Here "folders" are libraries, as apps made for Jellyfin call them.)
 
 The policy of a user has `EnableAllFolders` and `EnabledFolders`, as in Jellyfin. The ids are those of `/UserViews`, and `libraries` in `/Crabaret/Settings` has them too. Administrators always see everything.
 
 - The rule is in one place, `server/src/access.rs`: each request gets a library made for the person behind it, in which other folders do not exist. So every address answers as it does for an unknown id, and a new address follows the rule by itself, as long as it uses the library of the request.
-- The id of a folder comes from its path and its kind. Another name changes nothing. Another path, or a folder that was removed and added again, is a new folder, and limited people do not see it until an administrator chooses it for them.
-- A film that is in two folders is there for somebody who may see one of them.
+- A library keeps its id, also when its name changes or folders come and go. A library that was removed and added again, or that changed from films to series, is a new one, and limited people do not see it until an administrator chooses it for them.
+- Limits are per library, not per folder.
+- A film that is in two libraries, because a folder of one lies inside a folder of the other, is there for somebody who may see one of them.
 - Changes count at once, also for tokens and tickets given out before. A film that is being sent stops.
 - Pictures are fetched without a sign-in, as in Jellyfin. Their tag has a mark that says for whom it was made, so apps must send tags as they got them.
 - With `mediaSignIn` off, files without a sign-in come only from folders that everybody may see.
