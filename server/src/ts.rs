@@ -425,7 +425,8 @@ mod tests {
             180,
         );
         b.extend(pes(0x101, 90_000, &mpeg));
-        b.extend(pes(0x102, 90_000, &[0x0B, 0x77, 0, 0, 0x1E, 0x40, 0xE1, 0]));
+        let ac3 = [0x0B, 0x77, 0, 0, 0x1E, 0x40, 0xE1, 0, 0, 0];
+        b.extend(pes(0x102, 90_000, &[ac3, ac3].concat()));
         b
     }
     #[test]

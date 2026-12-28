@@ -377,6 +377,32 @@ fn vc1_speed(b: &mut Bits) -> Option<f64> {
 fn frame<'a>(es: &'a [u8], starts: impl Fn(&[u8]) -> bool + 'a) -> Option<&'a [u8]> {
     (0..es.len()).map(|n| &es[n..]).find(|f| starts(f))
 }
+/// Where a sound frame begins that another like it follows. Looking for one alone is not enough:
+/// the few bytes that begin a frame also turn up by chance. `key`: what two frames of one stream
+/// have in common, or None where no frame begins. `reach`: how far apart they may be.
+fn repeated(es: &[u8], reach: usize, key: impl Fn(&[u8]) -> Option<[u8; 3]>) -> Option<&[u8]> {
+    // The latest places, few of them: chance matches must not add up
+    let mut seen: Vec<([u8; 3], usize)> = vec![];
+    for n in 0..es.len() {
+        let Some(k) = key(&es[n..]) else { continue };
+        match seen.iter_mut().find(|s| s.0 == k) {
+            // Frames are longer than this
+            Some(s) if n - s.1 < 8 => {}
+            Some(s) if n - s.1 <= reach => return es.get(s.1..),
+            Some(s) => s.1 = n,
+            None => {
+                if seen.len() == 64 {
+                    seen.remove(0);
+                }
+                seen.push((k, n));
+            }
+        }
+    }
+    None
+}
+/// For AAC and MPEG audio, whose frames follow each other closely
+const NEAR: usize = 8 << 10;
+
 /// Channels and samples a second
 fn sound(t: &mut Track, channels: u32, rate: u32) {
     (t.channels, t.rate) = (channels, rate);
@@ -385,17 +411,22 @@ fn sound(t: &mut Track, channels: u32, rate: u32) {
 const DOLBY_RATES: [u32; 3] = [48_000, 44_100, 32_000];
 const DOLBY_CHANNELS: [u32; 8] = [2, 1, 2, 3, 3, 4, 4, 5];
 
-/// AC-3 and E-AC-3 begin alike; a number in the sixth byte tells them apart
+/// What two frames of one AC-3 or E-AC-3 stream share. The sixth byte tells the two kinds apart.
+fn dolby_key(f: &[u8]) -> Option<[u8; 3]> {
+    let f = f.get(..8).filter(|f| f[..2] == [0x0B, 0x77])?;
+    match f[5] >> 3 {
+        // A rate and a frame size that exist
+        0..=10 => (f[4] >> 6 != 3 && f[4] & 63 < 38).then_some([0, f[4], f[5]]),
+        // Not a frame that only adds to the one before
+        11..=16 => (f[2] >> 6 != 1 && f[2] >> 6 != 3).then_some([1, f[4], f[5] >> 3]),
+        _ => None,
+    }
+}
+
+/// AC-3 and E-AC-3 begin alike, and are told apart by a number in the sixth byte
 fn dolby(t: &mut Track, es: &[u8]) -> Option<()> {
-    let head = frame(es, |f| {
-        f.len() >= 8 && f[..2] == [0x0B, 0x77] && f[5] >> 3 <= 16 && f[4] >> 6 != 3
-    })
-    // E-AC-3 may also run at half the rates, which the fourth value announces
-    .or_else(|| {
-        frame(es, |f| {
-            f.len() >= 8 && f[..2] == [0x0B, 0x77] && (11..=16).contains(&(f[5] >> 3))
-        })
-    })?;
+    // Any distance: a Blu-ray has all of TrueHD between one AC-3 frame and the next
+    let head = repeated(es, usize::MAX, dolby_key)?;
     if head[5] >> 3 > 10 {
         return eac3(t, head);
     }
@@ -454,8 +485,10 @@ fn adts(t: &mut Track, es: &[u8]) -> Option<()> {
         96_000, 88_200, 64_000, 48_000, 44_100, 32_000, 24_000, 22_050, 16_000, 12_000, 11_025,
         8000, 7350,
     ];
-    let head = frame(es, |f| {
-        f.len() >= 4 && f[0] == 0xFF && f[1] & 0xF6 == 0xF0 && usize::from(f[2] >> 2 & 15) < 13
+    let head = repeated(es, NEAR, |f| {
+        let found =
+            f.len() >= 4 && f[0] == 0xFF && f[1] & 0xF6 == 0xF0 && usize::from(f[2] >> 2 & 15) < 13;
+        found.then(|| [f[1], f[2], f[3] >> 6])
     })?;
     let rate = rates[usize::from(head[2] >> 2 & 15)];
     // 0: said elsewhere; 7 means eight
@@ -470,15 +503,17 @@ fn adts(t: &mut Track, es: &[u8]) -> Option<()> {
 /// MP1, MP2 and MP3, which only the header of a frame tells apart
 fn mpeg_audio(t: &mut Track, es: &[u8]) -> Option<()> {
     let rates = [44_100, 48_000, 32_000];
-    let head = frame(es, |f| {
-        f.len() >= 4
+    let head = repeated(es, NEAR, |f| {
+        let found = f.len() >= 4
             && f[0] == 0xFF
             && f[1] & 0xE0 == 0xE0
             // A version, a layer, a speed and a rate that exist
             && f[1] >> 3 & 3 != 1
             && f[1] >> 1 & 3 != 0
             && !matches!(f[2] >> 4, 0 | 15)
-            && f[2] >> 2 & 3 != 3
+            && f[2] >> 2 & 3 != 3;
+        // The speed may change from frame to frame, and so may the kind of stereo
+        found.then(|| [f[1], f[2] & 0x0C, u8::from(f[3] >> 6 == 3)])
     })?;
     let slower = match head[1] >> 3 & 3 {
         3 => 1,
@@ -647,8 +682,11 @@ mod tests {
     }
     #[test]
     fn sounds() {
-        let heard = |codec: &str, es: &[u8]| {
-            let t = of(codec, es);
+        // Two frames of the kind given, as in a stream
+        let heard = |codec: &str, frame: &[u8]| {
+            let mut frame = frame.to_vec();
+            frame.resize(frame.len().max(16), 0);
+            let t = of(codec, &[frame.clone(), frame].concat());
             (t.codec, t.channels, t.rate)
         };
         let ac3 = [0x0B, 0x77, 0, 0, 0x1E, 0x40, 0xE1, 0];
@@ -683,6 +721,38 @@ mod tests {
             ("pcm_bluray".into(), 6, 48_000)
         );
         assert_eq!(heard("truehd", &[1, 2, 3]), ("truehd".into(), 0, 0));
+    }
+    #[test]
+    fn a_chance_match_is_not_a_frame() {
+        // Something that looks like the beginning of a frame, and then the real frames
+        for (codec, chance, frame, want) in [
+            (
+                "ac3",
+                &[0x0B, 0x77, 0, 0, 0x5E, 0x40, 0x21, 0][..],
+                &[0x0B, 0x77, 0, 0, 0x1E, 0x40, 0xE1, 0][..],
+                (6, 48_000),
+            ),
+            (
+                "aac",
+                &[0xFF, 0xF1, 0x50, 0x40],
+                &[0xFF, 0xF1, 0x4C, 0x80],
+                (2, 48_000),
+            ),
+            (
+                "mp2",
+                &[0xFF, 0xFB, 0x92, 0xC0],
+                &[0xFF, 0xFD, 0x94, 0x00],
+                (2, 48_000),
+            ),
+        ] {
+            let real = [frame, &[0; 40]].concat();
+            let es = [chance, &[0; 40], &real, &real].concat();
+            let t = of(codec, &es);
+            assert_eq!((t.channels, t.rate), want, "{codec}");
+            // One alone says nothing
+            let t = of(codec, &[chance, &[0; 40]].concat());
+            assert_eq!((t.channels, t.rate), (0, 0), "{codec}");
+        }
     }
     #[test]
     fn speeds_of_films() {
