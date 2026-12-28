@@ -488,6 +488,14 @@ pub fn item(
         put(&mut m, "ChildCount", Some(l.children(&i.id).count().into()))
     }
 
+    // Kind of picture -> tag as sent -> placeholder, for the item's own pictures and those of its
+    // series that are named below
+    let mut blurs = Map::new();
+    let mut blur = |kind: &str, x: &Image| {
+        if let Some(h) = app.store.blur(&x.tag) {
+            blurs.entry(kind).or_insert_with(|| json!({}))[l.tag(x)] = h.into()
+        }
+    };
     let mut tags = Map::new();
     for (k, x) in [
         ("Primary", &i.primary),
@@ -496,6 +504,7 @@ pub fn item(
     ] {
         if let Some(x) = x {
             tags.insert(k.into(), l.tag(x).into());
+            blur(k, x);
         }
     }
     put(&mut m, "ImageTags", Some(tags.into()));
@@ -510,7 +519,7 @@ pub fn item(
                 .into(),
         ),
     );
-    put(&mut m, "ImageBlurHashes", Some(json!({})));
+    i.backdrop.iter().for_each(|x| blur("Backdrop", x));
     if let Some(s) = i.series.as_deref().and_then(|s| l.get(s)) {
         put(&mut m, "SeriesName", Some(s.name.clone().into()));
         put(&mut m, "SeriesId", Some(s.id.clone().into()));
@@ -519,17 +528,21 @@ pub fn item(
             "SeriesPrimaryImageTag",
             s.primary.as_ref().map(|p| l.tag(p).into()),
         );
+        s.primary.iter().for_each(|x| blur("Primary", x));
         if let Some(b) = s.backdrop.as_ref().filter(|_| i.backdrop.is_none()) {
             put(&mut m, "ParentBackdropItemId", Some(s.id.clone().into()));
-            put(&mut m, "ParentBackdropImageTags", Some(json!([l.tag(b)])))
+            put(&mut m, "ParentBackdropImageTags", Some(json!([l.tag(b)])));
+            blur("Backdrop", b)
         }
         if let Some(b) = &s.logo {
             put(&mut m, "ParentLogoItemId", Some(s.id.clone().into()));
-            put(&mut m, "ParentLogoImageTag", Some(l.tag(b).into()))
+            put(&mut m, "ParentLogoImageTag", Some(l.tag(b).into()));
+            blur("Logo", b)
         }
         if let Some(b) = &s.thumb {
             put(&mut m, "ParentThumbItemId", Some(s.id.clone().into()));
-            put(&mut m, "ParentThumbImageTag", Some(l.tag(b).into()))
+            put(&mut m, "ParentThumbImageTag", Some(l.tag(b).into()));
+            blur("Thumb", b)
         }
         if w.full {
             put(
@@ -539,6 +552,7 @@ pub fn item(
             )
         }
     }
+    put(&mut m, "ImageBlurHashes", Some(blurs.into()));
     if i.kind == Kind::Episode {
         if let Some(s) = i.season.as_deref().and_then(|s| l.get(s)) {
             put(&mut m, "SeasonId", Some(s.id.clone().into()));
