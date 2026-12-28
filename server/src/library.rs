@@ -1502,10 +1502,8 @@ impl<'a> Scan<'a> {
                     .iter()
                     .filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str()))
                 {
-                    // As in Jellyfin, a folder directly in the series folder says the season, and
-                    // one further down counts only where those above it say none
-                    let own = || seasons::number(&file(q), &file(root));
-                    let season = n.or_else(own);
+                    // The folder nearest to the file says the season
+                    let season = seasons::number(&file(q), &file(root)).or(n);
                     folders.push((q.clone(), season, depth + 1, root))
                 }
             }
@@ -1595,12 +1593,12 @@ fn season_text(season: &mut Item, homes: &[PathBuf], dirs: &[PathBuf], n: i64) {
         .map(|p| {
             p.ancestors()
                 .take_while(|a| !dirs.iter().any(|d| d == a))
-                // The outermost, which lies directly in the series folder
-                .last()
                 .filter(|a| {
-                    let series = a.parent().map(file).unwrap_or_default();
+                    let series = dirs.iter().find(|d| a.starts_with(d));
+                    let series = series.map(|d| file(d)).unwrap_or_default();
                     seasons::number(&file(a), &series) == Some(n)
                 })
+                .last()
                 .unwrap_or(p)
         })
         .flat_map(|p| list(p).map(|d| d.files).unwrap_or_default())
@@ -2285,6 +2283,31 @@ mod tests {
         });
         let seasons = [1, 2, 3, 4, 5, 6, 7, 9, 10, 0];
         assert_eq!(told, seasons.map(|s| (s, 1)));
+    }
+
+    #[test]
+    fn of_folders_in_folders_the_nearest_says_the_season() {
+        let (d, store) = made(&[
+            "tv/Show/S01-S05 Pack/Season 2/Show S02E01.mkv",
+            "tv/Show/S01-S05 Pack/Season 2/poster.jpg",
+            "tv/Show/1080p/Season 3/01.mkv",
+        ]);
+        let told = "<season><plot>The second.</plot></season>";
+        fs::write(d.join("tv/Show/S01-S05 Pack/Season 2/season.nfo"), told).unwrap();
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let mut seasons: Vec<_> = l.items().filter(|i| i.kind == Kind::Season).collect();
+        seasons.sort_by_key(|s| s.index);
+        let found: Vec<_> = seasons
+            .iter()
+            .map(|s| (s.index, s.primary.is_some(), s.overview.as_deref()))
+            .collect();
+        assert_eq!(
+            found,
+            [(Some(2), true, Some("The second.")), (Some(3), false, None)]
+        );
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
