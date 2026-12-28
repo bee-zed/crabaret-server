@@ -39,3 +39,21 @@ pub fn title(path: &Path) -> Option<String> {
         .then(|| bdmv.parent().map(file))?
         .filter(|name| !name.is_empty())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_stream_is_called_after_the_folder_of_its_disc() {
+        let of = |p: &str| title(Path::new(p));
+        assert_eq!(
+            of("f/Film (2019)/BDMV/STREAM/00800.m2ts").as_deref(),
+            Some("Film (2019)")
+        );
+        assert_eq!(of("f/Old/bdmv/stream/1.mts").as_deref(), Some("Old"));
+        for other in ["f/Film.m2ts", "f/STREAM/1.m2ts", "f/BDMV/1.m2ts"] {
+            assert_eq!(of(other), None, "{other}");
+        }
+    }
+}
