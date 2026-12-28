@@ -356,18 +356,23 @@ pub fn open(
         "converting {} while it is watched, {width}x{height}",
         i.name
     ));
-    // Frees the place when the viewer is gone without a word
+    // Frees the place when the viewer is gone without a word, and at once when their sign-in
+    // ends: signed out, signed in again on the same device, or signed out by an administrator
     let (a, t) = (app.clone(), ticket.to_string());
+    let mut ended = app.store.ended.subscribe();
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(Duration::from_secs(20)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+                _ = ended.changed() => {}
+            }
             let Some(over) = a
                 .watching
                 .lock()
                 .unwrap()
                 .as_ref()
                 .filter(|l| l.ticket == t)
-                .map(|l| !taken(&a, l, "", ""))
+                .map(|l| a.store.session(&l.token).is_none() || !taken(&a, l, "", ""))
             else {
                 break;
             };
