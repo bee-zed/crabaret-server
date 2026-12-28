@@ -154,7 +154,7 @@ A library holds films or series and has one folder or several, as in Jellyfin. W
 
 A sender that gives only `path`, and names the first folder of a library that is there, keeps all folders of that library. A folder may be in one library once. `GET /Library/VirtualFolders` lists the folders in `Locations` and `PathInfos`; Jellyfin's addresses for changing them are not there.
 
-- The same series in two folders of a library is one series: same folder name, and no different year or number in `tvshow.nfo`. The first folder gives the series its id. Two folders of series inside one folder stay two.
+- The same series in two folders of a library is one series: same folder name, and no different year or number in `tvshow.nfo`. The first folder gives the series its id. Where several could be meant, the one with the same year is, and without such a one the folder stays apart. Two folders of series inside one folder stay two.
 - The same film in two folders is two entries, as in Jellyfin.
 
 An older version of the server reads such a file and shows only the first folder of each library. When it saves settings it drops the others, and the ids. It makes a library's id from its first folder, so where the folder a library began with has been removed, people who are limited to some libraries lose that one until an administrator chooses it again.
