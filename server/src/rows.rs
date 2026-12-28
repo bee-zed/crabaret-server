@@ -823,8 +823,10 @@ mod tests {
         };
         let l = Library::of(all.clone());
         assert!(row(&l, &marked_as(5), "favourites").is_none());
-        let r = row(&l, &marked_as(6), "favourites").unwrap();
+        let data = marked_as(6);
+        let r = row(&l, &data, "favourites").unwrap();
         assert_eq!(r.items.len(), 6);
+        assert_eq!(listed(&l, &data, r.more.as_ref().unwrap()).len(), 6);
     }
 
     fn with(name: &str, kind: &str) -> Person {
@@ -876,16 +878,28 @@ mod tests {
         let mut data = marked(&all[..8], favourite);
         data.extend(marked(&all[8..16], watched(3)));
         let l = Library::of(all);
-        let mut checked = 0;
+        let mut checked = vec![];
         for r in rows(&l, &data, "ann", DAY, MOST_ROWS) {
             let Some(more) = &r.more else { continue };
             let full = listed(&l, &data, more);
             for i in &r.items {
                 assert!(full.iter().any(|x| x.id == i.id), "{}: {}", r.id, i.name);
             }
-            checked += 1;
+            checked.push(r.kind);
         }
-        assert!(checked >= 5);
+        for kind in ["TopUnseen", "Genre", "Recent", "Decade"] {
+            assert!(checked.contains(&kind), "{kind} was not checked");
+        }
+    }
+
+    #[test]
+    fn more_of_an_actor_lists_everything_in_the_row() {
+        let l = Library::of(films("Film", 8, |i, _| {
+            i.people = vec![with("Cy", "Actor")]
+        }));
+        let r = row(&l, &Data::new(), "person").unwrap();
+        let full = listed(&l, &Data::new(), r.more.as_ref().unwrap());
+        assert_eq!(full.len(), r.items.len());
     }
 
     #[test]

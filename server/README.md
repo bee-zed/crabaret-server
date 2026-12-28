@@ -115,7 +115,8 @@ what it gets, under what it builds itself from Jellyfin's answers (Continue watc
               "Items": [ …as in a list… ], "More": { …or null } } ] }
 ```
 
-`Title` is English. `Kind` and `Subject` let an app word it itself. `More` holds the query for
+`Title` is English. `Kind` and `Subject` let an app word it itself. `More` holds the query (encode
+its values for the address: a genre may hold `&`) for
 `/Users/{id}/Items` that shows the whole row; it may also list some that the row left out (no room,
 already in two other rows, or begun). Without rows the answer is `{"Rows":[]}`.
 
