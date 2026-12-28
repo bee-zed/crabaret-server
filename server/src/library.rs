@@ -2275,13 +2275,15 @@ mod tests {
             "Show/Show.S08.1080p.WEB/Show.S09E01.mkv",
             "Show/Season 10/Disc 2/01.mkv",
             "Show/Show Specials/01.mkv",
+            "Dated (2010)/Dated Season 1/01 - x.mkv",
+            "Dated (2010)/Dated Season 2/01 - x.mkv",
         ];
         let found = numbered(&files);
         let told = files.map(|f| {
             let e = &found[f];
             (e.parent_index.unwrap(), e.index.unwrap())
         });
-        let seasons = [1, 2, 3, 4, 5, 6, 7, 9, 10, 0];
+        let seasons = [1, 2, 3, 4, 5, 6, 7, 9, 10, 0, 1, 2];
         assert_eq!(told, seasons.map(|s| (s, 1)));
     }
 

@@ -2,6 +2,8 @@
 //! "Staffel 2", "2. Staffel", "Temporada 2", "Show S02", "Show Season 2" in the folder of Show,
 //! "Specials" and more.
 
+use crate::library::title_year;
+
 /// The words for "season" that Jellyfin knows
 const WORDS: &[&str] = &[
     "시즌",
@@ -30,10 +32,16 @@ const WORDS: &[&str] = &[
 
 /// The season of the folder `name` inside the series folder called `series`
 pub fn number(name: &str, series: &str) -> Option<i64> {
-    as_jellyfin(name, series).or_else(|| as_before(name))
+    // "Show Season 2" in the folder "Show (2010)": Jellyfin looks for the whole name of the series
+    // folder, finds no season, and puts both "Show Season 1" and "Show Season 2" in season 1
+    let without_year = || as_jellyfin(name, &title_year(series).0);
+    as_jellyfin(name, series)
+        .or_else(without_year)
+        .or_else(|| as_before(name))
 }
 
-fn as_jellyfin(name: &str, series: &str) -> Option<i64> {
+/// As Jellyfin alone reads it
+pub fn as_jellyfin(name: &str, series: &str) -> Option<i64> {
     if let Some(n) = s_and_number(name) {
         return Some(n);
     }
@@ -266,5 +274,7 @@ mod tests {
         }
         assert_eq!(number("Bonus", "Show"), None);
         assert_eq!(number("Specials", "A"), Some(0));
+        assert_eq!(as_jellyfin("Show Season 2", "Show (2010)"), None);
+        assert_eq!(number("Show Season 2", "Show (2010)"), Some(2));
     }
 }
