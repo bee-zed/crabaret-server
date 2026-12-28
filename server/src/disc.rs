@@ -19,6 +19,17 @@ pub fn is_bdmv(dir: &Path) -> bool {
     file(dir).eq_ignore_ascii_case("bdmv")
 }
 
+/// Whether `file` is a piece of a disc or a recording of a card, in `BDMV/STREAM`. Its name is a
+/// counter, "00000", and says nothing about an episode.
+pub fn is_stream(file: &Path) -> bool {
+    let mut around = file.ancestors().skip(1);
+    let stream = around.next().is_some_and(|d| {
+        let name = d.file_name();
+        name.is_some_and(|n| n.eq_ignore_ascii_case("stream"))
+    });
+    stream && around.next().is_some_and(is_bdmv)
+}
+
 /// What a BDMV folder is
 #[derive(Debug, PartialEq, Eq)]
 pub enum Disc {

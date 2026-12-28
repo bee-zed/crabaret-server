@@ -1489,7 +1489,9 @@ impl<'a> Scan<'a> {
                     None => (stem(v), in_library(v, root, "")),
                 };
                 let around = v.parent().filter(|&x| x != root).map(file);
-                let told = which_episode(&st, &told_by, around.as_deref());
+                // Read for numbers, "00000" would move a disc in "Season 2" to the specials
+                let told_by = if disc::is_stream(v) { "" } else { &told_by };
+                let told = which_episode(&st, told_by, around.as_deref());
                 let one = EpisodeFile {
                     key: v,
                     path: v.clone(),
@@ -2079,6 +2081,14 @@ mod tests {
                 disc("Whole", 0),
             ]
         );
+        // The pieces of a disc keep the season of the folder and take no number from their names
+        let piece = |i: &&Item| i.path.starts_with(d.join("tv/Show/Season 2"));
+        let second = l
+            .items()
+            .filter(|i| i.kind == Kind::Episode)
+            .find(piece)
+            .unwrap();
+        assert_eq!((second.parent_index, second.index), (Some(2), None));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
