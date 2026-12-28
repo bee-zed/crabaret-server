@@ -362,13 +362,22 @@ mod tests {
         let player = |files: &str| {
             serde_json::json!({
                 "DirectPlayProfiles": [
-                    { "Type": "Video", "Container": files, "VideoCodec": "h264", "AudioCodec": "aac" },
+                    {
+                        "Type": "Video",
+                        "Container": files,
+                        "VideoCodec": "h264",
+                        "AudioCodec": "aac",
+                    },
                 ],
                 "CodecProfiles": [
                     {
                         "Type": "VideoAudio",
                         "Conditions": [
-                            { "Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false" },
+                            {
+                                "Condition": "Equals",
+                                "Property": "IsSecondaryAudio",
+                                "Value": "false",
+                            },
                         ],
                     },
                 ],
