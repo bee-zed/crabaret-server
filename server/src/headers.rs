@@ -78,7 +78,8 @@ fn unit(b: &[u8]) -> Vec<u8> {
         if b.get(n..n + 3) == Some(&[0, 0, 1]) {
             break;
         }
-        if x == 3 && out.ends_with(&[0, 0]) {
+        // Looked for in the bytes as they came: a 3 that follows the added one is a real one
+        if x == 3 && n >= 2 && b[n - 2..n] == [0, 0] {
             continue;
         }
         out.push(x);
@@ -565,6 +566,13 @@ mod tests {
             o.push(x);
         }
         o
+    }
+    #[test]
+    fn only_the_added_bytes_are_taken_out() {
+        assert_eq!(
+            unit(&[1, 0, 0, 3, 3, 0, 0, 3, 0, 0, 1, 9]),
+            [1, 0, 0, 3, 0, 0]
+        );
     }
     #[test]
     fn pictures() {
