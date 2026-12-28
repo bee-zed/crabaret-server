@@ -215,8 +215,12 @@ final class Module {
             synchronized (this) { process = null; }
         }
     }
+    /**
+     * Whether it is our own program that answers. "/_module/health" answers anyone, so while ours was still starting, another
+     * server on the same port answered for it. The status is given only for the token of this start.
+     */
     private boolean healthy() {
-        try { return new JSONObject(ask("GET", "/_module/health", null)).optBoolean("ok"); } catch (Exception e) { return false; }
+        try { return new JSONObject(ask("GET", "/_module/status", null)).has("version"); } catch (Exception e) { return false; }
     }
     private void unpackWeb() throws IOException {
         String zip = about.optString("web");
