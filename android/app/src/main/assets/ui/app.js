@@ -344,13 +344,18 @@ document.addEventListener('submit', async e => {
     b.disabled = true;
     try { await submit(v); close(); } catch (x) { $('wrong').textContent = x.message; b.disabled = false; }
 });
-// Turning the phone moves everything: what was at the top of the window comes back there, also when it is turned back
+// Turning the phone moves everything, and sideways the window is less than half as tall: what was in the middle of it comes
+// back to the middle, also when it is turned back. The top would not do: what stands lower would be left below the window.
 let spot = null, across = innerWidth, turned = 0;
 const parts = () => [...$('page').querySelectorAll('h2, .row, .panel')];
+const middle = e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
+/** The height of the window that the bar leaves free */
+const below = () => innerHeight - $('bar').offsetHeight;
 document.addEventListener('scroll', () => {
     if (innerWidth !== across || performance.now() - turned < 500) return;
-    const y = $('bar').offsetHeight, n = parts().findIndex(e => e.getBoundingClientRect().bottom > y);
-    spot = scrollY > 0 && n >= 0 ? [here(), n, parts()[n].getBoundingClientRect().top - y] : null;
+    const y = $('bar').offsetHeight + below() / 2, far = parts().map(e => Math.abs(middle(e) - y)), n = far.indexOf(Math.min(...far));
+    // The part, and how far down the window it was, as a share of the height
+    spot = scrollY > 0 && n >= 0 ? [here(), n, (middle(parts()[n]) - $('bar').offsetHeight) / below()] : null;
 }, { passive: true });
 window.addEventListener('resize', () => {
     if (innerWidth === across) return;
@@ -359,6 +364,6 @@ window.addEventListener('resize', () => {
 function settle() {
     turned = performance.now();
     const e = spot && spot[0] === here() && parts()[spot[1]];
-    if (e) window.scrollBy(0, e.getBoundingClientRect().top - $('bar').offsetHeight - spot[2]);
+    if (e) window.scrollBy(0, middle(e) - $('bar').offsetHeight - spot[2] * below());
 }
 refresh().then(() => draw(true));

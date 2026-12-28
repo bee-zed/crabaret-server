@@ -50,12 +50,18 @@ try {
     // Turning: page, place, dialog and words stay
     const turn = async (width, height, bars) => { await p.setViewport({ width, height, isMobile: true, hasTouch: true }); if (bars) { await rest(100); await edges(p, bars); } await rest(700); };
     await turn(360, 800); await p.evaluate(() => open('phone', {})); await rest(100);
-    const top = () => p.evaluate(() => { const y = $('bar').offsetHeight, e = [...document.querySelectorAll('#page .row')].map(e => [e.innerText.split('\n')[0], e.getBoundingClientRect()]); return e.filter(([, r]) => r.top < y + 120 && r.bottom > y).map(x => x[0]); }), where = () => p.evaluate(() => scrollY);
-    // A row is put just under the bar: the page has parts without rows, so a fixed place may show none
-    await p.evaluate(() => { const r = [...document.querySelectorAll('#page .row')].find(e => e.getBoundingClientRect().top + scrollY > 700); window.scrollTo(0, r.getBoundingClientRect().top + scrollY - $('bar').offsetHeight - 20); }); await rest(700); const was = await top(), y = await where(); await turn(800, 360); const now = await top();
-    is('turned: the same place at the top', now.includes(was[0]), [was, now]); await turn(360, 800); is('turned back: exactly there', Math.abs(await where() - y) < 2, [y, await where()]);
-    await turn(800, 360, { left: 48, right: 24 }); const beside = await top(); is('turned, and the bars at the side come later: still the same place', beside.includes(was[0]), [was, beside]);
+    const middle = () => p.evaluate(() => { const y = ($('bar').offsetHeight + innerHeight) / 2; return [...document.querySelectorAll('#page .row')].map(e => [e.innerText.split('\n')[0], e.getBoundingClientRect()]).filter(([, r]) => r.top < y + 60 && r.bottom > y - 60).map(x => x[0]); }), where = () => p.evaluate(() => scrollY);
+    // A row is put in the middle: the page has parts without rows, so a fixed place may show none
+    await p.evaluate(() => { const r = [...document.querySelectorAll('#page .row')].find(e => e.getBoundingClientRect().top + scrollY > 900), b = r.getBoundingClientRect(); window.scrollTo(0, (b.top + b.bottom) / 2 + scrollY - ($('bar').offsetHeight + innerHeight) / 2); }); await rest(700); const was = await middle(), y = await where(); await turn(800, 360); const now = await middle();
+    is('turned: the same place in the middle', now.includes(was[0]), [was, now]); await turn(360, 800); is('turned back: exactly there', Math.abs(await where() - y) < 2, [y, await where()]);
+    await turn(800, 360, { left: 48, right: 24 }); const beside = await middle(); is('turned, and the bars at the side come later: still the same place', beside.includes(was[0]), [was, beside]);
     await turn(360, 800, { left: 0, right: 0 }); is('and back again', Math.abs(await where() - y) < 2, [y, await where()]);
+    // What stands low on the upright screen is still there sideways, where the window is less than half as tall
+    const updates = () => p.evaluate(() => { const r = [...document.querySelectorAll('#page h2')].find(e => e.innerText === 'Updates').getBoundingClientRect(); return [r.top - $('bar').offsetHeight, r.bottom, innerHeight]; });
+    for (const share of [0.35, 0.5, 0.6]) {
+        await p.evaluate(share => { const h = [...document.querySelectorAll('#page h2')].find(e => e.innerText === 'Updates'), bar = $('bar').offsetHeight; window.scrollTo(0, h.getBoundingClientRect().top + scrollY - bar - share * (innerHeight - bar)); }, share); await rest(700); await turn(800, 360);
+        const [t, u, h] = await updates(); is(`turned: "Updates" from ${share * 100}% down the window stays in view`, t >= 0 && u <= h, [t, u, h]); await turn(360, 800);
+    }
     await p.evaluate(() => ACTS.user('', {}, 'media')); await p.type('[name=username]', 'boss'); await p.focus('[name=again]'); await p.keyboard.type('pw12'); await turn(800, 360); await turn(360, 800); await turn(800, 360);
     is('turned: the dialog keeps its words and the focus', await p.evaluate(() => document.querySelector('[name=username]').value + document.activeElement.name + document.activeElement.value) === 'bossagainpw12');
     await edges(p, { bottom: 200 }); const [t, u] = await p.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [r.top, r.bottom]; }); is('with the keyboard open, the field being filled shows', t >= 24 && u <= 160, [t, u]);
