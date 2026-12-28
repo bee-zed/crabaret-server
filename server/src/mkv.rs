@@ -11,7 +11,7 @@ use std::path::Path;
 
 const CLUSTER: u32 = 0x1F43_B675;
 /// Read at once when jumping by the index, and when going through the whole film. Measured on an
-/// old phone (Galaxy A20, 2.4 GB): small steps took 39 s and reading without looking ahead 60 s,
+/// old phone (Galaxy A20e, 2.4 GB): small steps took 39 s and reading without looking ahead 60 s,
 /// but large steps 18 s, which is as fast as its storage goes.
 const JUMPS: usize = 4096;
 const STEPS: usize = 1 << 20;

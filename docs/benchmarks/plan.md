@@ -13,7 +13,7 @@ Written on 25 December 2026. No counted run has been done yet; the trial runs ha
 | Part | Where | What | Full runs |
 | --- | --- | --- | --- |
 | A | S20 FE | Crabaret, and Jellyfin in HomeDroid **1.2.0** | 12 each: 6 without and 6 with screen recording |
-| A2 | Galaxy A20 as the server | Start and memory at rest only: Crabaret, and Jellyfin in HomeDroid **1.2.0** | 6 each, without recording |
+| A2 | Galaxy A20e as the server | Start and memory at rest only: Crabaret, and Jellyfin in HomeDroid **1.2.0** | 6 each, without recording |
 | B | S20 FE | Then HomeDroid is updated to **2.1.0**, and the same again | 12 each |
 | C | Laptop | Crabaret and the released Jellyfin, both directly on the laptop | 12 each |
 
@@ -26,27 +26,27 @@ Written on 25 December 2026. No counted run has been done yet; the trial runs ha
 | Device | Role |
 | --- | --- |
 | Galaxy S20 FE | Server in parts A and B. Also a client in one test |
-| Galaxy A20 | Client, in the 2.4 GHz sitting only: it cannot use 5 GHz. Server in part A2 |
+| Galaxy A20e | Client, in the 2.4 GHz sitting only: it cannot use 5 GHz. Server in part A2 |
 | Laptop | Several clients at once, in separate browser windows. Server in part C |
 
 All clients use the server's address on the network (such as `192.168.1.20`), never `localhost`. The one exception is test 4, which says so.
 
 ## Two kinds of Wi-Fi
-The A20 cannot see 5 GHz networks. So each part has two sittings, and the Wi-Fi is changed only between them:
+The A20e cannot see 5 GHz networks. So each part has two sittings, and the Wi-Fi is changed only between them:
 
 | Sitting | Wi-Fi | Devices | Tests | Runs for each server |
 | --- | --- | --- | --- | --- |
 | 1 | 5 GHz | S20 FE (server) and laptop | 1 to 5, and 7 | 12: 6 without and 6 with recording |
-| 2 | 2.4 GHz | S20 FE (server), A20 and laptop | 6 | 12: 6 without and 6 with recording |
+| 2 | 2.4 GHz | S20 FE (server), A20e and laptop | 6 | 12: 6 without and 6 with recording |
 
 Results from the two kinds of Wi-Fi are never mixed or compared with each other. Both servers are always tested on the same one. If the Wi-Fi comes from a router that offers both at the same time under one network, all three devices can stay connected and nothing has to be changed between sittings.
 
-## Part A2: the A20 as the server
+## Part A2: the A20e as the server
 This shows what an old, cheap phone can do. It is a smaller test:
 - 6 runs for each server, taking turns, all on HomeDroid 1.2.0 and before HomeDroid is updated anywhere.
 - In each run: 60 seconds with no server (the baseline), the start until a signed-in question gets the right answer, then 2 minutes at rest. Only the start time, memory and processor use are measured.
-- Films are not played, so the kind of Wi-Fi matters little. It is done on 2.4 GHz, the only one the A20 has.
-- Other work on the A20 stays open and is not closed by the test. It is therefore part of the baseline, for both servers alike, and this is said beside the results.
+- Films are not played, so the kind of Wi-Fi matters little. It is done on 2.4 GHz, the only one the A20e has.
+- Other work on the A20e stays open and is not closed by the test. It is therefore part of the baseline, for both servers alike, and this is said beside the results.
 - The results stand on their own. They are not mixed with those of the S20 FE.
 
 ## The films
@@ -82,7 +82,7 @@ The charger stays connected with the battery above 50% in all runs, so that the 
 | 3 | Pages over Wi-Fi, from the laptop | Time for home, list, search, one film and poster: usual, slow (95 of 100 are faster) and slowest |
 | 4 | The same pages, asked on the phone itself | The server's own speed, without Wi-Fi. This one uses `localhost`, to compare with the older results |
 | 5 | One real film in a browser | Seconds from pressing play to a moving picture; the same after jumping to the middle |
-| 6 | Three real devices at once | S20 FE, A20 and laptop play together: start time, pauses, lost pictures, server memory and processor |
+| 6 | Three real devices at once | S20 FE, A20e and laptop play together: start time, pauses, lost pictures, server memory and processor |
 | 7 | More and more viewers | 1, 2, 4, then 8 browser windows on the laptop, until a film pauses |
 
 Once for each server and version, not in every run:
@@ -127,7 +127,7 @@ A run in sitting 1 is about 10 minutes, so 24 runs take about 4 hours. A run in 
 ## What is needed from you
 1. **S20 FE on a wall charger, not on the laptop's USB port**, and not plugged in or out during the runs: in a trial, a change on the USB connection was followed by a restart of Android's debugging service, which stopped the measuring. The phone also has to be unlocked, with the screen set to stay on, and not used during the runs.
 2. **HomeDroid opened and Jellyfin started once.** After that the runs can start it themselves, if the phone stays unlocked.
-3. **A20 on a charger**, and not used during part A2.
+3. **A20e on a charger**, and not used during part A2.
 4. **Nothing else running on the laptop, in all parts**, because it also plays the films. In a trial it was over 90% busy with other work while it played one film. A run now waits until the laptop is under 20% busy. Builds, tests, VS Code and Firefox were using most of its memory when this was written.
 5. **The 5 GHz Wi-Fi** for sitting 1, with the S20 FE and the laptop on it, and the 2.4 GHz Wi-Fi for sitting 2, with all three devices. Wireless debugging may have to be turned on again after each change.
 
@@ -135,6 +135,6 @@ A run in sitting 1 is about 10 minutes, so 24 runs take about 4 hours. A run in 
 Done: "Crabaret Bench" on the S20 FE, and the test program for sitting 1. Still needed:
 - One complete trial run for each server, not counted, to check that every number is really measured
 - The program for sitting 2 (three devices), for part A2 and for the full-quality recordings
-- "Crabaret Bench" and the free films on the A20
+- "Crabaret Bench" and the free films on the A20e
 - Tears of Steel, a film the browser cannot play, and the 200 entries
 - A released Jellyfin for the laptop. The one here is a development build, which would be unfair to Jellyfin

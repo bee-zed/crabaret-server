@@ -1,6 +1,6 @@
 # Part A2: an old phone as the server
 
-Galaxy A20 (SM-A202K, 3 GB of memory), 27 December 2026. Crabaret Server 0.4.2 and Jellyfin 10.11.11 in HomeDroid 1.2.0, 6 counted runs each, taking turns, without screen recording. The same two films in both. How it was done: [plan](../../plan.md).
+Galaxy A20e (SM-A202K, 3 GB of memory), 27 December 2026. Crabaret Server 0.4.2 and Jellyfin 10.11.11 in HomeDroid 1.2.0, 6 counted runs each, taking turns, without screen recording. The same two films in both. How it was done: [plan](../../plan.md).
 
 Middle of the 6 runs, with the lowest and highest:
 

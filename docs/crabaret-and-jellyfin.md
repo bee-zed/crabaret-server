@@ -31,7 +31,7 @@ Measured on 25 December 2026. Jellyfin 10.11.11 ran in HomeDroid 1.2.0, the usua
 | Processor time for each GB sent | 3.1 s | 26 s | 8 times less |
 | Size | 11.6 MB | HomeDroid 52 MB, and 364 MB for Jellyfin and what it needs | 36 times smaller |
 
-#### Galaxy A20 (Android 11, 3 GB of memory)
+#### Galaxy A20e (Android 11, 3 GB of memory)
 
 | | Crabaret | Jellyfin in HomeDroid | Difference |
 | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ Measured on 25 December 2026. Jellyfin 10.11.11 ran in HomeDroid 1.2.0, the usua
 - **One full run for each server and phone.** Only the start of Jellyfin was timed three times. Another run may give somewhat different numbers.
 - Both could serve the 10 simulated viewers at 8 Mbit/s without falling behind (Jellyfin at most 0.3 s). While a film plays, nobody would notice a difference. Starting, browsing and the memory left for other apps are where it can be felt.
 - HomeDroid is more than a media server: its own dashboard, SSH and web hosting are part of its memory (about 90 MB).
-- The libraries were not the same. On the S20 FE Crabaret had 5 films and 45 episodes, and Jellyfin 2 films, which is easier for Jellyfin. On the A20 both had the same 13 folders, which Jellyfin showed as 36 films, because it lists the loose pieces of DASH and HLS films.
+- The libraries were not the same. On the S20 FE Crabaret had 5 films and 45 episodes, and Jellyfin 2 films, which is easier for Jellyfin. On the A20e both had the same 13 folders, which Jellyfin showed as 36 films, because it lists the loose pieces of DASH and HLS films.
 - Crabaret's requests were made 100 times each, Jellyfin's 25 times, because 100 took too long.
 - Posters are left out: Crabaret sent the original (238 KB), Jellyfin a smaller copy (55 KB).
 - Battery use is not measured.
@@ -64,15 +64,15 @@ Measured on 25 December 2026. Jellyfin 10.11.11 ran in HomeDroid 1.2.0, the usua
 | Memory after starting | 11 MB, with 43 titles | 287 MB, with an empty library |
 | Time until it answers | 0.04 seconds | 6 to 11 seconds |
 
-Both on the same laptop. The Jellyfin was a development build and the laptop was busy, so a released version may do better: say "in my test". On a Galaxy A20, the server program itself used 4.4 MB, plus 47 MB for the app around it.
+Both on the same laptop. The Jellyfin was a development build and the laptop was busy, so a released version may do better: say "in my test". On a Galaxy A20e, the server program itself used 4.4 MB, plus 47 MB for the app around it.
 
 ### Raw data
 The complete results are in `docs/benchmarks/` (four JSON files). The test is `scripts/bench/bench.py`; `scripts/bench/raw.py` makes these tables from the files. "Middle" is the median: half of the requests were faster.
 
 Starting Jellyfin was timed by hand, from pressing "Start server" in HomeDroid until Jellyfin answered:
 - Galaxy S20 FE: 75.2, 84 and 84 seconds. One more try was given up because the timer's limit was too short.
-- Galaxy A20: 64.7, 64.8 and 63.0 seconds
-- Crabaret: 0.26 seconds on the S20 FE, 0.64 on the A20, from opening the app
+- Galaxy A20e: 64.7, 64.8 and 63.0 seconds
+- Crabaret: 0.26 seconds on the S20 FE, 0.64 on the A20e, from opening the app
 
 #### Raw data: Galaxy S20 FE
 Measured 2026-12-25 02:35 (Crabaret) and 2026-12-25 02:42 (Jellyfin). Times in milliseconds.
@@ -108,7 +108,7 @@ Measured 2026-12-25 02:35 (Crabaret) and 2026-12-25 02:42 (Jellyfin). Times in m
 
 Memory by program: Crabaret: `com.crabaret.hub` 65.5 MB, `libmedia_server.so` 4.9 MB; Jellyfin: `libcaddy.so` 35.2 MB, `libsshd.so` 5.1 MB, `libproot.so` 1.3 MB, `jellyfin` 284.7 MB, `dev.homedroid` 53.9 MB.
 
-#### Raw data: Galaxy A20
+#### Raw data: Galaxy A20e
 Measured 2026-12-25 02:31 (Crabaret) and 2026-12-25 02:26 (Jellyfin). Times in milliseconds.
 
 | Request | Crabaret: middle | 95 of 100 | slowest | bytes | Jellyfin: middle | 95 of 100 | slowest | bytes |
@@ -158,12 +158,12 @@ The server is new, written in Rust. It is one small program without a runtime su
 Put a film that is already cut into pieces (`.mpd` or `.m3u8`) in its own folder and it appears like any other. Jellyfin's libraries do not list these file types as videos. Nothing is converted, so the phone does almost no work, and each viewer gets the quality their connection manages.
 
 ### 4. It uses the phone's own video chip
-When a player cannot play a film, the phone converts it while you watch, with Android's built-in converter. Jellyfin supports seven kinds of hardware converter; Android's is not among them. (HomeDroid adds it from outside: its Jellyfin can write video with the phone's chip, while reading it is done by the processor, according to its guide. So do not say that Jellyfin cannot use a phone's chip at all.) On the Galaxy A20:
+When a player cannot play a film, the phone converts it while you watch, with Android's built-in converter. Jellyfin supports seven kinds of hardware converter; Android's is not among them. (HomeDroid adds it from outside: its Jellyfin can write video with the phone's chip, while reading it is done by the processor, according to its guide. So do not say that Jellyfin cannot use a phone's chip at all.) On the Galaxy A20e:
 - starts in 5 to 7 seconds
 - converts 2.8 times faster than you watch
 - up to 720p, for one viewer at a time
 
-AV1 films work too on phones that have no chip for AV1, if Android on them can read it. On the Galaxy S20 FE an AV1 film with Dolby Digital Plus sound started after 2 seconds and was converted three times faster than you watch. The A20 cannot read AV1 at all.
+AV1 films work too on phones that have no chip for AV1, if Android on them can read it. On the Galaxy S20 FE an AV1 film with Dolby Digital Plus sound started after 2 seconds and was converted three times faster than you watch. The A20e cannot read AV1 at all.
 
 It can also prepare smaller versions in advance, while the phone is charging.
 
@@ -222,10 +222,10 @@ How other apps fit in, for developers:
 ### 9. A native Android app for watching (early version)
 Written for Android, with the same look. It plays films with the phone's own player and tells the server what the phone can play, so fewer films need converting. It has the same single Settings list, light and dark, and is about 2.5 MB. Usernames, the hidden key and the starting card with Cancel are in it too. A film that will not start ends in a message after a minute at most, and your place in it is kept.
 
-From 0.3.1, a wide film opens sideways and a tall one upright, and a button turns the picture by hand. The player says at what time the film ends, and a tap on the length shows the time left. Films, episodes, seasons and whole series can be marked as watched, and administrators can identify films and series in the app. Tested on a Galaxy A20.
+From 0.3.1, a wide film opens sideways and a tall one upright, and a button turns the picture by hand. The player says at what time the film ends, and a tap on the length shows the time left. Films, episodes, seasons and whole series can be marked as watched, and administrators can identify films and series in the app. Tested on a Galaxy A20e.
 
 ## How many people can watch at once?
-Measured on the Galaxy A20, all viewers on one 2.4 GHz Wi-Fi with a DASH film:
+Measured on the Galaxy A20e, all viewers on one 2.4 GHz Wi-Fi with a DASH film:
 - 12 at 360p, or 4 at 720p, without waiting
 - 4 at 1080p was too much
 
@@ -295,13 +295,13 @@ Ideas, not decided:
 It has not been tried. HomeDroid 1.2.0, the version in the tests, cannot load ready-made images (Docker images). Version 2.1.0, from 25 December 2026, says that it can. Crabaret would need an image for ARM phones, which has not been built yet. It is not needed either: Crabaret Server is an app of its own. In the tests, only Jellyfin ran inside HomeDroid.
 
 **Which Jellyfin apps have been connected to Crabaret?**
-- **Jellyfin for Android**, on the Galaxy A20, on 23 December. It found the server by itself, signed in, and played a film through MX Player. After that, Google Play kept the app closed until it was updated, so DASH films and later server versions were not tested in it.
+- **Jellyfin for Android**, on the Galaxy A20e, on 23 December. It found the server by itself, signed in, and played a film through MX Player. After that, Google Play kept the app closed until it was updated, so DASH films and later server versions were not tested in it.
 - No others so far: not Findroid, Swiftfin, or the apps for TVs. Say "made to work with apps for Jellyfin, tested with Jellyfin for Android".
 - Our own web app (in Chrome and Firefox) and our own Android app work with it, but these are not Jellyfin's apps.
 
 **What is a real example of you guiding Claude?**
 The best one for the video, because it can be shown:
-- **Films that locked the whole app.** You noticed that an episode stayed on its picture with a spinner, that Back and Home changed the address but nothing else, and that only a full reload helped. Claude then reproduced it with a test film: stuck 6 times out of 6 on the A20. The cause was a broken part of the video player in our web build. After the repair: 0 of 8. You then said that a cover without a way out is bad design in itself, and it became a small card with a Cancel button.
+- **Films that locked the whole app.** You noticed that an episode stayed on its picture with a spinner, that Back and Home changed the address but nothing else, and that only a full reload helped. Claude then reproduced it with a test film: stuck 6 times out of 6 on the A20e. The cause was a broken part of the video player in our web build. After the repair: 0 of 8. You then said that a cover without a way out is bad design in itself, and it became a small card with a Cancel button.
 
 Others:
 - You questioned a home page that showed 3 of 9 films. It now shows many more rows.

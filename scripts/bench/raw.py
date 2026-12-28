@@ -1,7 +1,7 @@
 """Writes the raw results as tables. usage: raw.py <folder with crabaret-*.json and jellyfin-*.json>"""
 import json, re, sys
 D = sys.argv[1]
-for phone, name in (('s20fe', 'Galaxy S20 FE'), ('a20', 'Galaxy A20')):
+for phone, name in (('s20fe', 'Galaxy S20 FE'), ('a20', 'Galaxy A20e')):
     c, j = (json.load(open(f'{D}/{x}-{phone}.json')) for x in ('crabaret', 'jellyfin'))
     print(f'#### Raw data: {name}\nMeasured {c["when"]} (Crabaret) and {j["when"]} (Jellyfin). Times in milliseconds.\n')
     print('| Request | Crabaret: middle | 95 of 100 | slowest | bytes | Jellyfin: middle | 95 of 100 | slowest | bytes |\n| --- |' + ' ---: |' * 8)
