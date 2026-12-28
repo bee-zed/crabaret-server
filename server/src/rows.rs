@@ -5,9 +5,9 @@
 //! the order they are shown.
 use crate::library::{Item, Kind, Library};
 use crate::query::Data;
-use crate::util::md5_hex;
+use crate::util::{md5_hex, TICKS};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// A row with fewer items than this is not shown: it would look empty
 const ENOUGH: usize = 6;
@@ -17,6 +17,10 @@ const MOST_ITEMS: usize = 20;
 pub const MOST_ROWS: usize = 8;
 /// In how many rows of one answer an item may stand
 const MOST_USES: usize = 2;
+/// The rows of genres in one answer
+const GENRE_ROWS: usize = 3;
+/// After so many days, something watched says half as much about a person's taste
+const TASTE_DAYS: f64 = 90.0;
 
 /// One row as it goes to the app
 pub struct Row<'a> {
@@ -37,6 +41,8 @@ struct Choice<'a> {
     played: bool,
     /// Begun and not watched to the end
     started: bool,
+    /// When it was last watched, in ticks; 0 when not known
+    last_played: i64,
     /// Orders things that are otherwise equal. The same all day, and different for each person.
     chance: String,
 }
@@ -75,17 +81,18 @@ impl<'a> Home<'a> {
                 continue;
             }
             let own = data.get(&item.id).cloned().unwrap_or_default();
-            let (played, started) = match item.kind {
+            let (played, started, last_played) = match item.kind {
                 Kind::Series => series
                     .get(item.id.as_str())
-                    .map_or((false, false), Watched::state),
-                _ => (own.played, !own.played && own.position > 0),
+                    .map_or((false, false, 0), Watched::state),
+                _ => (own.played, !own.played && own.position > 0, own.last_played),
             };
             let chance = home.chance(&item.id);
             home.all.push(Choice {
                 item,
                 played,
                 started,
+                last_played,
                 chance,
             });
         }
@@ -115,13 +122,15 @@ struct Watched {
     played: usize,
     /// An episode was watched, or begun
     any: bool,
+    /// When an episode was last watched
+    last: i64,
 }
 
 impl Watched {
-    /// (watched to the end, begun) for the series as a whole
-    fn state(&self) -> (bool, bool) {
+    /// (watched to the end, begun, last watched) for the series as a whole
+    fn state(&self) -> (bool, bool, i64) {
         let all = self.episodes > 0 && self.played == self.episodes;
-        (all, !all && self.any)
+        (all, !all && self.any, self.last)
     }
 }
 
@@ -138,6 +147,7 @@ fn episodes_watched<'a>(l: &'a Library, data: &Data) -> HashMap<&'a str, Watched
         if let Some(d) = data.get(&e.id) {
             w.played += usize::from(d.played);
             w.any |= d.played || d.position > 0;
+            w.last = w.last.max(d.last_played);
         }
     }
     all
@@ -163,8 +173,9 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    /// Takes the row if enough of its items are left. Says whether it did.
-    fn add(&mut self, idea: Idea<'_, 'a>) -> bool {
+    /// Takes the row if enough of its items are left. Says whether it did. With `distinct`, a row
+    /// that would mostly repeat one that is there already is not taken either.
+    fn add(&mut self, idea: Idea<'_, 'a>, distinct: bool) -> bool {
         let items: Vec<&'a Item> = idea
             .candidates
             .iter()
@@ -172,7 +183,7 @@ impl<'a> Page<'a> {
             .filter(|i| self.uses.get(i.id.as_str()).copied().unwrap_or(0) < MOST_USES)
             .take(MOST_ITEMS)
             .collect();
-        if items.len() < ENOUGH {
+        if items.len() < ENOUGH || distinct && self.rows.iter().any(|r| mostly_in(&items, r)) {
             return false;
         }
         for i in &items {
@@ -188,6 +199,15 @@ impl<'a> Page<'a> {
         });
         true
     }
+}
+
+/// Whether more than half of these items stand in that row
+fn mostly_in(items: &[&Item], row: &Row) -> bool {
+    let shared = items
+        .iter()
+        .filter(|i| row.items.iter().any(|x| x.id == i.id))
+        .count();
+    shared * 2 > items.len()
 }
 
 /// The query that lists films and series like those of a row, to which `more` adds its own part
@@ -220,12 +240,85 @@ fn top_unseen<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
     }
 }
 
+/// One genre of the library, and how much the person likes it
+struct Genre {
+    /// As the first item with it writes it
+    name: String,
+    /// Grows with everything watched that has this genre, more for what was watched lately
+    taste: f64,
+    items: usize,
+}
+
+/// How much something that was watched or begun says about a person's taste today
+fn taste(home: &Home, c: &Choice) -> f64 {
+    if c.fresh() {
+        return 0.0;
+    }
+    let days = home.day - c.last_played / (TICKS * 86_400);
+    TASTE_DAYS / (TASTE_DAYS + days.max(0) as f64)
+}
+
+/// The genres the person has watched most come first. Where they have watched nothing, the largest.
+fn genres(home: &Home) -> Vec<Genre> {
+    // By lower case name, as the lists do not tell "Drama" from "drama"
+    let mut all: BTreeMap<String, Genre> = BTreeMap::new();
+    for c in &home.all {
+        let liked = taste(home, c);
+        for name in &c.item.genres {
+            let g = all.entry(name.to_lowercase()).or_insert_with(|| Genre {
+                name: name.clone(),
+                taste: 0.0,
+                items: 0,
+            });
+            g.taste += liked;
+            g.items += 1;
+        }
+    }
+    let mut all: Vec<Genre> = all.into_values().collect();
+    all.sort_by_cached_key(|g| home.chance(&g.name));
+    all.sort_by(|a, b| b.taste.total_cmp(&a.taste).then(b.items.cmp(&a.items)));
+    all
+}
+
+/// "More Comedy": what was not watched first
+fn genre_row<'h, 'a>(home: &'h Home<'a>, genre: &str) -> Idea<'h, 'a> {
+    let mut candidates = home.only(|c| c.item.genres.iter().any(|g| g.eq_ignore_ascii_case(genre)));
+    candidates.sort_by_key(|c| c.played);
+    Idea {
+        id: format!("genre-{}", genre.to_lowercase()),
+        kind: "Genre",
+        title: format!("More {genre}"),
+        subject: Some(genre.into()),
+        candidates,
+        more: Some(query(json!({
+            "Genres": genre,
+            "SortBy": "IsPlayed,CommunityRating,SortName",
+            "SortOrder": "Ascending,Descending,Ascending",
+        }))),
+    }
+}
+
+/// Up to three rows of genres that differ enough from what is there
+fn add_genres<'a>(page: &mut Page<'a>, home: &Home<'a>) {
+    let mut added = 0;
+    for g in genres(home) {
+        if added == GENRE_ROWS {
+            break;
+        }
+        // Most genres of a small library are too small: no need to look through everything
+        if g.items >= ENOUGH {
+            added += usize::from(page.add(genre_row(home, &g.name), true));
+        }
+    }
+}
+
 /// The rows for one person on one day, at most `limit` of them. `l` is the library as that person
 /// sees it. A smaller limit gives the first rows of the same answer.
 pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize) -> Vec<Row<'a>> {
     let home = Home::gather(l, data, user, day);
     let mut page = Page::default();
-    page.add(top_unseen(&home));
+    page.add(top_unseen(&home), false);
+    add_genres(&mut page, &home);
     page.rows.truncate(limit.min(MOST_ROWS));
     page.rows
 }
@@ -290,6 +383,18 @@ mod tests {
 
     fn names(row: &Row) -> Vec<String> {
         row.items.iter().map(|i| i.name.clone()).collect()
+    }
+
+    /// Films of one genre, without a rating so that they do not make a row of the best
+    fn of_genre(genre: &str, n: usize) -> Vec<Item> {
+        films(genre, n, |i, _| i.genres = vec![genre.into()])
+    }
+
+    fn watched(days_ago: i64) -> UserData {
+        UserData {
+            last_played: (DAY - days_ago) * TICKS * 86_400,
+            ..played()
+        }
     }
 
     fn rated(n: usize) -> Vec<Item> {
@@ -394,5 +499,63 @@ mod tests {
         assert_eq!(of("ann", DAY), of("ann", DAY));
         assert_ne!(of("ann", DAY), of("ann", DAY + 1));
         assert_ne!(of("ann", DAY), of("bob", DAY));
+    }
+
+    #[test]
+    fn without_anything_watched_the_largest_genres_come_first() {
+        let l = Library::of(
+            [
+                of_genre("Small", 7),
+                of_genre("Large", 9),
+                of_genre("Middle", 8),
+                of_genre("Least", 6),
+                of_genre("Tiny", 5),
+            ]
+            .concat(),
+        );
+        assert_eq!(
+            ask(&l, &Data::new()),
+            ["genre-large", "genre-middle", "genre-small"]
+        );
+    }
+
+    #[test]
+    fn genres_watched_lately_come_first() {
+        let old = of_genre("Old", 8);
+        let new = of_genre("New", 7);
+        let large = of_genre("Large", 20);
+        let mut data = marked(&old[..1], watched(900));
+        data.extend(marked(&new[..1], watched(1)));
+        let l = Library::of([old, new, large].concat());
+        assert_eq!(ask(&l, &data), ["genre-new", "genre-old", "genre-large"]);
+        // What was not watched comes first
+        let r = row(&l, &data, "genre-new").unwrap();
+        assert_eq!(r.items.last().unwrap().name, "New 0");
+        assert_eq!(r.title, "More New");
+    }
+
+    #[test]
+    fn two_genres_with_the_same_films_make_one_row() {
+        let both = films("Both", 8, |i, _| {
+            i.genres = vec!["Action".into(), "Adventure".into()]
+        });
+        let l = Library::of(both);
+        assert_eq!(ask(&l, &Data::new()).len(), 1);
+    }
+
+    #[test]
+    fn an_item_stands_in_two_rows_at_most() {
+        // Six rated films of two genres: in the row of the best and in the row of the first genre,
+        // so the row of the second genre has only its other films
+        let hot = films("Hot", 6, |i, _| {
+            i.rating = Some(9.0);
+            i.genres = vec!["Drama".into(), "Crime".into()];
+        });
+        let l = Library::of([hot, of_genre("Drama", 6), of_genre("Crime", 6)].concat());
+        let rows = rows(&l, &Data::new(), "ann", DAY, MOST_ROWS);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[1].items.len(), 12);
+        assert!(names(&rows[2]).iter().all(|n| !n.starts_with("Hot")));
+        assert_eq!(rows[2].items.len(), 6);
     }
 }
