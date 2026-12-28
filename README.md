@@ -10,7 +10,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 
 ## What works
 - Sign-in, users, administrators, changing passwords
-- Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them
+- Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them (also `tvshow.nfo` for a series and `season.nfo` for a season)
 - Libraries with one folder or several, as in Jellyfin: the same series in two folders is one
 - Browsing, search, filters, similar titles, resume, next up, watched, favourites
 - Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files

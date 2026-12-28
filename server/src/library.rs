@@ -684,6 +684,16 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
                     }
                 } else if path.len() == 1 && !v.is_empty() {
                     match tag.as_str() {
+                        // A season's place in the list is its number, not its name, and the
+                        // specials are always called so, as in Jellyfin
+                        "title" | "name" | "localtitle" | "seasonname"
+                            if i.kind == Kind::Season =>
+                        {
+                            if i.index != Some(0) {
+                                i.name = v;
+                                i.named = true
+                            }
+                        }
                         "title" => {
                             i.sort = sort_name(&v);
                             i.name = v;
@@ -1278,6 +1288,7 @@ impl<'a> Scan<'a> {
                 .flat_map(|p| list(p).map(|d| d.files).unwrap_or_default())
                 .collect();
             art(x, &in_its_folders, None, true);
+            season_text(x, homes.get(n).map_or(&[], Vec::as_slice), dirs, *n);
             let tag = if *n == 0 {
                 "season-specials-poster".into()
             } else {
@@ -1294,6 +1305,31 @@ impl<'a> Scan<'a> {
         }
         self.items.extend(seasons.into_values());
         self.items.push(s);
+    }
+}
+/// season.nfo in the folder of season `n`. `homes` are the folders in which its episodes lie, which
+/// may be below the season's own folder, and `dirs` the folders of the series.
+fn season_text(season: &mut Item, homes: &[PathBuf], dirs: &[PathBuf], n: i64) {
+    let files: Vec<_> = homes
+        .iter()
+        .map(|p| {
+            p.ancestors()
+                .take_while(|a| !dirs.iter().any(|d| d == a))
+                .filter(|a| season_number(&file(a)) == Some(n))
+                .last()
+                .unwrap_or(p)
+        })
+        .flat_map(|p| list(p).map(|d| d.files).unwrap_or_default())
+        .collect();
+    let of_episodes = season.premiere;
+    season.premiere = None;
+    nfo(season, &files, &["season"]);
+    // As in Jellyfin, the date of the first episode counts more than the one in the file
+    if let Some(d) = of_episodes {
+        season.premiere = Some(d);
+        if season.year.is_some() {
+            season.year = iso(d)[..4].parse().ok()
+        }
     }
 }
 /// "Show S01E02 The Long Night" -> "The Long Night"
@@ -1705,6 +1741,80 @@ mod tests {
         let files: Vec<_> = l.children(&season.id).map(|e| (e.index, &e.path)).collect();
         assert_eq!(files.len(), 2);
         assert!(files.iter().all(|f| f.0 == Some(1)) && files[0].1 != files[1].1);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_season_tells_about_itself_in_season_nfo() {
+        let (d, store) = made(&[
+            "tv/Show/Season 0/Show S00E01.mp4",
+            "tv/Show/Season 1/Show S01E01.mp4",
+            "tv/Show/Season 1/Show S01E01.nfo",
+            "tv/Show/Season 2/Part one/Show S02E01.mp4",
+            "tv/Show/Season 3/Show S03E01.mp4",
+        ]);
+        let write = |f: &str, text: &str| fs::write(d.join("tv/Show").join(f), text).unwrap();
+        write(
+            "Season 1/Show S01E01.nfo",
+            "<episodedetails><aired>2003-04-05</aired></episodedetails>",
+        );
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let seasons = || {
+            let l = scan(&libs, &store, false, &|| false).unwrap();
+            let mut v: Vec<Item> = l
+                .items()
+                .filter(|i| i.kind == Kind::Season)
+                .cloned()
+                .collect();
+            v.sort_by(|a, b| a.sort.cmp(&b.sort));
+            v
+        };
+        let before = seasons();
+        assert!(before.iter().all(|s| s.overview.is_none() && !s.named));
+        assert_eq!(before[1].year, None);
+
+        write(
+            "Season 0/season.nfo",
+            "<season><title>Extras</title><plot>Odds and ends.</plot></season>",
+        );
+        write(
+            "Season 1/season.nfo",
+            "<season><title>Zeta</title><plot>The first.</plot><premiered>1999-01-01</premiered>\
+            <seasonnumber>7</seasonnumber></season>",
+        );
+        write(
+            "Season 2/season.nfo",
+            "<season><seasonname>Alpha</seasonname><premiered>2004-05-06</premiered></season>",
+        );
+        let after = seasons();
+        let told: Vec<_> = after
+            .iter()
+            .map(|s| (s.index, s.name.as_str(), s.overview.as_deref(), s.year))
+            .collect();
+        assert_eq!(
+            told,
+            [
+                (Some(0), "Specials", Some("Odds and ends."), None),
+                // The episode's date, not the file's
+                (Some(1), "Zeta", Some("The first."), Some(2003)),
+                (Some(2), "Alpha", None, Some(2004)),
+                (Some(3), "Season 3", None, None),
+            ]
+        );
+        assert_eq!(after[1].premiere, parse_date("2003-04-05"));
+        assert_eq!(after[2].premiere, parse_date("2004-05-06"));
+        assert!(before.iter().zip(&after).all(|(a, b)| a.id == b.id));
+
+        write(
+            "Season 1/season.nfo",
+            "<season><plot>Changed.</plot></season>",
+        );
+        let again = seasons();
+        assert_eq!(
+            (again[1].name.as_str(), again[1].overview.as_deref()),
+            ("Season 1", Some("Changed."))
+        );
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
