@@ -836,9 +836,18 @@ struct Scan<'a> {
     packs: HashMap<PathBuf, Probe>,
 }
 /// The state of a file. The number at the front goes up when more is read from a file, so that
-/// known films are read again.
-fn stamp(m: &fs::Metadata) -> String {
-    format!("4:{}:{}", m.modified().map(to_ticks).unwrap_or(0), m.len())
+/// known films are read again. AVI and transport streams have a number of their own: when only
+/// their reader learns more, the others need not be read again.
+fn stamp(path: &Path, m: &fs::Metadata) -> String {
+    let number = match ext(path).as_str() {
+        "avi" | "divx" | "ts" | "m2ts" | "mts" => 5,
+        _ => 4,
+    };
+    format!(
+        "{number}:{}:{}",
+        m.modified().map(to_ticks).unwrap_or(0),
+        m.len()
+    )
 }
 impl<'a> Scan<'a> {
     fn new(store: &'a Store, last: bool, stop: &'a dyn Fn() -> bool) -> Self {
@@ -968,7 +977,7 @@ impl<'a> Scan<'a> {
         let (mut parts, mut good, mut bad) = (HashSet::new(), vec![], false);
         for l in lists {
             let base = l.parent().unwrap_or(Path::new("")).to_path_buf();
-            let stamp = fs::metadata(&l).map(|m| stamp(&m)).unwrap_or_default();
+            let stamp = fs::metadata(&l).map(|m| stamp(&l, &m)).unwrap_or_default();
             match self
                 .careful(&l, &stamp, || pack::read(&l))
                 .unwrap_or_else(|| Err("it cannot be read".into()))
@@ -1051,7 +1060,7 @@ impl<'a> Scan<'a> {
             let t = m.modified().map(to_ticks).unwrap_or(0);
             i.size = m.len();
             i.created = m.created().map(to_ticks).unwrap_or(t).max(t);
-            let stamp = stamp(&m);
+            let stamp = stamp(&i.path, &m);
             i.probe = match self.old.get(&key) {
                 Some((s, p)) if *s == stamp => p.clone(),
                 _ => {
@@ -1560,6 +1569,19 @@ mod tests {
         assert_eq!(subtitles(Path::new("master.m3u8"), &list).len(), 1);
     }
     #[test]
+    fn only_avi_and_transport_streams_are_read_again() {
+        let m = fs::metadata(".").unwrap();
+        for (name, number) in [
+            ("a.avi", "5:"),
+            ("a.M2TS", "5:"),
+            ("a.ts", "5:"),
+            ("a.mp4", "4:"),
+            ("a.mkv", "4:"),
+        ] {
+            assert!(stamp(Path::new(name), &m).starts_with(number), "{name}");
+        }
+    }
+    #[test]
     fn endings() {
         for f in ["a.mts", "a.DIVX", "a.asf", "Home.vob"] {
             assert!(is_video(Path::new(f)), "{f}")
@@ -1979,7 +2001,7 @@ mod tests {
             Some(
                 &serde_json::json!({
                     film.display().to_string(): [
-                        format!("{}:{}", env!("CARGO_PKG_VERSION"), stamp(&m)),
+                        format!("{}:{}", env!("CARGO_PKG_VERSION"), stamp(&film, &m)),
                         2,
                         now(),
                     ],
