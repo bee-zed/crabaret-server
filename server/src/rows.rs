@@ -15,12 +15,11 @@ const DAY_TICKS: i64 = TICKS * 86_400;
 const ENOUGH: usize = 6;
 /// The items of one row
 const MOST_ITEMS: usize = 20;
-/// The rows of one answer
-pub const MOST_ROWS: usize = 8;
+/// The rows of one answer: as many as there are kinds of row, counting the three genres, so that
+/// in a large library no kind is left without room
+pub const MOST_ROWS: usize = 10;
 /// In how many rows of one answer an item may stand
 const MOST_USES: usize = 2;
-/// The rows of genres in one answer
-const GENRE_ROWS: usize = 3;
 /// After so many days, something watched says half as much about a person's taste
 const TASTE_DAYS: f64 = 90.0;
 /// A film shorter than this is short
@@ -187,13 +186,13 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
-    /// Takes the first of these rows that has enough items
-    fn first<'h>(&mut self, ideas: impl IntoIterator<Item = Idea<'h, 'a>>)
+    /// Takes the first of these rows that has enough items. `distinct`: as for `add`.
+    fn first<'h>(&mut self, ideas: impl IntoIterator<Item = Idea<'h, 'a>>, distinct: bool)
     where
         'a: 'h,
     {
         for idea in ideas {
-            if self.add(idea, false) {
+            if self.add(idea, distinct) {
                 break;
             }
         }
@@ -324,18 +323,11 @@ fn genre_row<'h, 'a>(home: &'h Home<'a>, genre: &str) -> Idea<'h, 'a> {
     }
 }
 
-/// Up to three rows of genres that differ enough from what is there
-fn add_genres<'a>(page: &mut Page<'a>, home: &Home<'a>) {
-    let mut added = 0;
-    for g in genres(home) {
-        if added == GENRE_ROWS {
-            break;
-        }
-        // Most genres of a small library are too small: no need to look through everything
-        if g.items >= ENOUGH {
-            added += usize::from(page.add(genre_row(home, &g.name), true));
-        }
-    }
+/// A row for every genre, the one the person likes most first
+fn genre_rows<'h, 'a>(home: &'h Home<'a>) -> impl Iterator<Item = Idea<'h, 'a>> {
+    // Most genres of a small library are too small: no need to look through everything
+    let large = genres(home).into_iter().filter(|g| g.items >= ENOUGH);
+    large.map(move |g| genre_row(home, &g.name))
 }
 
 /// "Released lately": this year and last. By the year alone, as many films have no exact date.
@@ -491,17 +483,24 @@ fn people<'h, 'a>(home: &'h Home<'a>) -> impl Iterator<Item = Idea<'h, 'a>> {
 
 /// The rows for one person on one day, at most `limit` of them. `l` is the library as that person
 /// sees it. A smaller limit gives the first rows of the same answer.
+///
+/// The order here is the order on the screen. Up to three genres are shown, each the next that
+/// differs enough from the rows before it, and they stand apart so that the screen does not
+/// read as one long list of genres.
 pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize) -> Vec<Row<'a>> {
     let home = Home::gather(l, data, user, day);
+    let mut genres = genre_rows(&home);
     let mut page = Page::default();
     page.add(top_unseen(&home), false);
-    add_genres(&mut page, &home);
+    page.first(genres.by_ref(), true);
     page.add(recent(&home), false);
-    page.first(decades(&home));
+    page.first(genres.by_ref(), true);
+    page.first(decades(&home), false);
     page.add(short(&home), false);
+    page.first(genres.by_ref(), true);
     page.add(again(&home), false);
     page.add(favourites(&home), false);
-    page.first(people(&home));
+    page.first(people(&home), false);
     page.rows.truncate(limit.min(MOST_ROWS));
     page.rows
 }
@@ -900,6 +899,31 @@ mod tests {
         let r = row(&l, &Data::new(), "person").unwrap();
         let full = listed(&l, &Data::new(), r.more.as_ref().unwrap());
         assert_eq!(full.len(), r.items.len());
+    }
+
+    /// A library with something for every kind of row. Each group of films is its own, so that
+    /// no row has to share with another.
+    #[test]
+    fn a_large_library_shows_every_kind_with_the_genres_apart() {
+        let lately = films("Lately", 8, |i, _| i.year = Some(2026));
+        let old = films("Old", 8, |i, _| i.year = Some(1994));
+        let short = films("Short", 8, |i, _| i.probe.seconds = 3000.0);
+        let seen = films("Seen", 8, |_, _| {});
+        let loved = films("Loved", 8, |_, _| {});
+        let hers = films("Hers", 8, |i, _| i.people = vec![with("Ada", "Director")]);
+        let genres = ["Drama", "Comedy", "Crime"].map(|g| of_genre(g, 8));
+        let mut data = marked(&seen, watched(400));
+        let favourite = UserData {
+            favorite: true,
+            ..Default::default()
+        };
+        data.extend(marked(&loved, favourite));
+        let rest = [rated(8), lately, old, short, seen, loved, hers].concat();
+        let l = Library::of([rest, genres.concat()].concat());
+        let ids = ask(&l, &data);
+        let kinds: Vec<&str> = ids.iter().map(|id| id.split('-').next().unwrap()).collect();
+        let order = "top genre recent genre decade short genre again favourites person";
+        assert_eq!(kinds.join(" "), order);
     }
 
     #[test]

@@ -108,7 +108,7 @@ The server chooses them, so that the web app and the Android app show the same. 
 what it gets, under what it builds itself from Jellyfin's answers (Continue watching, Next up).
 
 `GET /Crabaret/Home/Rows` (signed in). `userId`: an administrator may name somebody else.
-`fields`: as for lists. `limit`: the most rows, 8 at most. The answer:
+`fields`: as for lists. `limit`: the most rows, 10 at most. The answer:
 
 ```
 { "Rows": [ { "Id": "genre-comedy", "Kind": "Genre", "Title": "More Comedy", "Subject": "Comedy",
@@ -120,7 +120,9 @@ its values for the address: a genre may hold `&`) for
 `/Users/{id}/Items` that shows the whole row; it may also list some that the row left out (no room,
 already in two other rows, or begun). Without rows the answer is `{"Rows":[]}`.
 
-The rows, in their order. "Unseen" means neither watched nor begun.
+The kinds of row. "Unseen" means neither watched nor begun. On the screen the order is: the best
+unseen, a genre, released lately, a genre, a decade, short films, a genre, watch again, favourites,
+an actor or director. A kind without enough items is left out.
 
 | `Kind` | `Subject` | What is in it |
 | --- | --- | --- |
@@ -138,7 +140,7 @@ Rules for all of them:
 - Films and series only, and only those with a poster.
 - A row has at least 6 items and at most 20. An item stands in two rows at most, the first ones.
 - A genre that would repeat more than half of a row already there is passed over.
-- At most 8 rows, so in a large library the last kinds may find no room.
+- At most 10 rows: one of each kind, and three genres.
 - The same all day (UTC) for the same person; what is watched or marked can change it.
 
 ### What is behind the addresses
