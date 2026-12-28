@@ -2,8 +2,9 @@
 use super::tickets::{new_ticket, ticket_fits};
 use super::work::work;
 use super::Ctx;
+use crate::disc;
 use crate::http::{empty, mime, missing, reply, send_file, send_open, unauthorized, Send};
-use crate::library::Item;
+use crate::library::{ext, Item};
 use crate::util::{dashed, log, norm_id, tick};
 use crate::{pack, prepare, subtitles, App};
 use axum::http::{header, HeaderValue, Method, StatusCode};
@@ -102,11 +103,11 @@ pub(super) async fn media_file(c: &Ctx<'_>, s: &[&str]) -> Option<Response> {
         return Some(r);
     }
     let name = download.then(|| {
-        i.path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
+        let name = i.path.file_name().unwrap_or_default().to_string_lossy();
+        match disc::title(&i.path) {
+            Some(title) => format!("{title}.{}", ext(&i.path)),
+            None => name.into_owned(),
+        }
     });
     let Some(f) = opened(c.app, &i.path).await else {
         return Some(missing());

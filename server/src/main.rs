@@ -11,6 +11,7 @@ mod charsets;
 mod config;
 mod connections;
 mod details;
+mod disc;
 mod discovery;
 mod dto;
 mod embedded;

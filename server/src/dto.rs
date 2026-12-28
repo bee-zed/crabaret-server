@@ -1,5 +1,5 @@
 //! Builds the JSON that apps expect. Null values are left out, as the original does.
-use crate::{access::Seen, brand, library::*, probe::Track, store::*, util::*, App};
+use crate::{access::Seen, brand, disc, library::*, probe::Track, store::*, util::*, App};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -373,7 +373,8 @@ pub fn media_source(i: &Item, d: Option<&UserData>) -> Value {
         "Type": "Default",
         "Container": i.probe.container,
         "Size": i.size,
-        "Name": i.path.file_stem().map(|s| s.to_string_lossy()),
+        "Name": disc::title(&i.path)
+            .or_else(|| i.path.file_stem().map(|s| s.to_string_lossy().into_owned())),
         "IsRemote": false,
         "ETag": md5_hex(&format!("{}:{}", i.id, i.size)),
         "RunTimeTicks": i.ticks(),

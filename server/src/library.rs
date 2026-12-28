@@ -2,6 +2,7 @@
 //! conventions.
 use crate::{
     config::LibraryConfig,
+    disc,
     guard::{Marks, TWICE},
     pack,
     probe::{self, Probe},
@@ -299,7 +300,7 @@ const EXTRAS: &[&str] = &[
     "theme-music",
     "backdrops",
 ];
-fn ext(p: &Path) -> String {
+pub(crate) fn ext(p: &Path) -> String {
     p.extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
@@ -310,16 +311,16 @@ fn stem(p: &Path) -> String {
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
-fn file(p: &Path) -> String {
+pub(crate) fn file(p: &Path) -> String {
     p.file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
 }
-struct Dir {
-    files: Vec<PathBuf>,
-    dirs: Vec<PathBuf>,
+pub(crate) struct Dir {
+    pub files: Vec<PathBuf>,
+    pub dirs: Vec<PathBuf>,
 }
-fn list(d: &Path) -> std::io::Result<Dir> {
+pub(crate) fn list(d: &Path) -> std::io::Result<Dir> {
     let (mut files, mut dirs) = (vec![], vec![]);
     let mut entries: Vec<_> = fs::read_dir(d)?
         .filter_map(Result::ok)
@@ -1050,6 +1051,32 @@ impl<'a> Scan<'a> {
             .collect();
         (d, v)
     }
+    /// Takes a disc's BDMV folder out of `d`, so that nothing in it is listed by itself. Returns
+    /// the stream that stands for the disc, if it has one.
+    fn disc(&mut self, d: &mut Dir) -> Option<PathBuf> {
+        let at = d.dirs.iter().position(|x| disc::is_bdmv(x))?;
+        let bdmv = d.dirs.remove(at);
+        disc::main_stream(&bdmv).unwrap_or_else(|x| {
+            self.problems.push(format!("{}: {x}", bdmv.display()));
+            None
+        })
+    }
+    /// A disc's folder `dir` as one film. Its name and its id come from the folder, so that they
+    /// stay when another stream is the largest one.
+    fn disc_film(&mut self, dir: &Path, stream: PathBuf, d: &Dir, alone: bool, view: &str) {
+        let name = file(dir);
+        let (title, year) = title_year(&name);
+        let mut i = Item::new(Kind::Movie, dir, title, view, view);
+        i.year = year;
+        i.path = stream;
+        self.video(&mut i, &d.files);
+        // Subtitles beside BDMV have the folder's name, not the stream's
+        i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
+        art(&mut i, &d.files, Some(&name), alone);
+        let names = [name.as_str(), "movie"];
+        nfo(&mut i, &d.files, if alone { &names } else { &names[..1] });
+        self.items.push(i);
+    }
     /// For Film (2020)/hls/master.m3u8: the folder that has the film's name
     fn home(v: &Path, root: &Path) -> Option<PathBuf> {
         if !pack::is_list(v) || !pack::plain_name(&stem(v)) {
@@ -1115,7 +1142,14 @@ impl<'a> Scan<'a> {
         if (self.stop)() {
             return;
         }
-        let d = self.list(dir);
+        let mut d = self.list(dir);
+        if let Some(stream) = self.disc(&mut d) {
+            self.disc_film(dir, stream, &d, depth > 0, view);
+            // The whole folder is this film. Only at the top of a library may others lie beside it.
+            if depth > 0 {
+                return;
+            }
+        }
         let (d, mut vids) = self.whole(d);
         let mut root = dir;
         for _ in 0..depth {
@@ -1210,6 +1244,43 @@ impl<'a> Scan<'a> {
             }),
         }
     }
+    /// One episode. `key` gives it its id: the file itself, or the folder of a disc. `path` is the
+    /// file that plays, `st` the name its number is read from, and `n` the season of its folder.
+    fn episode(
+        &mut self,
+        key: &Path,
+        path: PathBuf,
+        st: &str,
+        n: Option<i64>,
+        files: &[PathBuf],
+        view: &str,
+    ) -> Item {
+        let nums = episode_numbers(st);
+        let mut e = Item::new(Kind::Episode, key, String::new(), "", view);
+        e.path = path;
+        if let Some((a, b, c)) = nums {
+            (e.parent_index, e.index, e.index_end) = (Some(a), Some(b), c)
+        }
+        e.parent_index = e.parent_index.or(n).or(Some(1));
+        e.name = episode_title(st)
+            .or(e.index.map(|x| format!("Episode {x}")))
+            .unwrap_or_else(|| st.to_string());
+        self.video(&mut e, files);
+        if disc::title(&e.path).is_some() {
+            // Subtitles beside BDMV have the folder's name, not the stream's
+            e.subs = subtitles(&key.join(format!("{st}.m2ts")), files);
+        }
+        art(&mut e, files, Some(st), false);
+        e.primary = e.primary.or(e.thumb.take());
+        nfo(&mut e, files, &[st]);
+        e.sort = format!(
+            "{:05} - {:05} - {}",
+            e.parent_index.unwrap_or(0),
+            e.index.unwrap_or(0),
+            e.name.to_lowercase()
+        );
+        e
+    }
     /// One series from its folders. The first one gives the series and its seasons their ids.
     fn series(&mut self, dirs: &[PathBuf], view: &str) {
         let dir = dirs[0].as_path();
@@ -1234,29 +1305,23 @@ impl<'a> Scan<'a> {
             if (self.stop)() {
                 return;
             }
-            let d = self.list(&p);
+            let mut d = self.list(&p);
+            if let Some(stream) = self.disc(&mut d) {
+                // A disc in a series is one episode, if its folder's name says which, as in
+                // Jellyfin. Without that it is not listed: it might hold a whole season.
+                if depth > 0 && episode_numbers(&file(&p)).is_some() {
+                    // The season is that of the folder around it, not a number in its own name
+                    let around = p.parent().unwrap_or(dir);
+                    let n = (depth > 1).then(|| season_number(&file(around))).flatten();
+                    let e = self.episode(&p, stream, &file(&p), n, &d.files, view);
+                    found.push((e, n, around.to_path_buf()));
+                    continue;
+                }
+            }
             let (d, vids) = self.whole(d);
             for v in &vids {
                 let st = Self::home(v, root).map_or_else(|| stem(v), |h| file(&h));
-                let nums = episode_numbers(&st);
-                let mut e = Item::new(Kind::Episode, v, String::new(), "", view);
-                if let Some((a, b, c)) = nums {
-                    (e.parent_index, e.index, e.index_end) = (Some(a), Some(b), c)
-                }
-                e.parent_index = e.parent_index.or(n).or(Some(1));
-                e.name = episode_title(&st)
-                    .or(e.index.map(|x| format!("Episode {x}")))
-                    .unwrap_or_else(|| st.clone());
-                self.video(&mut e, &d.files);
-                art(&mut e, &d.files, Some(&st), false);
-                e.primary = e.primary.or(e.thumb.take());
-                nfo(&mut e, &d.files, &[&st]);
-                e.sort = format!(
-                    "{:05} - {:05} - {}",
-                    e.parent_index.unwrap_or(0),
-                    e.index.unwrap_or(0),
-                    e.name.to_lowercase()
-                );
+                let e = self.episode(v, v.clone(), &st, n, &d.files, view);
                 found.push((e, n, p.clone()));
             }
             if depth < 3 {
@@ -1637,6 +1702,91 @@ mod tests {
         assert_eq!(of_kind(&l, Kind::Movie), ["One", "Sample People"]);
         assert_eq!(of_kind(&l, Kind::Series), ["Samples of Life", "Show"]);
         assert_eq!(l.items().filter(|i| i.kind == Kind::Episode).count(), 2);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Writes each file with as many bytes as it says
+    fn made_of_sizes(files: &[(&str, usize)]) -> (PathBuf, Store) {
+        let (d, store) = made(&[]);
+        for (f, size) in files {
+            let p = d.join(f);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(p, vec![0; *size]).unwrap()
+        }
+        (d, store)
+    }
+
+    #[test]
+    fn a_disc_folder_is_one_film() {
+        let (d, store) = made_of_sizes(&[
+            ("films/Disc (2019)/BDMV/index.bdmv", 1),
+            ("films/Disc (2019)/BDMV/STREAM/00000.m2ts", 10),
+            ("films/Disc (2019)/BDMV/STREAM/00800.m2ts", 900),
+            ("films/Disc (2019)/BDMV/STREAM/00801.m2ts", 90),
+            ("films/Disc (2019)/BDMV/BACKUP/STREAM/99999.m2ts", 999),
+            ("films/Disc (2019)/CERTIFICATE/id.mp4", 1),
+            ("films/Disc (2019)/bonus.mp4", 1),
+            ("films/Disc (2019)/Disc (2019).en.srt", 1),
+            ("films/Disc (2019)/poster.jpg", 1),
+            ("films/lower/bdmv/stream/00000.mts", 5),
+            ("films/lower/bdmv/stream/00001.mts", 5),
+            ("films/Empty (2000)/BDMV/index.bdmv", 1),
+            ("films/Empty (2000)/Empty (2000).mp4", 1),
+        ]);
+        let nfo = "<movie><title>Told</title></movie>";
+        fs::write(d.join("films/lower/movie.nfo"), nfo).unwrap();
+        let libs = [library_of("Films", "movies", &[d.join("films")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["Disc", "Empty", "Told"]);
+        let film = |name: &str| l.items().find(|i| i.name == name).unwrap();
+        let disc = film("Disc");
+        assert_eq!(
+            disc.path,
+            d.join("films/Disc (2019)/BDMV/STREAM/00800.m2ts")
+        );
+        assert_eq!((disc.year, disc.size), (Some(2019), 900));
+        assert!(disc.primary.is_some() && disc.subs.len() == 1);
+        // The id is the folder's, so it stays when another stream is the largest
+        let folder = d.join("films/Disc (2019)");
+        assert_eq!(
+            disc.id,
+            Item::new(Kind::Movie, &folder, "".into(), "", "").id
+        );
+        // Of two streams of one size, the first
+        assert!(film("Told").path.ends_with("00000.mts"));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_disc_at_the_top_of_a_library_hides_nothing() {
+        let (d, store) = made(&["films/BDMV/STREAM/00000.m2ts", "films/One (2001).mp4"]);
+        let libs = [library_of("Films", "movies", &[d.join("films")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One", "films"]);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_disc_in_a_series_is_an_episode_if_it_says_which() {
+        let (d, store) = made(&[
+            "tv/Show/Season 1/Show S01E03/BDMV/STREAM/00000.m2ts",
+            "tv/Show/Season 1/Show S01E03/Show S01E03.en.srt",
+            "tv/Show/Season 1/Disc 2/BDMV/STREAM/00000.m2ts",
+            "tv/Show/Season 2/BDMV/STREAM/00000.m2ts",
+            "tv/Whole/BDMV/STREAM/00000.m2ts",
+        ]);
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Series), ["Show"]);
+        let found: Vec<_> = l
+            .items()
+            .filter(|i| i.kind == Kind::Episode)
+            .map(|e| (e.parent_index, e.index, e.subs.len()))
+            .collect();
+        assert_eq!(found, [(Some(1), Some(3), 1)]);
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
