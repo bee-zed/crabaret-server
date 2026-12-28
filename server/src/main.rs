@@ -3,6 +3,7 @@
 #![recursion_limit = "256"]
 mod access;
 mod api;
+mod blurhash;
 mod brand;
 mod charsets;
 mod config;
