@@ -12,8 +12,9 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 - Sign-in, users, administrators, changing passwords
 - Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them (also `tvshow.nfo` for a series and `season.nfo` for a season)
 - While a JPEG or PNG poster or background loads, apps can show a blurred placeholder of it (BlurHash), as with Jellyfin. The server makes them in the background after a scan; other kinds of picture, such as WebP, get none.
-- Episode numbers as Jellyfin reads them: `S01E02` and `1x02`, and also `01 - Title`, `Episode 16`, `E01`, `Show - 101` and others, with the season from the folder. Shows named after their day (`Show 2024-03-17`) are listed in the order of their days.
-- A Blu-ray copied to a folder (`BDMV` in it) is one film, named after the folder. What plays is its largest piece, which on most discs is the film itself; the pieces are not joined.
+- Episode numbers as Jellyfin reads them: `S01E02` and `1x02`, and also `01 - Title`, `Episode 16`, `E01`, `Show - 101` and others, with the season from the folder, whose name is read as Jellyfin reads it (`Season 2`, `Show S02`, `2. Staffel`, `Temporada 2` and more). Shows named after their day (`Show 2024-03-17`) are listed in the order of their days.
+- A Blu-ray copied to a folder (`BDMV` in it) is one film, named after the folder. What plays is its largest piece, which on most discs is the film itself; the pieces are not joined. Each disc of a film on several is a film of its own, shown as `Film - Disc 1` and `Film - Disc 2` (Jellyfin joins some of them into one; we could only play the first).
+- A camcorder's card (`AVCHD`, or `.MTS` files in `BDMV`) is not such a disc: every recording on it is listed (Jellyfin shows the card as one film).
 - What Jellyfin always leaves out is left out: recycle bins, what NAS boxes keep for themselves (such as `@eaDir`), `lost+found`, `metadata`, `subs` and samples.
 - Libraries with one folder or several, as in Jellyfin: the same series in two folders is one
 - Browsing, search, filters, similar titles, resume, next up, watched, favourites
