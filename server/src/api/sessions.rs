@@ -16,6 +16,15 @@ pub(super) fn playing(r: &Signed, step: &str) -> Out {
     Ok(done())
 }
 
+/// An app that plays says that it is still there, without saying where in the film
+pub(super) fn ping(r: &Signed) -> Out {
+    let mut live = r.c.app.live.write().unwrap();
+    if let Some(e) = live.get_mut(&r.c.token).filter(|e| e.playing.is_some()) {
+        e.reported = now()
+    }
+    Ok(done())
+}
+
 /// What an app says it can do, so that others may see it
 pub(super) fn capabilities(r: &Signed) -> Out {
     let c = r.c;
