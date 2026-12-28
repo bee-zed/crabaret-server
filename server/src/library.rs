@@ -1106,19 +1106,26 @@ impl<'a> Scan<'a> {
             None
         })
     }
-    /// A disc's folder `dir` as one film. Its name and its id come from the folder, so that they
-    /// stay when another stream is the largest one.
-    fn disc_film(&mut self, dir: &Path, stream: PathBuf, d: &Dir, alone: bool, view: &str) {
-        let name = file(dir);
-        let (title, year) = title_year(&name);
+    /// The disc in folder `dir` as one film called `name`, with `d` holding what is beside it. Its
+    /// id comes from the folder, so that it stays when another stream is the largest one.
+    fn disc_film(
+        &mut self,
+        dir: &Path,
+        name: &str,
+        stream: PathBuf,
+        d: &Dir,
+        alone: bool,
+        view: &str,
+    ) {
+        let (title, year) = title_year(name);
         let mut i = Item::new(Kind::Movie, dir, title, view, view);
         i.year = year;
         i.path = stream;
         self.video(&mut i, &d.files);
         // Subtitles beside BDMV have the folder's name, not the stream's
         i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
-        art(&mut i, &d.files, Some(&name), alone);
-        let names = [name.as_str(), "movie"];
+        art(&mut i, &d.files, Some(name), alone);
+        let names = [name, "movie"];
         nfo(&mut i, &d.files, if alone { &names } else { &names[..1] });
         self.items.push(i);
     }
@@ -1189,9 +1196,18 @@ impl<'a> Scan<'a> {
         }
         let mut d = self.list(dir);
         if let Some(stream) = self.disc(&mut d) {
-            self.disc_film(dir, stream, &d, depth > 0, view);
+            self.disc_film(dir, &file(dir), stream, &d, depth > 0, view);
             // The whole folder is this film. Only at the top of a library may others lie beside it.
             if depth > 0 {
+                return;
+            }
+        }
+        // A film on several discs, each in a folder of its own, with no video beside them
+        let bare = !d.files.iter().any(|f| is_video(f) || pack::is_list(f));
+        if let Some((name, first)) = disc::several(&d.dirs).filter(|_| depth > 0 && bare) {
+            let mut inside = self.list(&first);
+            if let Some(stream) = self.disc(&mut inside) {
+                self.disc_film(&first, &name, stream, &d, true, view);
                 return;
             }
         }
@@ -1830,6 +1846,30 @@ mod tests {
         );
         // Of two streams of one size, the first
         assert!(film("Told").path.ends_with("00000.mts"));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_film_on_several_discs_is_one_where_the_names_say_so() {
+        let (d, store) = made(&[
+            "films/Long (2001)/Long (2001) Disc 1/BDMV/STREAM/00000.m2ts",
+            "films/Long (2001)/Long (2001) Disc 2/BDMV/STREAM/00000.m2ts",
+            "films/Long (2001)/poster.jpg",
+            "films/Bare (2002)/Disc 1/BDMV/STREAM/00000.m2ts",
+            "films/Bare (2002)/Disc 2/BDMV/STREAM/00000.m2ts",
+        ]);
+        let libs = [library_of("Films", "movies", &[d.join("films")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["Disc 1", "Disc 2", "Long"]);
+        let long = l.items().find(|i| i.name == "Long").unwrap();
+        let first = d.join("films/Long (2001)/Long (2001) Disc 1");
+        assert_eq!(
+            long.id,
+            Item::new(Kind::Movie, &first, "".into(), "", "").id
+        );
+        assert!(long.path.starts_with(&first) && long.primary.is_some());
+        assert_eq!(long.year, Some(2001));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }

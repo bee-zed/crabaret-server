@@ -5,6 +5,7 @@
 use crate::library::{ext, file, list};
 use std::{
     cmp::Reverse,
+    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
 };
@@ -31,6 +32,70 @@ pub fn main_stream(bdmv: &Path) -> io::Result<Option<PathBuf>> {
         .max_by_key(|f| (fs::metadata(f).map_or(0, |m| m.len()), Reverse(f.clone()))))
 }
 
+/// What the name of one disc of several says: the name they share, the word for a part, and its
+/// number or letter. "Film (2019) Disc 2" is ("Film (2019)", "disc", "2"). As in Jellyfin's
+/// stacking rules, something has to stand before the word, so a bare "Disc 2" is no such part.
+fn part(name: &str) -> Option<(&str, &'static str, String)> {
+    let low = name.to_ascii_lowercase();
+    let apart = [' ', '_', '.', '-'];
+    let mut rest = low.strip_suffix([')', ']']).unwrap_or(&low);
+    // A number, or one letter from a to d
+    let digits = rest.len() - rest.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let length = if digits > 0 {
+        digits
+    } else {
+        usize::from(rest.ends_with(['a', 'b', 'c', 'd']))
+    };
+    if length == 0 {
+        return None;
+    }
+    let number = rest[rest.len() - length..].to_string();
+    rest = rest[..rest.len() - length].trim_end_matches(apart);
+    let word = ["cd", "dvd", "part", "pt", "disc", "disk"]
+        .into_iter()
+        .find(|w| rest.ends_with(w))?;
+    rest = &rest[..rest.len() - word.len()];
+    rest = rest.strip_suffix(['(', '[']).unwrap_or(rest);
+    let shared = rest.trim_end_matches(apart);
+    let marked_off = shared.len() < rest.len() || shared.ends_with([']', ')', '}']);
+    // Only ASCII letters were made small, so the places are those of the name as written
+    marked_off.then(|| (&name[..shared.len()], word, number))
+}
+
+/// What discs of one film have in common: the shared name, the word, and whether they are counted
+/// in numbers. With each, the numbers and folders found.
+type Parts<'a> = BTreeMap<(String, &'static str, bool), Vec<(String, &'a PathBuf)>>;
+
+/// A film on several discs, each in its own folder among `dirs`: the name they share and the
+/// folder of the first one. As in Jellyfin, only where the names make exactly one such film.
+pub fn several(dirs: &[PathBuf]) -> Option<(String, PathBuf)> {
+    let mut films = Parts::new();
+    for d in dirs {
+        let name = file(d);
+        let Some((shared, word, number)) = part(&name) else {
+            continue;
+        };
+        let digits = number.starts_with(|c: char| c.is_ascii_digit());
+        let parts = films.entry((shared.into(), word, digits)).or_default();
+        if !parts.iter().any(|p| p.0 == number) {
+            parts.push((number, d))
+        }
+    }
+    films.retain(|_, parts| parts.len() > 1);
+    if films.len() != 1 {
+        return None;
+    }
+    let ((shared, ..), parts) = films.pop_first()?;
+    let is_disc = |d: &Path| {
+        let inside = list(d).ok()?.dirs;
+        let bdmv = inside.into_iter().find(|x| is_bdmv(x))?;
+        main_stream(&bdmv).ok()?
+    };
+    let mut discs = parts.iter().filter(|p| is_disc(p.1).is_some());
+    let first = discs.next()?.1.clone();
+    discs.next().map(|_| (shared, first))
+}
+
 /// The name of the disc's folder, if `path` is a stream of a disc. "00800" says nothing to anyone.
 pub fn title(path: &Path) -> Option<String> {
     let stream = path.parent()?;
@@ -43,6 +108,28 @@ pub fn title(path: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parts_of_a_film_are_told_by_their_names() {
+        for (name, shared, word, number) in [
+            ("Film (2019) Disc 1", "Film (2019)", "disc", "1"),
+            ("Film.CD2", "Film", "cd", "2"),
+            ("Film - [Part 10]", "Film", "part", "10"),
+            ("Film (2019)disk b", "Film (2019)", "disk", "b"),
+        ] {
+            assert_eq!(part(name), Some((shared, word, number.into())), "{name}");
+        }
+        for name in [
+            "Disc 1",
+            "CD2",
+            "Filmdisc 1",
+            "Film 2",
+            "Film Disc",
+            "Ünd 1",
+        ] {
+            assert_eq!(part(name), None, "{name}");
+        }
+    }
 
     #[test]
     fn a_stream_is_called_after_the_folder_of_its_disc() {
