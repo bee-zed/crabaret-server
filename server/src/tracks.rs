@@ -89,6 +89,17 @@ fn hearing(title: &str) -> bool {
         .any(|w| matches!(w, "SDH" | "CC" | "HI"))
 }
 
+/// Subtitle files are numbered after the tracks in the film. Until 0.4.6 an AVI or TS film listed
+/// no tracks, so a choice made then has a number that is now one of the film's own.
+fn renumbered(i: &Item, c: &Choice) -> Choice {
+    let inside = i.probe.tracks.len() as i64;
+    let old = i.probe.listed_only && c.external && c.index < inside;
+    Choice {
+        index: if old { c.index + inside } else { c.index },
+        ..c.clone()
+    }
+}
+
 /// The track of this film that was chosen: by language and kind, and only among equals by its
 /// number. None: it is no longer there.
 pub fn find(i: &Item, kind: &str, c: &Choice) -> Option<i64> {
@@ -96,6 +107,7 @@ pub fn find(i: &Item, kind: &str, c: &Choice) -> Option<i64> {
         return (kind == "Subtitle").then_some(-1);
     }
     let lang = dto::language_code(&c.lang);
+    let c = &renumbered(i, c);
     all(i, kind)
         .into_iter()
         .rev()
@@ -228,6 +240,26 @@ mod tests {
     }
     fn said(u: &User, i: &Item, d: &mut UserData, body: Value) -> bool {
         learn(u, i, d, &body, None)
+    }
+
+    #[test]
+    fn a_subtitle_file_chosen_before_the_tracks_were_listed() {
+        let mut i = film(vec![track("Audio", "eng", "")]);
+        i.subs = vec![Subtitle {
+            path: "/a.srt".into(),
+            lang: None,
+            title: None,
+            forced: false,
+        }];
+        let chosen = Choice {
+            index: 0,
+            codec: "subrip".into(),
+            external: true,
+            ..Default::default()
+        };
+        assert_eq!(find(&i, "Subtitle", &chosen), None);
+        i.probe.listed_only = true;
+        assert_eq!(find(&i, "Subtitle", &chosen), Some(2));
     }
 
     #[test]
