@@ -1326,11 +1326,13 @@ impl<'a> Scan<'a> {
             None => {}
         }
         e.parent_index = e.parent_index.or(n).or(Some(1));
-        // Only S01E02 and 1x02 give an episode another name than its file's
-        let plain = episode_numbers(st).and(e.index);
-        e.name = episode_title(st)
-            .or(plain.map(|x| format!("Episode {x}")))
-            .unwrap_or_else(|| st.to_string());
+        // Only S01E02 and 1x02 give an episode another name than its file's. In a name without
+        // them, the "x" of "1920x1080" would be taken for one.
+        e.name = match episode_numbers(st) {
+            Some(_) => episode_title(st).or(e.index.map(|x| format!("Episode {x}"))),
+            None => None,
+        }
+        .unwrap_or_else(|| st.to_string());
         self.video(&mut e, files);
         if disc::title(&e.path).is_some() {
             // Subtitles beside BDMV have the folder's name, not the stream's
@@ -2036,6 +2038,8 @@ mod tests {
             ("G/Phase1.mkv", s(1, 1)),
             ("G/Concert 5.1 DTS.mkv", s(1, 5)),
             ("G (2010-2015)/Pilot.mkv", s(2010, 2015)),
+            // Sizes of pictures make no title
+            ("C/[Group] Show - 05 [1920x1080 HEVC].mkv", s(1, 5)),
             // The folder of a download says it
             ("H/Season 1/Show.S01E02.720p/abc.mkv", s(1, 2)),
             ("H/Season 1/Disc 1/abc.mkv", None),
@@ -2051,6 +2055,8 @@ mod tests {
             })
             .collect();
         assert!(table.len() >= 60 && wrong.is_empty(), "{wrong:#?}");
+        let sized = "C/[Group] Show - 05 [1920x1080 HEVC].mkv";
+        assert_eq!(found[sized].name, "[Group] Show - 05 [1920x1080 HEVC]");
     }
 
     #[test]
