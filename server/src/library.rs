@@ -471,6 +471,16 @@ fn which_episode(st: &str, told_by: &str, around: Option<&str>) -> Option<Found>
         .or_else(|| numbers::read(told_by))
         .or_else(|| around.and_then(episode_numbers).map(plain))
 }
+/// The season of the folder `name`, inside a folder of season `above`. The nearest folder that
+/// says one wins. Below the series folder's own folders only plain season folders say one, as
+/// Jellyfin's wider reading would take "Show - 05", a folder for one episode, for season 5.
+fn folder_season(name: &str, series: &str, above: Option<i64>, direct: bool) -> Option<i64> {
+    if direct {
+        return seasons::number(name, series).or(above);
+    }
+    let wider = || seasons::number(name, series);
+    seasons::as_before(name).or(above).or_else(wider)
+}
 /// Whether the folder of a disc, `depth` below the series folder, is one episode. Directly in the
 /// series folder, Jellyfin takes a folder for a season unless its name says season and episode.
 /// `season`: what the folder's name would say as a season folder.
@@ -1458,7 +1468,12 @@ impl<'a> Scan<'a> {
                     // The season is that of the folder around it, not a number in its own name
                     let around = p.parent().unwrap_or(dir);
                     let n = (depth > 1)
-                        .then(|| seasons::number(&file(around), &file(root)))
+                        .then(|| {
+                            let series = file(root);
+                            let above = around.parent().filter(|_| depth > 2).map(file);
+                            let above = above.and_then(|a| seasons::number(&a, &series));
+                            folder_season(&file(around), &series, above, depth == 2)
+                        })
                         .flatten();
                     let disc = EpisodeFile {
                         key: &p,
@@ -1508,8 +1523,7 @@ impl<'a> Scan<'a> {
                     .iter()
                     .filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str()))
                 {
-                    // The folder nearest to the file says the season
-                    let season = seasons::number(&file(q), &file(root)).or(n);
+                    let season = folder_season(&file(q), &file(root), n, depth == 0);
                     folders.push((q.clone(), season, depth + 1, root))
                 }
             }
@@ -2325,9 +2339,14 @@ mod tests {
             "tv/Show/S01-S05 Pack/Season 2/Show S02E01.mkv",
             "tv/Show/S01-S05 Pack/Season 2/poster.jpg",
             "tv/Show/1080p/Season 3/01.mkv",
+            "tv/Show/Season 4/Show - 05/Show - 05.mkv",
+            "tv/Show/Season 4/Show - 05/poster.jpg",
+            "tv/Show/Season 4/Show Extras/06.mkv",
         ]);
         let told = "<season><plot>The second.</plot></season>";
         fs::write(d.join("tv/Show/S01-S05 Pack/Season 2/season.nfo"), told).unwrap();
+        let told = "<season><plot>The fourth.</plot></season>";
+        fs::write(d.join("tv/Show/Season 4/season.nfo"), told).unwrap();
         let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
         let l = scan(&libs, &store, false, &|| false).unwrap();
         let mut seasons: Vec<_> = l.items().filter(|i| i.kind == Kind::Season).collect();
@@ -2338,7 +2357,11 @@ mod tests {
             .collect();
         assert_eq!(
             found,
-            [(Some(2), true, Some("The second.")), (Some(3), false, None)]
+            [
+                (Some(2), true, Some("The second.")),
+                (Some(3), false, None),
+                (Some(4), true, Some("The fourth.")),
+            ]
         );
         drop(store);
         fs::remove_dir_all(d).unwrap();

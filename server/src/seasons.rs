@@ -125,7 +125,7 @@ fn word_then_number(s: &str) -> Option<i64> {
 /// What we took for a season before Jellyfin's rules: a number at the start, or after "s" or a
 /// word. Kept for the names in which Jellyfin finds nothing, such as "2 - The Return", so that no
 /// season that was here is lost.
-fn as_before(name: &str) -> Option<i64> {
+pub fn as_before(name: &str) -> Option<i64> {
     let l = name.trim().to_lowercase();
     // Jellyfin takes the series' name out of the folder's: "Specials" of a series called "A" is
     // "specils" there
