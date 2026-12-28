@@ -1,6 +1,6 @@
-//! How long an AVI, TS or M2TS film is: all that is read from such a file, because players do not
-//! say it and without it nothing counts as watched. A length that is too short marks a film as
-//! watched that was not, so wherever there is doubt there is none.
+//! How long an AVI, TS or M2TS film is. Players do not say it, and without it nothing counts as
+//! watched. A length that is too short marks a film as watched that was not, so wherever there is
+//! doubt there is none.
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
