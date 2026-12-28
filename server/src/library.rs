@@ -920,6 +920,19 @@ impl<'a> Scan<'a> {
             self.keep()
         }
     }
+    /// Whether a folder of a library can be read and holds anything at all. If not, its drive or
+    /// memory card is most likely out: many systems leave an empty folder in its place. Jellyfin
+    /// leaves such a folder out of its scan too (IsLibraryFolderAccessible). It counts as a
+    /// problem, so that nothing that was made for its films is cleared away meanwhile.
+    fn there(&mut self, d: &Path) -> bool {
+        let problem = match fs::read_dir(d).map(|mut e| e.next().is_none()) {
+            Ok(false) => return true,
+            Ok(true) => "is empty. If it is on a card or drive, check that it is there".into(),
+            Err(x) => x.to_string(),
+        };
+        self.problems.push(format!("{}: {problem}", d.display()));
+        false
+    }
     fn list(&mut self, d: &Path) -> Dir {
         list(d).unwrap_or_else(|x| {
             self.problems.push(format!("{}: {x}", d.display()));
@@ -1365,7 +1378,7 @@ fn pieces(d: &Path) -> bool {
         .any(|e| matches!(ext(&e.path()).as_str(), "ts" | "m4s") || pack::is_list(&e.path()))
 }
 /// Reads all folders. `stop` ends it early. A folder that cannot be read is reported, never treated
-/// as emptied.
+/// as emptied, and so is a folder of a library that is empty: see `Scan::there`.
 /// `last`: see `Library::later`.
 pub fn scan(
     libs: &[LibraryConfig],
@@ -1386,6 +1399,9 @@ pub fn scan(
             let mut files = vec![];
             let mut shows: Vec<Show> = vec![];
             for (folder, path) in l.paths.iter().enumerate() {
+                if !s.there(path) {
+                    continue;
+                }
                 let d = s.list(path);
                 for x in d.dirs {
                     s.gather(&mut shows, folder, x)
@@ -1398,7 +1414,9 @@ pub fn scan(
             art(&mut v, &files, None, true);
         } else {
             for folder in &l.paths {
-                s.movies(folder, &id, 0);
+                if s.there(folder) {
+                    s.movies(folder, &id, 0);
+                }
             }
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
@@ -1665,6 +1683,38 @@ mod tests {
                 .count(),
             3
         );
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_drive_that_is_out_clears_nothing() {
+        let (d, store) = made(&["disk/One (2001).mp4", "card/Two (2002).mp4"]);
+        let (disk, card) = (d.join("disk"), d.join("card"));
+        let libs = [library_of("Films", "movies", &[disk, card.clone()])];
+        let known = |store: &Store| store.probes().keys().any(|p| p.contains("Two (2002)"));
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One", "Two"]);
+        assert!(l.problems.is_empty() && known(&store));
+        // The card is out and its folder is still there, empty: what is known of its films stays
+        fs::remove_file(card.join("Two (2002).mp4")).unwrap();
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One"]);
+        assert!(l.problems.len() == 1 && l.problems[0].contains("is empty"));
+        assert!(known(&store));
+        // The folder itself is gone
+        fs::remove_dir(&card).unwrap();
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(
+            (of_kind(&l, Kind::Movie), l.problems.len()),
+            (vec!["One".into()], 1)
+        );
+        assert!(known(&store));
+        // A folder that somebody emptied on purpose says so with a file, and is no problem
+        fs::create_dir(&card).unwrap();
+        fs::write(card.join(".ignore"), "").unwrap();
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert!(l.problems.is_empty() && !known(&store));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
