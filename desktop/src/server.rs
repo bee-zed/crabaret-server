@@ -186,13 +186,16 @@ impl Server {
                 key: self.key.clone(),
             };
             r.write(&p.data);
+            // Another server on the port would answer in the place of ours, which will find the
+            // port taken and end. `answers` cannot tell the two apart, so it is asked first.
+            let taken = answers(r.port);
             let mut c = self.begin(p, loud)?;
             let from = Instant::now();
             while from.elapsed() < Duration::from_secs(60) && !self.stopped() {
                 if c.try_wait().map_err(|e| e.to_string())?.is_some() {
                     break;
                 }
-                if answers(r.port) {
+                if !taken && answers(r.port) {
                     worked = true;
                     ready(&r);
                     break;
@@ -253,6 +256,41 @@ mod tests {
         assert!(!free(p) && !answers(p));
         drop(l);
         assert!(free(p));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn another_server_on_the_port_is_not_taken_for_ours() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = std::env::temp_dir().join(format!("desktop-{}", hex(&random()[..4])));
+        fs::create_dir_all(&d).unwrap();
+        // The other server: it answers as ready for as long as the test runs
+        let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = other.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for mut s in other.incoming().flatten() {
+                let _ = s.read(&mut [0; 512]);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\n\r\n{\"ok\":true}");
+            }
+        });
+        // Ours: it takes a moment and then finds the port taken
+        let program = d.join("server.sh");
+        fs::write(
+            &program,
+            format!("#!/bin/sh\nsleep 1\nexit {PORT_IN_USE}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(d.join("config.json"), format!(r#"{{"port":{port}}}"#)).unwrap();
+        let places = Places {
+            server: program,
+            web: d.clone(),
+            data: d.clone(),
+        };
+        let ready = std::cell::Cell::new(false);
+        let end = Arc::new(Server::new()).run(&places, false, &|_| ready.set(true));
+        assert!(!ready.get());
+        assert!(end.unwrap_err().contains("already uses port"));
+        fs::remove_dir_all(d).unwrap();
     }
     #[test]
     fn the_port_comes_from_the_settings() {
