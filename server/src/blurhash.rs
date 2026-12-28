@@ -106,8 +106,8 @@ mod tests {
 
     /// The expected strings are what `encode` of the npm package "blurhash" 2 (which the web app
     /// decodes with) says for the same dots, with one change to it: the largest wave is taken by
-    /// its size whatever its sign, as the C and Swift encoders of the same authors do. As published
-    /// the npm one takes the largest positive value.
+    /// its size whatever its sign, so that a large negative one is not cut off. As published the
+    /// npm one takes the largest positive value.
     #[test]
     fn says_what_the_reference_encoder_says() {
         let of = |w, h, across, down, f: &dyn Fn(usize, usize) -> [usize; 3]| {
