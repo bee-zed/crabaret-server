@@ -136,7 +136,10 @@ mod system {
     /// Bytes this program may still use, and used bytes, on the disk that holds `p`
     pub fn space(p: &Path) -> Option<(u64, u64)> {
         let c = std::ffi::CString::new(p.as_os_str().as_bytes()).ok()?;
+        // SAFETY: A struct of plain numbers, for which all zeros is a valid value.
         let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `c` is a C string that ends in a zero byte, and `s` is a struct of the right kind
+        // that the call may write to. Both live until it returns.
         if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
             return None;
         }
@@ -148,7 +151,9 @@ mod system {
     /// How many files and connections this program may have open. Asks for more first, as the usual
     /// limit is often far below what is allowed.
     pub fn files() -> u64 {
+        // SAFETY: A struct of plain numbers, for which all zeros is a valid value.
         let mut l: libc::rlimit = unsafe { std::mem::zeroed() };
+        // SAFETY: `l` is a struct of the right kind that the call may write to.
         if unsafe { libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) } != 0 {
             return 1024;
         }
@@ -156,6 +161,7 @@ mod system {
             rlim_cur: l.rlim_max.min(8192).max(l.rlim_cur),
             rlim_max: l.rlim_max,
         };
+        // SAFETY: The call only reads `more`, which lives until it returns.
         if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &more) } == 0 {
             l = more
         }
@@ -172,7 +178,9 @@ mod system {
     }
     /// Processor time used so far, in milliseconds
     pub fn processor() -> u64 {
+        // SAFETY: A struct of plain numbers, for which all zeros is a valid value.
         let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `t` is a struct of the right kind that the call may write to.
         unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) };
         t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000
     }
@@ -182,7 +190,9 @@ mod system {
         const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
         #[cfg(not(any(target_os = "linux", target_os = "android")))]
         const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+        // SAFETY: A struct of plain numbers, for which all zeros is a valid value.
         let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: `t` is a struct of the right kind that the call may write to.
         unsafe { libc::clock_gettime(CLOCK, &mut t) };
         t.tv_sec as u64 * 1000 + t.tv_nsec as u64 / 1_000_000
     }
@@ -264,6 +274,7 @@ mod system {
         PathBuf::new()
     }
     pub fn drives() -> Vec<PathBuf> {
+        // SAFETY: The call takes no arguments and touches no memory of ours.
         let n = unsafe { GetLogicalDrives() };
         (0..26u8)
             .filter(|i| n >> i & 1 == 1)
@@ -313,6 +324,8 @@ mod system {
             return None;
         }
         w.push(0);
+        // SAFETY: `w` is wide text that ends in a zero and has no zero inside, and the three
+        // numbers are ours to write to. All live until the call returns.
         let (mut mine, mut all, mut free) = (0u64, 0u64, 0u64);
         (unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut mine, &mut all, &mut free) } != 0)
             .then_some((mine, all.saturating_sub(free)))
@@ -321,16 +334,22 @@ mod system {
         8192
     }
     pub fn memory() -> u64 {
+        // SAFETY: A struct of plain numbers, for which all zeros is a valid value.
         let mut m: PROCESS_MEMORY_COUNTERS = unsafe { std::mem::zeroed() };
         m.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+        // SAFETY: `m` is a struct of the right kind, and its size is passed along, so the call
+        // writes no further. The handle for this process is always valid.
         if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut m, m.cb) } == 0 {
             return 0;
         }
         m.WorkingSetSize as u64
     }
     pub fn processor() -> u64 {
+        // SAFETY: An array of structs of plain numbers, for which all zeros is a valid value.
         let mut t: [FILETIME; 4] = unsafe { std::mem::zeroed() };
         let [made, ended, kernel, user] = &mut t;
+        // SAFETY: The call writes to four different structs of `t`. The handle for this process is
+        // always valid.
         if unsafe { GetProcessTimes(GetCurrentProcess(), made, ended, kernel, user) } == 0 {
             return 0;
         }
@@ -338,6 +357,7 @@ mod system {
         ms(kernel) + ms(user)
     }
     pub fn uptime() -> u64 {
+        // SAFETY: The call takes no arguments and touches no memory of ours.
         unsafe { GetTickCount64() }
     }
     pub fn this_start() -> String {
