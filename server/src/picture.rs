@@ -799,4 +799,33 @@ mod tests {
             Err(Fail::Read)
         ));
     }
+
+    #[test]
+    fn damaged_pictures_do_not_panic() {
+        // Every byte of each small picture changed in turn, and each picture cut short anywhere:
+        // whatever comes of it, the reader must return
+        for (name, bytes) in [
+            ("d-plain.jpg", PLAIN),
+            ("d-progressive.jpg", PROGRESSIVE),
+            ("d-grey.jpg", GREY),
+            ("d-few.png", FEW),
+            ("d-list.png", FEW_LISTED),
+            ("d-laced.png", FEW_INTERLACED),
+            ("d-deep.png", FEW_DEEP),
+            ("d-bits.png", ONE_BIT),
+        ] {
+            let p = file(name, bytes);
+            for at in 0..bytes.len() {
+                for change in [0x01, 0x80, 0xff] {
+                    let mut b = bytes.to_vec();
+                    b[at] ^= change;
+                    std::fs::write(&p, &b).unwrap();
+                    let _ = shrink(&p);
+                }
+                std::fs::write(&p, &bytes[..at]).unwrap();
+                let _ = shrink(&p);
+            }
+            std::fs::remove_file(p).unwrap();
+        }
+    }
 }
