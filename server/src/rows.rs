@@ -3,6 +3,7 @@
 //!
 //! To add, drop or move a row: each kind has a function that proposes it, and `rows` asks them in
 //! the order they are shown.
+use crate::dto::named_id;
 use crate::library::{Item, Kind, Library};
 use crate::query::Data;
 use crate::util::{iso, md5_hex, TICKS};
@@ -24,6 +25,8 @@ const GENRE_ROWS: usize = 3;
 const TASTE_DAYS: f64 = 90.0;
 /// A film shorter than this is short
 const SHORT_SECONDS: f64 = 90.0 * 60.0;
+/// After so many days something watched is worth watching again
+const AGAIN_DAYS: i64 = 180;
 
 /// One row as it goes to the app
 pub struct Row<'a> {
@@ -44,6 +47,7 @@ struct Choice<'a> {
     played: bool,
     /// Begun and not watched to the end
     started: bool,
+    favourite: bool,
     /// When it was last watched, in ticks; 0 when not known
     last_played: i64,
     /// Orders things that are otherwise equal. The same all day, and different for each person.
@@ -95,6 +99,7 @@ impl<'a> Home<'a> {
                 item,
                 played,
                 started,
+                favourite: own.favorite,
                 last_played,
                 chance,
             });
@@ -404,6 +409,86 @@ fn short<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
     }
 }
 
+/// "Watch again": what was watched long ago, and the favourites among all that was watched
+fn again<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
+    let before = (home.day - AGAIN_DAYS) * DAY_TICKS;
+    // 0: marked as watched with no word of when
+    let long_ago = |when: i64| when > 0 && when < before;
+    Idea {
+        id: "again".into(),
+        kind: "Again",
+        title: "Watch again".into(),
+        subject: None,
+        candidates: home.only(|c| c.played && (c.favourite || long_ago(c.last_played))),
+        // The lists cannot be narrowed by when something was watched
+        more: None,
+    }
+}
+
+/// "Your favourites"
+fn favourites<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
+    Idea {
+        id: "favourites".into(),
+        kind: "Favourites",
+        title: "Your favourites".into(),
+        subject: None,
+        candidates: home.only(|c| c.favourite),
+        more: Some(query(json!({
+            "Filters": "IsFavorite",
+            "SortBy": "CommunityRating,SortName",
+            "SortOrder": "Descending,Ascending",
+        }))),
+    }
+}
+
+/// An actor or director, with what the person has not seen of theirs
+fn person_row<'h, 'a>(kind: &'static str, name: &str, of: Vec<&'h Choice<'a>>) -> Idea<'h, 'a> {
+    let actor = kind == "Actor";
+    let title = if actor { "With" } else { "Directed by" };
+    Idea {
+        id: "person".into(),
+        kind,
+        title: format!("{title} {name}"),
+        subject: Some(name.into()),
+        candidates: of,
+        // The lists cannot ask for what somebody directed: they would add what they act in
+        more: actor.then(|| {
+            query(json!({
+                "PersonIds": named_id("Person", name),
+                "Filters": "IsUnplayed",
+                "SortBy": "CommunityRating,SortName",
+                "SortOrder": "Descending,Ascending",
+            }))
+        }),
+    }
+}
+
+/// Everybody who acts in or directed enough of what was not seen, those with the most first
+fn people<'h, 'a>(home: &'h Home<'a>) -> impl Iterator<Item = Idea<'h, 'a>> {
+    let mut all: BTreeMap<(&'static str, &str), Vec<&Choice>> = BTreeMap::new();
+    for c in home.all.iter().filter(|c| c.fresh()) {
+        for p in &c.item.people {
+            let kind = match p.kind.as_str() {
+                "Actor" => "Actor",
+                "Director" => "Director",
+                _ => continue,
+            };
+            let of = all.entry((kind, p.name.as_str())).or_default();
+            // Somebody with two roles is named twice
+            if of.last().is_none_or(|last| last.item.id != c.item.id) {
+                of.push(c);
+            }
+        }
+    }
+    let mut all: Vec<_> = all.into_iter().filter(|x| x.1.len() >= ENOUGH).collect();
+    all.sort_by_cached_key(|((kind, name), of)| {
+        let chance = home.chance(&format!("{kind} {name}"));
+        (std::cmp::Reverse(of.len()), chance)
+    });
+    all.into_iter()
+        .map(|((kind, name), of)| person_row(kind, name, of))
+}
+
 /// The rows for one person on one day, at most `limit` of them. `l` is the library as that person
 /// sees it. A smaller limit gives the first rows of the same answer.
 pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize) -> Vec<Row<'a>> {
@@ -414,6 +499,9 @@ pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize)
     page.add(recent(&home), false);
     page.first(decades(&home));
     page.add(short(&home), false);
+    page.add(again(&home), false);
+    page.add(favourites(&home), false);
+    page.first(people(&home));
     page.rows.truncate(limit.min(MOST_ROWS));
     page.rows
 }
@@ -421,7 +509,8 @@ pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize)
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::library::Image;
+    use crate::http::Query;
+    use crate::library::{Image, Person};
     use crate::store::UserData;
     use std::path::Path;
 
@@ -698,5 +787,113 @@ mod tests {
         let r = row(&l, &Data::new(), "short").unwrap();
         assert!(names(&r).iter().all(|n| n.starts_with("Short")));
         assert!(row(&l, &marked(&short[..1], played()), "short").is_none());
+    }
+
+    #[test]
+    fn watch_again_after_half_a_year_or_when_it_is_a_favourite() {
+        let old = films("Old", 5, |i, _| i.rating = Some(6.0));
+        let loved = films("Loved", 1, |i, _| i.rating = Some(8.0));
+        let lately = films("Lately", 6, |_, _| {});
+        let undated = films("Undated", 6, |_, _| {});
+        let mut data = marked(&old, watched(181));
+        data.extend(marked(&lately, watched(179)));
+        data.extend(marked(&undated, played()));
+        data.extend(marked(
+            &loved,
+            UserData {
+                favorite: true,
+                ..watched(1)
+            },
+        ));
+        let l = Library::of([old, loved, lately, undated].concat());
+        let r = row(&l, &data, "again").unwrap();
+        assert_eq!(names(&r)[0], "Loved 0");
+        assert_eq!(r.items.len(), 6);
+    }
+
+    #[test]
+    fn favourites_when_there_are_enough() {
+        let all = films("Film", 9, |_, _| {});
+        let marked_as = |n: usize| {
+            let favourite = UserData {
+                favorite: true,
+                ..Default::default()
+            };
+            marked(&all[..n], favourite)
+        };
+        let l = Library::of(all.clone());
+        assert!(row(&l, &marked_as(5), "favourites").is_none());
+        let r = row(&l, &marked_as(6), "favourites").unwrap();
+        assert_eq!(r.items.len(), 6);
+    }
+
+    fn with(name: &str, kind: &str) -> Person {
+        Person {
+            name: name.into(),
+            kind: kind.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_person_with_the_most_unseen_items() {
+        let often = films("Often", 8, |i, _| {
+            i.people = vec![with("Ada", "Director"), with("Ada", "Director")];
+        });
+        let less = films("Less", 7, |i, _| i.people = vec![with("Ben", "Actor")]);
+        let l = Library::of([often.clone(), less].concat());
+        let r = row(&l, &Data::new(), "person").unwrap();
+        assert_eq!((r.title.as_str(), r.items.len()), ("Directed by Ada", 8));
+        // Seeing three of hers leaves too few, and the next one comes
+        let data = marked(&often[..3], played());
+        let r = row(&l, &data, "person").unwrap();
+        assert_eq!((r.kind, r.title.as_str()), ("Actor", "With Ben"));
+    }
+
+    /// `More` asked as the list would ask it
+    fn listed<'a>(l: &'a Library, data: &Data, more: &Value) -> Vec<&'a Item> {
+        let mut q = Query::default();
+        for (k, v) in more.as_object().unwrap() {
+            q.set(&k.to_lowercase(), v.as_str().unwrap().into());
+        }
+        crate::query::select(l, data, &q)
+    }
+
+    #[test]
+    fn more_lists_everything_that_is_in_the_row() {
+        let all = films("Film", 60, |i, k| {
+            i.rating = Some((k % 9) as f64 + 1.0);
+            i.year = Some(if k % 3 == 0 { 2026 } else { 1994 });
+            i.genres = vec![["Drama", "Crime", "War"][k % 4 % 3].into()];
+            if k % 2 == 0 {
+                i.people = vec![with("Cy", "Actor")];
+            }
+        });
+        let favourite = UserData {
+            favorite: true,
+            ..Default::default()
+        };
+        let mut data = marked(&all[..8], favourite);
+        data.extend(marked(&all[8..16], watched(3)));
+        let l = Library::of(all);
+        let mut checked = 0;
+        for r in rows(&l, &data, "ann", DAY, MOST_ROWS) {
+            let Some(more) = &r.more else { continue };
+            let full = listed(&l, &data, more);
+            for i in &r.items {
+                assert!(full.iter().any(|x| x.id == i.id), "{}: {}", r.id, i.name);
+            }
+            checked += 1;
+        }
+        assert!(checked >= 5);
+    }
+
+    #[test]
+    fn a_smaller_limit_gives_the_first_rows() {
+        let l = Library::of([rated(30), of_genre("Drama", 9)].concat());
+        let data = Data::new();
+        let one = rows(&l, &data, "ann", DAY, 1);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].id, ask(&l, &data)[0]);
     }
 }
