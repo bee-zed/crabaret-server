@@ -8,6 +8,10 @@ use std::fs::File;
 
 /// How much of the file is read: more only while something is still missing
 const STEPS: [u64; 3] = [1 << 19, 2 << 20, 6 << 20];
+/// Far above any real film. A table has room for hundreds, and each one costs reading.
+const TRACKS: usize = 64;
+/// Of so many pictures and sounds the start of the stream is read
+const LOOKED_INTO: usize = 16;
 
 /// Nothing for a file that is damaged or has no tables at its start
 pub fn tracks(f: &mut File) -> Vec<Track> {
@@ -29,11 +33,12 @@ fn parse(b: &[u8]) -> (Vec<Track>, bool) {
         return (vec![], false);
     };
     let mut complete = true;
-    for t in &mut tracks {
-        // Subtitles say what matters in the tables
-        if t.kind == "Subtitle" {
-            continue;
-        }
+    // Subtitles say what matters in the tables
+    for t in tracks
+        .iter_mut()
+        .filter(|t| t.kind != "Subtitle")
+        .take(LOOKED_INTO)
+    {
         let (es, times) = stream_of(b, t.number);
         complete &= describe(t, &es);
         if t.kind == "Video" && t.fps == 0.0 {
@@ -186,7 +191,7 @@ fn program(b: &[u8]) -> Option<Vec<Track>> {
         || framing(b).is_some_and(|f| f.0 == 192);
     let mut rest = pmt.get(12 + own..)?;
     let mut tracks = vec![];
-    while rest.len() >= 5 {
+    while rest.len() >= 5 && tracks.len() < TRACKS {
         let (kind, pid, length) = (rest[0], pid_at(rest, 1)?, twelve_bits(rest, 3)?);
         let Some(info) = rest.get(5..5 + length) else {
             break;

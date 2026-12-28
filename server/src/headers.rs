@@ -99,10 +99,14 @@ fn speed(t: &mut Track, fps: f64) {
     }
 }
 
+/// So many parameter sets are tried: a damaged stream could claim one at every few bytes
+const TRIES: usize = 16;
+
 /// From the sequence parameter set, unit type 7
 pub fn h264(t: &mut Track, es: &[u8]) -> Option<()> {
     units(es)
         .filter(|u| u.first().is_some_and(|x| x & 0x9F == 7))
+        .take(TRIES)
         .find_map(|u| sps(t, &unit(u)))
 }
 
@@ -236,6 +240,7 @@ fn timing(b: &mut Bits) -> Option<f64> {
 fn hevc(t: &mut Track, es: &[u8]) -> Option<()> {
     units(es)
         .filter(|u| u.first().is_some_and(|x| x >> 1 == 33))
+        .take(TRIES)
         .find_map(|u| hevc_sps(t, &unit(u)))
 }
 fn hevc_sps(t: &mut Track, nal: &[u8]) -> Option<()> {
