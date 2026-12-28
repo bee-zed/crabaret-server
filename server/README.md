@@ -115,6 +115,9 @@ Sizes differ a lot. The first line of each file says what it is for.
 | `settings.rs` | What an administrator can change. |
 | `details.rs` | Posters and descriptions from The Movie Database. |
 | `discovery.rs` | Lets apps find the server on the home network. |
+| `blurring.rs` | Makes placeholders of pictures in the background, after scans. |
+| `picture.rs` | Reads a JPEG or PNG picture, shrunk. |
+| `blurhash.rs` | Writes a shrunk picture as a BlurHash. |
 | `socket.rs` | The live connection to open apps. |
 | `update.rs` | Looks for a newer version. |
 | `metrics.rs` | What happened in the last hour. |
@@ -149,7 +152,7 @@ In the folder given with `--data`. `scripts/run-on-computer.sh` uses `~/.local/s
 | In that folder | What it is |
 | --- | --- |
 | `config.json` | Settings: port, folders of films, switches. |
-| `server.db` | A SQLite database: users, sign-ins, progress, preferences, what the last scans learned. |
+| `server.db` | A SQLite database: users, sign-ins, progress, preferences, what the last scans learned, placeholders of pictures. |
 | `pictures/` | Posters and backgrounds that were fetched. |
 | `subtitles/` | Subtitles taken out of films. |
 | `prepared/` | Smaller versions of films. |
