@@ -35,6 +35,7 @@ mod store;
 mod subtitles;
 mod tracks;
 mod tries;
+mod ts;
 mod update;
 mod util;
 

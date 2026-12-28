@@ -70,7 +70,7 @@ pub fn probe(path: &Path) -> Probe {
                 crate::avi::tracks(&mut f),
             ))
         } else if matches!(ext.as_str(), "ts" | "m2ts" | "mts") {
-            Some(listed(crate::length::ts(&mut f), vec![]))
+            Some(listed(crate::length::ts(&mut f), crate::ts::tracks(&mut f)))
         } else {
             None
         }

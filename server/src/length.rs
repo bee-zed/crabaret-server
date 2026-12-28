@@ -95,16 +95,19 @@ fn clock(p: &[u8]) -> Option<(u16, u64)> {
     let t = p[6..11].iter().fold(0u64, |a, x| a << 8 | *x as u64);
     Some((u16::from_be_bytes([p[1] & 0x1f, p[2]]), t >> 7))
 }
-/// Where the clocks are in a part of the file. Packets are 188 bytes long, on Blu-ray and
-/// camcorders 192, and a part may begin inside one.
-fn clocks(b: &[u8], at: u64) -> impl Iterator<Item = (u64, u16, u64)> + '_ {
-    let found = [188, 192].into_iter().find_map(|step| {
+/// How a part of a file is divided into packets, and where the first one begins. Packets are 188
+/// bytes long, on Blu-ray and camcorders 192, and a part may begin inside one.
+pub(crate) fn framing(b: &[u8]) -> Option<(usize, usize)> {
+    [188, 192].into_iter().find_map(|step| {
         Some((
             step,
             (0..step).find(|s| (0..5).all(|k| b.get(s + k * step) == Some(&0x47)))?,
         ))
-    });
-    found.into_iter().flat_map(move |(step, start)| {
+    })
+}
+/// Where the clocks are in a part of the file
+fn clocks(b: &[u8], at: u64) -> impl Iterator<Item = (u64, u16, u64)> + '_ {
+    framing(b).into_iter().flat_map(move |(step, start)| {
         (start..b.len())
             .step_by(step)
             .filter_map(move |n| clock(&b[n..]).map(|(id, t)| (at + n as u64, id, t)))
