@@ -5,12 +5,12 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 
 /// The headers of an AVI file lie at its start
-const HEAD: u64 = 1 << 20;
+pub(crate) const HEAD: u64 = 1 << 20;
 /// Read at this many places of a TS file, spread evenly: no more than 4 MB in all
 const LOOKS: u64 = 8;
 const WINDOW: u64 = 1 << 19;
 
-fn read_at(f: &mut File, at: u64, most: u64) -> Option<Vec<u8>> {
+pub(crate) fn read_at(f: &mut File, at: u64, most: u64) -> Option<Vec<u8>> {
     let mut b = vec![];
     f.seek(SeekFrom::Start(at)).ok()?;
     f.take(most).read_to_end(&mut b).ok()?;
@@ -26,7 +26,7 @@ fn believable(seconds: f64, size: u64) -> Option<f64> {
 }
 
 /// The parts of a list in a RIFF file: name and body. One that does not fit ends them.
-fn chunks(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(crate) fn chunks(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     std::iter::from_fn(move || {
         let size = usize::try_from(le(b, 4)?).ok()?;
         let body = b.get(8..size.checked_add(8)?)?;
@@ -35,7 +35,7 @@ fn chunks(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
         Some((name, body))
     })
 }
-fn list<'a>(c: (&[u8], &'a [u8]), kind: &[u8]) -> Option<&'a [u8]> {
+pub(crate) fn list<'a>(c: (&[u8], &'a [u8]), kind: &[u8]) -> Option<&'a [u8]> {
     (c.0 == b"LIST" && c.1.get(..4)? == kind).then(|| &c.1[4..])
 }
 pub fn avi(f: &mut File) -> Option<f64> {

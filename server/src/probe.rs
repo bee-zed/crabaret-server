@@ -64,19 +64,15 @@ pub fn probe(path: &Path) -> Probe {
             mp4(&mut f)
         } else if head[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
             mkv(&mut f)
+        } else if &head[..4] == b"RIFF" && &head[8..] == b"AVI " {
+            Some(listed(
+                crate::length::avi(&mut f),
+                crate::avi::tracks(&mut f),
+            ))
+        } else if matches!(ext.as_str(), "ts" | "m2ts" | "mts") {
+            Some(listed(crate::length::ts(&mut f), vec![]))
         } else {
-            // Of these only the length
-            let seconds = if &head[..4] == b"RIFF" && &head[8..] == b"AVI " {
-                crate::length::avi(&mut f)
-            } else if matches!(ext.as_str(), "ts" | "m2ts" | "mts") {
-                crate::length::ts(&mut f)
-            } else {
-                None
-            };
-            seconds.map(|seconds| Probe {
-                seconds,
-                ..Default::default()
-            })
+            None
         }
     };
     let mut p = read().unwrap_or_default();
@@ -90,6 +86,16 @@ pub fn probe(path: &Path) -> Probe {
         e => e.into(),
     };
     p
+}
+
+/// A film whose tracks are only listed. Either part may be missing.
+fn listed(seconds: Option<f64>, tracks: Vec<Track>) -> Probe {
+    Probe {
+        seconds: seconds.unwrap_or(0.0),
+        tracks,
+        listed_only: true,
+        ..Default::default()
+    }
 }
 
 /// Chapters in the order of the film, each with a name
