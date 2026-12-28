@@ -128,6 +128,7 @@ Sizes differ a lot. The first line of each file says what it is for.
 | `mkv.rs` | Walks through an MKV file. |
 | `guard.rs` | Remembers which file was being read, in case it brings the server down. |
 | `subtitles.rs` | SRT and WebVTT text. |
+| `charsets.rs` | The Windows character sets of old subtitle files. |
 | `embedded.rs` | Subtitles stored inside a film. |
 | `tracks.rs` | Which sound and subtitles a person chose. |
 | `playback.rs` | Can this player play this file as it is? |

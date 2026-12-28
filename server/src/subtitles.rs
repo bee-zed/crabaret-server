@@ -1,6 +1,11 @@
 //! SRT and WebVTT files, turned into what each player asks for.
-use crate::util::TICKS;
-use encoding_rs::*;
+use crate::{
+    charsets::{
+        self, Table, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252, WINDOWS_1253, WINDOWS_1254,
+        WINDOWS_1255, WINDOWS_1256,
+    },
+    util::TICKS,
+};
 use serde_json::{json, Value};
 
 pub struct Cue {
@@ -24,15 +29,15 @@ fn time(s: &str) -> Option<i64> {
 }
 /// The character set that goes with the language in a subtitle file's name, as three letters where
 /// `library::three_letters` knows them and two where it does not
-fn named(lang: &str) -> Option<&'static Encoding> {
+fn named(lang: &str) -> Option<&'static Table> {
     Some(match lang {
-        "rus" | "ukr" | "bg" | "bul" | "be" | "bel" | "mk" | "mkd" | "mac" => WINDOWS_1251,
-        "ara" | "fa" | "fas" | "per" | "ur" | "urd" => WINDOWS_1256,
-        "heb" => WINDOWS_1255,
-        "ell" | "gre" => WINDOWS_1253,
-        "tur" => WINDOWS_1254,
+        "rus" | "ukr" | "bg" | "bul" | "be" | "bel" | "mk" | "mkd" | "mac" => &WINDOWS_1251,
+        "ara" | "fa" | "fas" | "per" | "ur" | "urd" => &WINDOWS_1256,
+        "heb" => &WINDOWS_1255,
+        "ell" | "gre" => &WINDOWS_1253,
+        "tur" => &WINDOWS_1254,
         "pol" | "ces" | "cze" | "hun" | "ron" | "rum" | "hr" | "hrv" | "sk" | "slk" | "slo"
-        | "sl" | "slv" => WINDOWS_1250,
+        | "sl" | "slv" => &WINDOWS_1250,
         _ => return None,
     })
 }
@@ -63,7 +68,7 @@ fn letters(b: &[u8]) -> (usize, usize, usize, usize) {
 /// Russian capitals have next to nothing from 0xE0 up, where Arabic has lam, meem, noon and more.
 /// A very short file can go either way. Greek, Hebrew, Thai and KOI8 without a language in the
 /// file's name come out wrong, as they did before.
-fn charset(b: &[u8], lang: Option<&str>) -> &'static Encoding {
+fn charset(b: &[u8], lang: Option<&str>) -> &'static Table {
     if let Some(e) = lang.and_then(named) {
         return e;
     }
@@ -71,11 +76,11 @@ fn charset(b: &[u8], lang: Option<&str>) -> &'static Encoding {
     let own_letters = high >= 8 && high > ascii;
     match lang {
         // Serbian is written in both alphabets
-        Some("sr" | "srp" | "scc") if own_letters => WINDOWS_1251,
-        Some("sr" | "srp" | "scc") => WINDOWS_1250,
-        _ if !own_letters => WINDOWS_1252,
-        _ if f * 100 < high * 15 && e * 100 > high * 15 => WINDOWS_1256,
-        _ => WINDOWS_1251,
+        Some("sr" | "srp" | "scc") if own_letters => &WINDOWS_1251,
+        Some("sr" | "srp" | "scc") => &WINDOWS_1250,
+        _ if !own_letters => &WINDOWS_1252,
+        _ if f * 100 < high * 15 && e * 100 > high * 15 => &WINDOWS_1256,
+        _ => &WINDOWS_1251,
     }
 }
 /// A mark at the start says which Unicode it is. Without one, a file that is valid UTF-8 is that.
@@ -89,15 +94,8 @@ fn decode(b: &[u8], lang: Option<&str>) -> String {
         [0xff, 0xfe, rest @ ..] => wide(rest, u16::from_le_bytes),
         [0xfe, 0xff, rest @ ..] => wide(rest, u16::from_be_bytes),
         [0xef, 0xbb, 0xbf, rest @ ..] => String::from_utf8_lossy(rest).into_owned(),
-        _ => std::str::from_utf8(b).map_or_else(
-            |_| {
-                charset(b, lang)
-                    .decode_without_bom_handling(b)
-                    .0
-                    .into_owned()
-            },
-            String::from,
-        ),
+        _ => std::str::from_utf8(b)
+            .map_or_else(|_| charsets::decode(b, charset(b, lang)), String::from),
     }
 }
 /// `lang`: the language that the file's name gives, if it is a file of its own
@@ -187,6 +185,10 @@ pub fn write(c: &[Cue], format: &str) -> Option<(&'static str, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use encoding_rs::{
+        Encoding, WINDOWS_1250, WINDOWS_1251, WINDOWS_1252, WINDOWS_1253, WINDOWS_1254,
+        WINDOWS_1255, WINDOWS_1256,
+    };
     #[test]
     fn converts() {
         let c = read(

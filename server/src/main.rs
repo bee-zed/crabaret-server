@@ -4,6 +4,7 @@
 mod access;
 mod api;
 mod brand;
+mod charsets;
 mod config;
 mod connections;
 mod details;
