@@ -30,6 +30,7 @@ mod playback;
 mod prepare;
 mod probe;
 mod query;
+mod rows;
 mod settings;
 mod socket;
 mod store;

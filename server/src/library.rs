@@ -174,6 +174,11 @@ pub struct Library {
     pub later: bool,
 }
 impl Library {
+    /// A library of just these, for tests of what reads one
+    #[cfg(test)]
+    pub fn of(items: Vec<Item>) -> Library {
+        Library::finish(items.into_iter().map(Arc::new).collect(), vec![], vec![])
+    }
     pub fn items(&self) -> impl Iterator<Item = &Item> {
         self.items.iter().map(|i| &**i)
     }

@@ -3,6 +3,7 @@
 mod accounts;
 mod admin;
 mod files;
+mod home;
 mod items;
 mod module;
 mod playback_info;
@@ -121,6 +122,8 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("POST" | "DELETE", ["crabaret", "waiting", id]) => {
             accounts::answer_waiting(&r, m == "POST", id)?
         }
+        // rows for the home screen
+        ("GET", ["crabaret", "home", "rows"]) => home::rows(&r)?,
         ("GET", ["userviews"]) => items::views(&r)?,
         ("GET", ["userviews", "groupingoptions"]) => items::grouping_options(&r)?,
         ("GET", ["displaypreferences", _]) | ("POST", ["displaypreferences", _]) => {
