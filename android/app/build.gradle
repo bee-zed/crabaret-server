@@ -14,8 +14,8 @@ android {
         manifestPlaceholders = [label: project.findProperty('label') ?: (project.hasProperty('bench') ? 'Crabaret Bench' : '@string/app_name')]
         minSdk 26
         targetSdk 36
-        versionCode 10
-        versionName '0.4.7'
+        versionCode 11
+        versionName '0.5.0'
     }
     // -Pstore: for the Play Store, which updates its apps itself and forbids apps to do that. Leaves out the code and the permission.
     // The test copy cannot be updated by the normal app's file, so it has none of this either.
