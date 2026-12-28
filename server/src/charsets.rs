@@ -1,6 +1,7 @@
 //! The one-byte Windows character sets that subtitle files come in: for each, the characters of
 //! the bytes 0x80 to 0xFF, eight to a row. Below 0x80 all are ASCII. Made from the WHATWG tables
-//! as the crate `encoding_rs` has them. A byte that a set leaves undefined is U+FFFD.
+//! as the crate `encoding_rs` has them, which a test compares them with. A byte that a set leaves
+//! undefined is U+FFFD.
 
 pub type Table = [char; 128];
 
@@ -153,3 +154,29 @@ pub static WINDOWS_1256: Table = [
     '\u{064b}', '\u{064c}', '\u{064d}', '\u{064e}', '\u{00f4}', '\u{064f}', '\u{0650}', '\u{00f7}',
     '\u{0651}', '\u{00f9}', '\u{0652}', '\u{00fb}', '\u{00fc}', '\u{200e}', '\u{200f}', '\u{06d2}',
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tables_are_those_of_encoding_rs() {
+        for (table, of) in [
+            (&WINDOWS_1250, encoding_rs::WINDOWS_1250),
+            (&WINDOWS_1251, encoding_rs::WINDOWS_1251),
+            (&WINDOWS_1252, encoding_rs::WINDOWS_1252),
+            (&WINDOWS_1253, encoding_rs::WINDOWS_1253),
+            (&WINDOWS_1254, encoding_rs::WINDOWS_1254),
+            (&WINDOWS_1255, encoding_rs::WINDOWS_1255),
+            (&WINDOWS_1256, encoding_rs::WINDOWS_1256),
+        ] {
+            let all: Vec<u8> = (0..=255).collect();
+            assert_eq!(
+                decode(&all, table),
+                of.decode_without_bom_handling(&all).0,
+                "{}",
+                of.name()
+            );
+        }
+    }
+}
