@@ -1118,25 +1118,37 @@ impl<'a> Scan<'a> {
     }
     /// Puts the series folder `dir`, found in folder number `folder` of the library, with the same
     /// series from an earlier folder: same name, and no different year or number in an .nfo file.
-    /// Within one folder of the library, each folder stays a series of its own.
+    /// Within one folder of the library, each folder stays a series of its own. Where several
+    /// could be meant, the one with the same year is, and without such a one it stays apart.
     fn gather(&self, shows: &mut Vec<Show>, folder: usize, dir: PathBuf) {
         let (title, year) = title_year(&file(&dir));
         let name = title.to_lowercase();
-        let same = shows.iter_mut().find(|s| {
-            s.name == name
-                && !s.from.contains(&folder)
-                && (s.year.is_none() || year.is_none() || s.year == year)
-                && !s.dirs.contains(&dir)
-                && {
-                    let new = self.own_ids(&dir);
-                    !s.dirs.iter().any(|d| {
-                        let old = self.own_ids(d);
-                        new.iter().any(|(k, v)| old.get(k).is_some_and(|o| o != v))
-                    })
-                }
-        });
-        match same {
-            Some(s) => {
+        let fits: Vec<usize> = (0..shows.len())
+            .filter(|&n| {
+                let s = &shows[n];
+                s.name == name
+                    && !s.from.contains(&folder)
+                    && (s.year.is_none() || year.is_none() || s.year == year)
+                    && !s.dirs.contains(&dir)
+                    && {
+                        let new = self.own_ids(&dir);
+                        !s.dirs.iter().any(|d| {
+                            let old = self.own_ids(d);
+                            new.iter().any(|(k, v)| old.get(k).is_some_and(|o| o != v))
+                        })
+                    }
+            })
+            .collect();
+        let meant = fits
+            .iter()
+            .find(|&&n| shows[n].year == year)
+            .or(match fits.as_slice() {
+                [only] => Some(only),
+                _ => None,
+            });
+        match meant {
+            Some(&n) => {
+                let s = &mut shows[n];
                 s.year = s.year.or(year);
                 s.from.push(folder);
                 s.dirs.push(dir);
@@ -1672,6 +1684,46 @@ mod tests {
             .iter()
             .filter(|s| s.index == Some(1))
             .all(|s| less.get(&s.id).is_some()));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_series_of_the_same_year_is_meant() {
+        let (d, store) = made(&[
+            "disk/Doctor Who/Doctor Who S01E01.mp4",
+            "disk/Doctor Who (2005)/Doctor Who S01E02.mp4",
+            "card/Doctor Who (2005)/Doctor Who S01E03.mp4",
+            "more/Doctor Who (1963)/Doctor Who S01E04.mp4",
+            "disk/Twin (1990)/Twin S01E01.mp4",
+            "disk/Twin (2020)/Twin S01E02.mp4",
+            "card/Twin/Twin S01E03.mp4",
+        ]);
+        let folders = [d.join("disk"), d.join("card"), d.join("more")];
+        let libs = [library_of("Series", "tvshows", &folders)];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let mut got: Vec<(String, Option<i64>, Vec<i64>)> = l
+            .items()
+            .filter(|i| i.kind == Kind::Series)
+            .map(|s| {
+                let numbers = l.episodes(&s.id).iter().filter_map(|e| e.index).collect();
+                (s.name.clone(), s.year, numbers)
+            })
+            .collect();
+        got.sort();
+        let series = |name: &str, year, numbers: &[i64]| (name.to_string(), year, numbers.to_vec());
+        assert_eq!(
+            got,
+            [
+                // The one without a year is the only one that 1963 could be
+                series("Doctor Who", Some(1963), &[1, 4]),
+                series("Doctor Who", Some(2005), &[2, 3]),
+                // Two could be meant and neither says so: a series of its own
+                series("Twin", None, &[3]),
+                series("Twin", Some(1990), &[1]),
+                series("Twin", Some(2020), &[2]),
+            ]
+        );
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
