@@ -94,9 +94,7 @@ fn rate_of(mut times: Vec<u64>) -> f64 {
     steps.sort_unstable();
     // A few pictures say too little
     match steps.get(steps.len() / 2) {
-        Some(&s) if steps.len() >= 8 && (300..=90_000).contains(&s) => {
-            usual(90_000.0 / s as f64)
-        }
+        Some(&s) if steps.len() >= 8 && (300..=90_000).contains(&s) => usual(90_000.0 / s as f64),
         _ => 0.0,
     }
 }
@@ -136,33 +134,45 @@ fn packet(p: &[u8]) -> Option<Packet<'_>> {
 
 /// A table of the stream, put together from its packets, without its check sum
 fn section(b: &[u8], pid: u16, table: u8) -> Option<Vec<u8>> {
-    let mut s = vec![];
-    let mut begun = false;
+    // What has come of the table that is being put together; None between two
+    let mut s: Option<Vec<u8>> = None;
     for p in packets(b).filter(|p| p.pid == pid) {
-        if p.start {
-            // The first byte says how much of the table before is still in front
-            let skip = 1 + *p.body.first()? as usize;
-            s = p.body.get(skip..).unwrap_or(&[]).to_vec();
-            begun = true;
-        } else if begun {
-            s.extend_from_slice(p.body);
-        }
-        let Some(length) = twelve_bits(&s, 1) else {
-            continue;
+        // The first byte of a packet where one starts says how much of the one before is in front
+        let (before, after) = match p.body.split_first() {
+            Some((&n, rest)) if p.start => rest.split_at(rest.len().min(n.into())),
+            None if p.start => continue,
+            _ => (p.body, &[][..]),
         };
-        if s.len() >= 3 + length {
-            // The one that counts now, not one that is announced
-            if s[0] == table && length >= 9 && s[5] & 1 == 1 {
-                s.truncate(3 + length - 4);
-                return Some(s);
+        if let Some(s) = &mut s {
+            s.extend_from_slice(before);
+        }
+        if let Some(found) = s.as_deref().and_then(|s| wanted(s, table)) {
+            return Some(found);
+        }
+        if p.start {
+            s = Some(after.to_vec());
+            if let Some(found) = wanted(after, table) {
+                return Some(found);
             }
-            begun = false;
-            s.clear();
+        }
+        // Full, and not the one looked for: nothing more belongs to it
+        if s.as_deref().is_some_and(full) {
+            s = None;
         }
     }
     None
 }
 
+/// Whether all of a table is there, as far as its own length says
+fn full(s: &[u8]) -> bool {
+    twelve_bits(s, 1).is_some_and(|length| s.len() >= 3 + length)
+}
+/// The table, if it is all there, is the kind asked for and counts now, not one that is announced
+fn wanted(s: &[u8], table: u8) -> Option<Vec<u8>> {
+    let length = twelve_bits(s, 1).filter(|l| *l >= 9)?;
+    let t = s.get(..3 + length)?;
+    (t[0] == table && t[5] & 1 == 1).then(|| t[..t.len() - 4].to_vec())
+}
 /// A length, as the tables write it
 fn twelve_bits(b: &[u8], at: usize) -> Option<usize> {
     let b = b.get(at..at + 2)?;
@@ -428,6 +438,40 @@ mod tests {
         let ac3 = [0x0B, 0x77, 0, 0, 0x1E, 0x40, 0xE1, 0, 0, 0];
         b.extend(pes(0x102, 90_000, &[ac3, ac3].concat()));
         b
+    }
+    #[test]
+    fn a_table_that_ends_where_the_next_begins() {
+        let whole = table(
+            188,
+            0x100,
+            2,
+            &[0xE1, 1, 0xF0, 0, 0x1B, 0xE1, 1, 0xF0, 0],
+            8,
+        );
+        let mut b = whole.clone();
+        // The last packet of the table also starts another one: its end is in front
+        let last = b.len() - 188;
+        let part = b[last..].to_vec();
+        let fill = part[4] as usize;
+        let end = part[5 + fill..].to_vec();
+        let mut body = vec![end.len() as u8];
+        body.extend(&end);
+        body.extend([0xFF; 4]);
+        let fill = 188 - 5 - body.len();
+        let mut p = vec![0x47, 0x41, 0x00, 0x30, fill as u8];
+        p.extend(std::iter::repeat_n(0, fill));
+        p.extend(body);
+        b.truncate(last);
+        b.extend(p);
+        // An empty packet that claims to start one, and enough packets to find where they begin
+        let mut empty = vec![0x47, 0x41, 0x00, 0x30, 183];
+        empty.resize(188, 0);
+        b.splice(188..188, empty);
+        for _ in 0..5 {
+            b.extend(table(188, 0x1FFF, 0xFF, &[], 180));
+        }
+        assert_eq!(section(&b, 0x100, 2), section(&whole.repeat(2), 0x100, 2));
+        assert!(section(&b, 0x100, 2).is_some());
     }
     #[test]
     fn the_start_of_each_stream() {
