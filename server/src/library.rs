@@ -452,6 +452,24 @@ fn which_episode(st: &str, told_by: &str, around: Option<&str>) -> Option<Found>
         .or_else(|| numbers::read(told_by))
         .or_else(|| around.and_then(episode_numbers).map(plain))
 }
+/// Whether the folder of a disc, `depth` below the series folder, is one episode. Directly in the
+/// series folder, Jellyfin takes a folder for a season unless its name says season and episode.
+fn is_one_episode(name: &str, told: &Found, depth: usize) -> bool {
+    match depth {
+        0 => false,
+        1 => {
+            let both = matches!(
+                told,
+                Found::Number {
+                    season: Some(_),
+                    ..
+                }
+            );
+            both && season_number(name).is_none()
+        }
+        _ => true,
+    }
+}
 /// "/Show/Season 1/01.mkv": the path from the folder that holds the series folder `root`, and
 /// `ending` after it. What lies above the library says nothing about an episode.
 fn in_library(p: &Path, root: &Path, ending: &str) -> String {
@@ -1381,16 +1399,17 @@ impl<'a> Scan<'a> {
             if let Some(stream) = self.disc(&mut d) {
                 // A disc in a series is one episode, if its folder's name says which, as in
                 // Jellyfin. Without that it is not listed: it might hold a whole season.
-                if depth > 0 && episode_numbers(&file(&p)).is_some() {
+                let st = file(&p);
+                let told = which_episode(&st, &in_library(&p, root, ".mp4"), None);
+                if told.as_ref().is_some_and(|t| is_one_episode(&st, t, depth)) {
                     // The season is that of the folder around it, not a number in its own name
                     let around = p.parent().unwrap_or(dir);
                     let n = (depth > 1).then(|| season_number(&file(around))).flatten();
-                    let st = file(&p);
                     let disc = EpisodeFile {
                         key: &p,
                         path: stream,
-                        told: which_episode(&st, &in_library(&p, root, ".mp4"), None),
                         st: &st,
+                        told,
                         season: n,
                     };
                     let e = self.episode(disc, &d.files, view);
@@ -1892,6 +1911,7 @@ mod tests {
             "tv/Show/Season 1/Show S01E03/BDMV/STREAM/00000.m2ts",
             "tv/Show/Season 1/Show S01E03/Show S01E03.en.srt",
             "tv/Show/Season 1/Disc 2/BDMV/STREAM/00000.m2ts",
+            "tv/Show/Season 1/Making of/BDMV/STREAM/00000.m2ts",
             "tv/Show/Season 2/BDMV/STREAM/00000.m2ts",
             "tv/Whole/BDMV/STREAM/00000.m2ts",
         ]);
@@ -1903,7 +1923,9 @@ mod tests {
             .filter(|i| i.kind == Kind::Episode)
             .map(|e| (e.parent_index, e.index, e.subs.len()))
             .collect();
-        assert_eq!(found, [(Some(1), Some(3), 1)]);
+        let mut found = found;
+        found.sort();
+        assert_eq!(found, [(Some(1), Some(2), 0), (Some(1), Some(3), 1)]);
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
