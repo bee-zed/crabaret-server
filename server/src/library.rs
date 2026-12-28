@@ -1444,15 +1444,9 @@ impl<'a> Scan<'a> {
             }
             let mut d = self.list(&p);
             let found_disc = self.disc(&mut d);
-            if let Some(Disc::Camera(stream)) = &found_disc {
-                // The recordings are read like the files of any folder, two further down
-                if depth + 2 <= 3 {
-                    folders.push((stream.clone(), n, depth + 2, root))
-                }
-            }
-            if let Some(Disc::Film(stream)) = found_disc {
+            if let Some(Disc::Film(stream)) = &found_disc {
                 // A disc in a series is one episode, if its folder's name says which, as in
-                // Jellyfin. Without that it is not listed: it might hold a whole season.
+                // Jellyfin. Without that it might hold several, and its recordings are listed below.
                 let st = file(&p);
                 let told = which_episode(&st, &in_library(&p, root, ".mp4"), None);
                 // Only what Jellyfin takes for a season folder: "S01E03" is none
@@ -1468,7 +1462,7 @@ impl<'a> Scan<'a> {
                         .flatten();
                     let disc = EpisodeFile {
                         key: &p,
-                        path: stream,
+                        path: stream.clone(),
                         st: &st,
                         told,
                         season: n,
@@ -1477,6 +1471,15 @@ impl<'a> Scan<'a> {
                     found.push((e, n, around.to_path_buf()));
                     continue;
                 }
+            }
+            // Read like the files of any folder, two further down, so that none is out of reach
+            let clips = match &found_disc {
+                Some(Disc::Camera(stream)) => Some(stream.as_path()),
+                Some(Disc::Film(stream)) => stream.parent(),
+                None => None,
+            };
+            if let Some(clips) = clips.filter(|_| depth + 2 <= 3) {
+                folders.push((clips.to_path_buf(), n, depth + 2, root))
             }
             let (d, vids) = self.whole(d);
             for v in &vids {
@@ -2045,27 +2048,35 @@ mod tests {
             "tv/24/24 S01E01/BDMV/STREAM/00000.m2ts",
             "tv/Show/Season 1/Show S01E03/Show S01E03.en.srt",
             "tv/Show/Season 1/Disc 2/BDMV/STREAM/00000.m2ts",
-            "tv/Show/Season 1/Making of/BDMV/STREAM/00000.m2ts",
+            "tv/Show/Making of/BDMV/STREAM/00000.m2ts",
             "tv/Show/Season 2/BDMV/STREAM/00000.m2ts",
             "tv/Whole/BDMV/STREAM/00000.m2ts",
         ]);
         let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
         let l = scan(&libs, &store, false, &|| false).unwrap();
-        assert_eq!(of_kind(&l, Kind::Series), ["24", "Show"]);
-        let found: Vec<_> = l
+        assert_eq!(of_kind(&l, Kind::Series), ["24", "Show", "Whole"]);
+        // A disc that does not say which episode it is keeps its recordings listed
+        let mut found: Vec<_> = l
             .items()
             .filter(|i| i.kind == Kind::Episode)
-            .map(|e| (e.parent_index, e.index, e.subs.len()))
+            .map(|e| {
+                let under = e.path.strip_prefix(d.join("tv")).unwrap();
+                let parts: Vec<_> = under.iter().map(|p| p.to_string_lossy()).collect();
+                (parts.join("/"), e.subs.len())
+            })
             .collect();
-        let mut found = found;
         found.sort();
+        let disc = |folder: &str, subs| (format!("{folder}/BDMV/STREAM/00000.m2ts"), subs);
         assert_eq!(
             found,
             [
-                (Some(1), Some(1), 0),
-                (Some(1), Some(2), 0),
-                (Some(1), Some(3), 1),
-                (Some(1), Some(4), 0),
+                disc("24/24 S01E01", 0),
+                disc("Show/Making of", 0),
+                disc("Show/S01E04", 0),
+                disc("Show/Season 1/Disc 2", 0),
+                disc("Show/Season 1/Show S01E03", 1),
+                disc("Show/Season 2", 0),
+                disc("Whole", 0),
             ]
         );
         drop(store);
