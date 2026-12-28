@@ -471,7 +471,9 @@ mod tests {
     }
     fn near(s: &Small, colour: &[u8]) -> bool {
         s.rgb
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .all(|p| p.iter().zip(colour).all(|(a, b)| a.abs_diff(*b) <= 3))
     }
     fn png_of(width: u32, height: u32, colour: png::ColorType, dots: &[u8]) -> Vec<u8> {

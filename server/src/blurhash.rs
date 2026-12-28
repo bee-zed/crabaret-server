@@ -42,8 +42,10 @@ fn base83(out: &mut String, value: u32, length: u32) {
 /// `rgb` holds `width` times `height` dots of three bytes. `across` and `down` are 1 to 9.
 pub fn encode(rgb: &[u8], width: usize, height: usize, across: usize, down: usize) -> String {
     let light: Vec<[f64; 3]> = rgb
-        .chunks_exact(3)
-        .map(|p| [linear(p[0]), linear(p[1]), linear(p[2])])
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|p| p.map(linear))
         .collect();
     let mut waves = Vec::with_capacity(across * down);
     for j in 0..down {
