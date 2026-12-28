@@ -492,8 +492,13 @@ mod tests {
         let text = r#"{"libraries":[{"name":"Films","kind":"movies","path":"/films"},
             {"name":"Series","kind":"tvshows","path":"/tv"}]}"#;
         std::fs::write(&p, text).unwrap();
+        // A path as this system writes it (Windows turns the strokes), and as the file holds it
+        let plain = |p: &str| platform::plain(p.into());
+        let json = |p: &str| serde_json::to_string(&plain(p)).unwrap();
+        let (films, more) = (json("/films"), json("/more"));
         // As versions up to 0.4.2 made them
-        let before = [md5_hex("View:movies:/films"), md5_hex("View:tvshows:/tv")];
+        let old = |kind: &str, p: &str| md5_hex(&format!("View:{kind}:{}", plain(p).display()));
+        let before = [old("movies", "/films"), old("tvshows", "/tv")];
         let mut c = Config::load_with(&p, None).unwrap();
         assert_eq!(
             [&c.libraries[0].id, &c.libraries[1].id],
@@ -502,14 +507,14 @@ mod tests {
         // Written down with the next save. One folder: the file says `path` alone, as before.
         c.save_with(&p, None).unwrap();
         let written = std::fs::read_to_string(&p).unwrap();
-        assert!(written.contains(&before[0]) && written.contains(r#""path":"/films""#));
+        assert!(written.contains(&before[0]) && written.contains(&format!(r#""path":{films}"#)));
         assert!(!written.contains("paths"));
         // With two folders the first is still in `path`, and neither changes the id
-        c.libraries[0].paths.push("/more".into());
+        c.libraries[0].paths.push(plain("/more"));
         c.save_with(&p, None).unwrap();
         let written = std::fs::read_to_string(&p).unwrap();
         assert!(
-            written.contains(r#""path":"/films","paths":["/films","/more"]"#),
+            written.contains(&format!(r#""path":{films},"paths":[{films},{more}]"#)),
             "{written}"
         );
         let mut again = Config::load_with(&p, None).unwrap();
