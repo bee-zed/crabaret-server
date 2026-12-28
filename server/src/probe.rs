@@ -381,7 +381,8 @@ fn mp4_track(trak: &[u8]) -> Option<Track> {
     }
     Some(t)
 }
-fn avc(c: &[u8], t: &mut Track) {
+/// `c`: the settings an H.264 decoder needs, from the second byte on: profile, limits, level
+pub fn avc(c: &[u8], t: &mut Track) {
     if c.len() < 4 {
         return;
     }

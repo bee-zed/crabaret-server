@@ -1,6 +1,7 @@
 //! The tracks of a transport stream (TS, M2TS, MTS). The stream says itself what it carries: a
 //! table (PAT) names the programmes, and each programme has a table (PMT) that names its streams.
 //! Only the start of the file is read. No FFmpeg.
+use crate::headers::describe;
 use crate::length::{framing, read_at};
 use crate::probe::Track;
 use std::fs::File;
@@ -24,10 +25,75 @@ pub fn tracks(f: &mut File) -> Vec<Track> {
 
 /// The tracks, and whether nothing more would be learned by reading on
 fn parse(b: &[u8]) -> (Vec<Track>, bool) {
-    let Some(tracks) = program(b) else {
+    let Some(mut tracks) = program(b) else {
         return (vec![], false);
     };
-    (tracks, true)
+    let mut complete = true;
+    for t in &mut tracks {
+        // Subtitles say what matters in the tables
+        if t.kind == "Subtitle" {
+            continue;
+        }
+        let (es, times) = stream_of(b, t.number);
+        complete &= describe(t, &es);
+        if t.kind == "Video" && t.fps == 0.0 {
+            t.fps = rate_of(times);
+        }
+    }
+    (tracks, complete)
+}
+
+/// One stream, taken out of its packets, and the moments at which its pictures are to be shown
+fn stream_of(b: &[u8], pid: u64) -> (Vec<u8>, Vec<u64>) {
+    let (mut es, mut times) = (vec![], vec![]);
+    let mut begun = false;
+    for p in packets(b).filter(|p| u64::from(p.pid) == pid) {
+        if p.start {
+            // A new block (PES) with a header of its own
+            let Some((data, time)) = block(p.body) else {
+                begun = false;
+                continue;
+            };
+            es.extend_from_slice(data);
+            times.extend(time);
+            begun = true;
+        } else if begun {
+            es.extend_from_slice(p.body);
+        }
+    }
+    (es, times)
+}
+
+/// What a block carries after its header, and when it is to be shown (in 90000ths of a second)
+fn block(b: &[u8]) -> Option<(&[u8], Option<u64>)> {
+    if b.get(..3)? != [0, 0, 1] {
+        return None;
+    }
+    let data = b.get(9 + *b.get(8)? as usize..)?;
+    // 33 bits, with a marker bit between the parts
+    let time = (b.get(7)? & 0x80 != 0)
+        .then(|| b.get(9..14))
+        .flatten()
+        .map(|t| {
+            let t: Vec<u64> = t.iter().map(|&x| x.into()).collect();
+            (t[0] & 0x0E) << 29 | t[1] << 22 | (t[2] & 0xFE) << 14 | t[3] << 7 | t[4] >> 1
+        });
+    Some((data, time))
+}
+
+/// Pictures a second, from the usual distance between two of them. For streams that do not say it.
+fn rate_of(mut times: Vec<u64>) -> f64 {
+    times.sort_unstable();
+    times.dedup();
+    let mut steps: Vec<u64> = times.windows(2).map(|w| w[1] - w[0]).collect();
+    steps.sort_unstable();
+    // A few pictures say too little
+    match steps.get(steps.len() / 2) {
+        Some(&s) if steps.len() >= 8 && (300..=90_000).contains(&s) => {
+            (90_000_000.0 / s as f64).round() / 1000.0
+        }
+        _ => 0.0,
+    }
 }
 
 /// One packet: whose it is, whether something new starts in it, and what it carries
@@ -325,9 +391,59 @@ mod tests {
             );
         }
     }
+    /// A block of one stream in one packet, shown at `time`
+    fn pes(pid: u16, time: u64, data: &[u8]) -> Vec<u8> {
+        let mut b = vec![0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5];
+        let part = |from: u32| (time >> from) as u8;
+        b.extend([
+            0x21 | part(29) & 0x0E,
+            part(22),
+            part(14) | 1,
+            part(7),
+            part(0) << 1 | 1,
+        ]);
+        b.extend(data);
+        let fill = 188 - 4 - 1 - b.len();
+        let mut p = vec![0x47];
+        p.extend((pid | 0x4000).to_be_bytes());
+        p.extend([0x30, fill as u8]);
+        p.extend(std::iter::repeat_n(0, fill));
+        p.extend(b);
+        p
+    }
+    fn with_pictures() -> Vec<u8> {
+        let mpeg = [0, 0, 1, 0xB3, 0x2D, 0x02, 0x40, 0x23];
+        let mut b = stream(
+            188,
+            &[],
+            &[entry(0x02, 0x101, &[]), entry(0x81, 0x102, &[])],
+            180,
+        );
+        b.extend(pes(0x101, 90_000, &mpeg));
+        b.extend(pes(0x102, 90_000, &[0x0B, 0x77, 0, 0, 0x1E, 0x40, 0xE1, 0]));
+        b
+    }
+    #[test]
+    fn the_start_of_each_stream() {
+        let (t, complete) = parse(&with_pictures());
+        assert!(complete);
+        assert_eq!((t[0].width, t[0].height, t[0].fps), (720, 576, 25.0));
+        assert_eq!((t[1].channels, t[1].rate), (6, 48_000));
+        // Without the pictures there is something left to read
+        assert!(!parse(&broadcast()).1);
+    }
+    #[test]
+    fn speed_from_the_moments_of_pictures() {
+        // 29.97 a second, out of order as pictures that lean on later ones are
+        let times = [
+            0, 9009, 3003, 6006, 18018, 12012, 15015, 27027, 21021, 24024,
+        ];
+        assert_eq!(rate_of(times.to_vec()), 29.97);
+        assert_eq!(rate_of(vec![0, 3600]), 0.0);
+    }
     #[test]
     fn damaged_streams_do_not_panic() {
-        let whole = broadcast();
+        let whole = with_pictures();
         for n in 0..whole.len() {
             parse(&whole[..n]);
             for x in [0, 1, 0x47, 0xFF] {
