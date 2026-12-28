@@ -1,7 +1,7 @@
 //! The tracks of a transport stream (TS, M2TS, MTS). The stream says itself what it carries: a
 //! table (PAT) names the programmes, and each programme has a table (PMT) that names its streams.
 //! Only the start of the file is read. No FFmpeg.
-use crate::headers::describe;
+use crate::headers::{describe, usual};
 use crate::length::{framing, read_at};
 use crate::probe::Track;
 use std::fs::File;
@@ -95,7 +95,7 @@ fn rate_of(mut times: Vec<u64>) -> f64 {
     // A few pictures say too little
     match steps.get(steps.len() / 2) {
         Some(&s) if steps.len() >= 8 && (300..=90_000).contains(&s) => {
-            (90_000_000.0 / s as f64).round() / 1000.0
+            usual(90_000.0 / s as f64)
         }
         _ => 0.0,
     }

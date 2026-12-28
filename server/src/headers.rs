@@ -95,8 +95,20 @@ fn size(t: &mut Track, width: u32, height: u32) -> Option<()> {
 /// Pictures a second, to three places
 fn speed(t: &mut Track, fps: f64) {
     if (1.0..=300.0).contains(&fps) {
-        t.fps = (fps * 1000.0).round() / 1000.0;
+        t.fps = usual(fps);
     }
+}
+
+/// The speeds that films have. A speed that was worked out from whole ticks of a clock is a little
+/// beside the true one: 23.976 comes out as 23.974 or 23.981. 23.976 and 24 stay apart.
+pub fn usual(fps: f64) -> f64 {
+    let film = [24.0, 30.0, 60.0];
+    let known = film
+        .into_iter()
+        .chain(film.map(|r| r * 1000.0 / 1001.0))
+        .chain([25.0, 50.0])
+        .find(|r| (fps - r).abs() < r * 0.0004);
+    (known.unwrap_or(fps) * 1000.0).round() / 1000.0
 }
 
 /// So many parameter sets are tried: a damaged stream could claim one at every few bytes
@@ -671,6 +683,13 @@ mod tests {
             ("pcm_bluray".into(), 6, 48_000)
         );
         assert_eq!(heard("truehd", &[1, 2, 3]), ("truehd".into(), 0, 0));
+    }
+    #[test]
+    fn speeds_of_films() {
+        assert_eq!(
+            [23.974, 23.981, 24.0, 29.96, 59.92, 59.96, 25.0, 15.0].map(usual),
+            [23.976, 23.976, 24.0, 29.97, 59.94, 59.94, 25.0, 15.0]
+        );
     }
     #[test]
     fn damaged_streams_do_not_panic() {
