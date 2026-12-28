@@ -1,3 +1,4 @@
+//! Small helpers used everywhere: ids, hashes, times, and the log.
 use md5::{Digest, Md5};
 use std::time::{SystemTime, UNIX_EPOCH};
 

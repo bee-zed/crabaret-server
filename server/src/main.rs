@@ -1,3 +1,5 @@
+//! The start of the program: the command line, the `App` that everything shares, scanning, and
+//! stopping.
 #![recursion_limit = "256"]
 mod access;
 mod api;

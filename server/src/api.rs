@@ -85,7 +85,12 @@ async fn open(
     })
 }
 
+/// What a handler of a signed-in request hands back:
+/// - `Ok(answer)`: the answer;
+/// - `Err(Some(answer))`: it stopped early, and this is the answer to send, mostly an error;
+/// - `Err(None)`: there is no such address.
 type Out = Result<Response, Option<Response>>;
+/// Stops a handler with this answer: `return no(missing());`
 fn no<T>(r: Response) -> Result<T, Option<Response>> {
     Err(Some(r))
 }
