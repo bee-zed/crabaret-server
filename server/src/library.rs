@@ -1689,6 +1689,27 @@ mod tests {
     }
 
     #[test]
+    fn the_same_episode_in_two_folders() {
+        let (d, store) = made(&[
+            "disk/Show/Season 1/Show S01E01.mkv",
+            "card/Show/Season 1/Show S01E01.mkv",
+        ]);
+        let folders = [d.join("disk"), d.join("card")];
+        let libs = [library_of("Series", "tvshows", &folders)];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let ids: HashSet<_> = l.items().map(|i| &i.id).collect();
+        assert_eq!(ids.len(), l.items().count());
+        // One series with one season, which has both files, as two episodes with one number
+        assert_eq!(of_kind(&l, Kind::Series), ["Show"]);
+        let season = l.items().find(|i| i.kind == Kind::Season).unwrap();
+        let files: Vec<_> = l.children(&season.id).map(|e| (e.index, &e.path)).collect();
+        assert_eq!(files.len(), 2);
+        assert!(files.iter().all(|f| f.0 == Some(1)) && files[0].1 != files[1].1);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn the_series_of_the_same_year_is_meant() {
         let (d, store) = made(&[
             "disk/Doctor Who/Doctor Who S01E01.mp4",
