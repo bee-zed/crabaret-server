@@ -65,7 +65,7 @@ async fn all(app: &Arc<App>) {
             saved = Instant::now();
         }
         // Busy a quarter of the time at most
-        let pause = (begun.elapsed() * 3).clamp(Duration::from_millis(10), Duration::from_secs(2));
+        let pause = (begun.elapsed() * 3).clamp(Duration::from_millis(10), Duration::from_secs(10));
         tokio::time::sleep(pause).await;
     }
     app.store.save_blurs(&new);
