@@ -32,6 +32,7 @@ mod probe;
 mod query;
 mod rows;
 mod settings;
+mod skipped;
 mod socket;
 mod store;
 mod subtitles;

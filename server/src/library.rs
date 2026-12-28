@@ -5,6 +5,7 @@ use crate::{
     guard::{Marks, TWICE},
     pack,
     probe::{self, Probe},
+    skipped::skipped,
     store::Store,
     util::*,
 };
@@ -329,7 +330,8 @@ fn list(d: &Path) -> std::io::Result<Dir> {
     }
     entries.sort();
     for p in entries {
-        if file(&p).starts_with('.') {
+        let name = file(&p);
+        if name.starts_with('.') || skipped(&name) {
             continue;
         }
         // Follows links to files, but not links to folders, which could go round in a circle
@@ -1609,6 +1611,36 @@ mod tests {
             assert_eq!(probe::probe(Path::new(f)).container, c)
         }
     }
+    #[test]
+    fn recycle_bins_and_samples_are_not_scanned() {
+        let (d, store) = made(&[
+            "films/One (2001).mp4",
+            "films/$RECYCLE.BIN/Gone (2002).mp4",
+            "films/Old/#recycle/Gone too (2003).mp4",
+            "films/Old/@eaDir/One (2001).mp4/small.mp4",
+            "films/Old/lost+found/Found (2004).mp4",
+            "films/metadata/Picture (2005).mp4",
+            "films/Sample People (2000).mp4",
+            "films/sample.mp4",
+            "films/Film.sample.mp4",
+            "tv/Samples of Life/Season 1/Samples of Life S01E01.mp4",
+            "tv/Samples of Life/Season 1/Samples of Life S01E02.sample.mp4",
+            "tv/@Recycle/Season 1/Gone S01E01.mp4",
+            "tv/Show/Season 1/Show S01E01.mp4",
+            "tv/Show/Season 1/.@__thumb/Show S01E02.mp4",
+        ]);
+        let libs = [
+            library_of("Films", "movies", &[d.join("films")]),
+            library_of("Series", "tvshows", &[d.join("tv")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One", "Sample People"]);
+        assert_eq!(of_kind(&l, Kind::Series), ["Samples of Life", "Show"]);
+        assert_eq!(l.items().filter(|i| i.kind == Kind::Episode).count(), 2);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
     #[test]
     fn some_folders_only() {
         let d = std::env::temp_dir().join(format!("library-{}", random_hex(4)));
