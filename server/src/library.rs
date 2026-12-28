@@ -2,7 +2,7 @@
 //! conventions.
 use crate::{
     config::LibraryConfig,
-    disc,
+    disc::{self, Disc},
     guard::{Marks, TWICE},
     numbers::{self, Found},
     pack,
@@ -1114,12 +1114,12 @@ impl<'a> Scan<'a> {
             .collect();
         (d, v)
     }
-    /// Takes a disc's BDMV folder out of `d`, so that nothing in it is listed by itself. Returns
-    /// the stream that stands for the disc, if it has one.
-    fn disc(&mut self, d: &mut Dir) -> Option<PathBuf> {
+    /// Takes a BDMV folder out of `d`, so that nothing in it is listed by the usual way, and says
+    /// what it is: a film's disc or a camcorder's card.
+    fn disc(&mut self, d: &mut Dir) -> Option<Disc> {
         let at = d.dirs.iter().position(|x| disc::is_bdmv(x))?;
         let bdmv = d.dirs.remove(at);
-        disc::main_stream(&bdmv).unwrap_or_else(|x| {
+        disc::read(&bdmv).unwrap_or_else(|x| {
             self.problems.push(format!("{}: {x}", bdmv.display()));
             None
         })
@@ -1213,18 +1213,24 @@ impl<'a> Scan<'a> {
             return;
         }
         let mut d = self.list(dir);
-        if let Some(stream) = self.disc(&mut d) {
-            self.disc_film(dir, &file(dir), stream, &d, depth > 0, view);
-            // The whole folder is this film. Only at the top of a library may others lie beside it.
-            if depth > 0 {
-                return;
+        match self.disc(&mut d) {
+            Some(Disc::Film(stream)) => {
+                self.disc_film(dir, &file(dir), stream, &d, depth > 0, view);
+                // The whole folder is this film. Only at the top of a library may others lie
+                // beside it.
+                if depth > 0 {
+                    return;
+                }
             }
+            // The recordings, two folders down, and nothing else of the card
+            Some(Disc::Camera(stream)) if depth < 5 => self.movies(&stream, view, depth + 2),
+            _ => {}
         }
         // A film on several discs, each in a folder of its own, with no video beside them
         let bare = !d.files.iter().any(|f| is_video(f) || pack::is_list(f));
         if let Some((name, first)) = disc::several(&d.dirs).filter(|_| depth > 0 && bare) {
             let mut inside = self.list(&first);
-            if let Some(stream) = self.disc(&mut inside) {
+            if let Some(Disc::Film(stream)) = self.disc(&mut inside) {
                 self.disc_film(&first, &name, stream, &d, true, view);
                 return;
             }
@@ -1396,7 +1402,14 @@ impl<'a> Scan<'a> {
                 return;
             }
             let mut d = self.list(&p);
-            if let Some(stream) = self.disc(&mut d) {
+            let found_disc = self.disc(&mut d);
+            if let Some(Disc::Camera(stream)) = &found_disc {
+                // The recordings are read like the files of any folder, two further down
+                if depth + 2 <= 3 {
+                    folders.push((stream.clone(), n, depth + 2, root))
+                }
+            }
+            if let Some(Disc::Film(stream)) = found_disc {
                 // A disc in a series is one episode, if its folder's name says which, as in
                 // Jellyfin. Without that it is not listed: it might hold a whole season.
                 let st = file(&p);
@@ -1841,8 +1854,8 @@ mod tests {
             ("films/Disc (2019)/bonus.mp4", 1),
             ("films/Disc (2019)/Disc (2019).en.srt", 1),
             ("films/Disc (2019)/poster.jpg", 1),
-            ("films/lower/bdmv/stream/00000.mts", 5),
-            ("films/lower/bdmv/stream/00001.mts", 5),
+            ("films/lower/bdmv/stream/00000.m2ts", 5),
+            ("films/lower/bdmv/stream/00001.m2ts", 5),
             ("films/Empty (2000)/BDMV/index.bdmv", 1),
             ("films/Empty (2000)/Empty (2000).mp4", 1),
         ]);
@@ -1866,7 +1879,7 @@ mod tests {
             Item::new(Kind::Movie, &folder, "".into(), "", "").id
         );
         // Of two streams of one size, the first
-        assert!(film("Told").path.ends_with("00000.mts"));
+        assert!(film("Told").path.ends_with("00000.m2ts"));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
@@ -1891,6 +1904,53 @@ mod tests {
         );
         assert!(long.path.starts_with(&first) && long.primary.is_some());
         assert_eq!(long.year, Some(2001));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_camcorders_card_keeps_every_recording() {
+        let films = [
+            "films/Trip/AVCHD/BDMV/STREAM/00000.MTS",
+            "films/Trip/AVCHD/BDMV/STREAM/00001.MTS",
+            "films/Card/PRIVATE/AVCHD/BDMV/STREAM/00002.m2ts",
+            "films/Card/PRIVATE/AVCHD/BDMV/STREAM/00003.m2ts",
+            "films/Copied/BDMV/STREAM/00004.mts",
+            "films/Copied/BDMV/STREAM/00005.mts",
+        ];
+        let others = [
+            "films/Trip/AVCHD/BDMV/BACKUP/STREAM/00009.MTS",
+            "films/Trip/AVCHD/BDMV/CLIPINF/00008.mts",
+        ];
+        let episodes = [
+            "tv/Home/AVCHD/BDMV/STREAM/00006.MTS",
+            "tv/Home/AVCHD/BDMV/STREAM/00007.MTS",
+        ];
+        let all: Vec<_> = films
+            .iter()
+            .chain(&others)
+            .chain(&episodes)
+            .copied()
+            .collect();
+        let (d, store) = made(&all);
+        let libs = [
+            library_of("Films", "movies", &[d.join("films")]),
+            library_of("Series", "tvshows", &[d.join("tv")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let ids = |kind: Kind| -> HashSet<String> {
+            let of_it = l.items().filter(|i| i.kind == kind);
+            of_it.map(|i| i.id.clone()).collect()
+        };
+        // Each id is made of the recording's own path, as before discs were known, so what a
+        // person marked stays theirs
+        let as_before = |kind: Kind, files: &[&str]| -> HashSet<String> {
+            let one = |f: &&str| Item::new(kind, &d.join(f), "".into(), "", "").id;
+            files.iter().map(one).collect()
+        };
+        assert_eq!(ids(Kind::Movie), as_before(Kind::Movie, &films));
+        assert_eq!(ids(Kind::Episode), as_before(Kind::Episode, &episodes));
+        assert_eq!(of_kind(&l, Kind::Movie)[0], "00000");
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
