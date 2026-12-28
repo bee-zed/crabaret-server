@@ -13,8 +13,6 @@ pub const SIDE: usize = 32;
 const MOST: u64 = 40_000_000;
 /// A progressive JPEG is held in memory at full size, even when it is decoded small
 const MOST_PROGRESSIVE: u64 = 16_000_000;
-/// The rows of an interlaced PNG come in no useful order, so the whole picture is held
-const MOST_INTERLACED: u64 = 4_000_000;
 const LONGEST: u32 = 20_000;
 
 /// A shrunk picture, three bytes (red, green, blue) for each dot
@@ -36,9 +34,10 @@ pub enum Fail {
 
 impl From<io::Error> for Fail {
     fn from(e: io::Error) -> Self {
-        // A file that ends too soon is damaged, not out of reach
+        // A file that ends too soon or does not unpack is damaged, not out of reach
+        use io::ErrorKind::{InvalidData, InvalidInput, UnexpectedEof};
         match e.kind() {
-            io::ErrorKind::UnexpectedEof => Fail::Never,
+            UnexpectedEof | InvalidData | InvalidInput => Fail::Never,
             _ => Fail::Read,
         }
     }
@@ -77,24 +76,13 @@ impl Boxes {
             counts: vec![0; width * height],
         }
     }
-    /// One row of dots, `step` bytes each: grey or colour, maybe followed by how opaque it is.
-    /// What shines through is black.
-    fn row(&mut self, y: usize, row: &[u8], step: usize) {
-        let top = y * self.height / self.whole.1 * self.width;
-        for (x, p) in row.chunks_exact(step).take(self.whole.0).enumerate() {
-            let i = top + x * self.width / self.whole.0;
-            let (colour, opaque) = match *p {
-                [g] => ([g; 3], 255),
-                [g, a] => ([g; 3], a),
-                [r, g, b] => ([r, g, b], 255),
-                [r, g, b, a] => ([r, g, b], a),
-                _ => return,
-            };
-            for (sum, c) in self.sums[i].iter_mut().zip(colour) {
-                *sum += (u64::from(c) * u64::from(opaque) + 127) / 255;
-            }
-            self.counts[i] += 1;
+    /// One dot of the large picture. What shines through is black.
+    fn add(&mut self, x: usize, y: usize, colour: [u8; 3], opaque: u8) {
+        let i = y * self.height / self.whole.1 * self.width + x * self.width / self.whole.0;
+        for (sum, c) in self.sums[i].iter_mut().zip(colour) {
+            *sum += (u64::from(c) * u64::from(opaque) + 127) / 255;
         }
+        self.counts[i] += 1;
     }
     fn small(self, whole: (u32, u32)) -> Small {
         let rgb = self
@@ -146,47 +134,200 @@ fn jpeg(f: BufReader<File>) -> Result<Small, Fail> {
     }
     let mut boxes = Boxes::new(w, h);
     for (y, row) in data.chunks_exact(w * step).take(h).enumerate() {
-        boxes.row(y, row, step);
+        for (x, p) in row.chunks_exact(step).enumerate() {
+            let colour = match *p {
+                [r, g, b] => [r, g, b],
+                _ => [p[0]; 3],
+            };
+            boxes.add(x, y, colour, 255);
+        }
     }
     Ok(boxes.small((i.width.into(), i.height.into())))
 }
 
-fn png_fail(e: png::DecodingError) -> Fail {
-    match e {
-        png::DecodingError::IoError(e) => e.into(),
-        _ => Fail::Never,
+/// The packed rows of a PNG, which may be cut into several chunks ("IDAT") that follow each other
+struct Packed<R> {
+    f: R,
+    /// of the present chunk
+    left: u32,
+    /// the last of them has been passed
+    over: bool,
+}
+
+impl<R: Read> Read for Packed<R> {
+    fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+        while self.left == 0 && !self.over {
+            // The check sum of the chunk that ended, then the head of the next one
+            let mut head = [0; 12];
+            self.f.read_exact(&mut head)?;
+            if &head[8..] != b"IDAT" {
+                self.over = true;
+                break;
+            }
+            self.left = u32::from_be_bytes([head[4], head[5], head[6], head[7]]);
+        }
+        let most = into.len().min(self.left as usize);
+        let n = self.f.read(&mut into[..most])?;
+        self.left -= n as u32;
+        Ok(n)
     }
 }
 
-fn png(f: BufReader<File>) -> Result<Small, Fail> {
-    let mut d = png::Decoder::new(f);
-    d.set_transformations(png::Transformations::normalize_to_color8());
-    let mut r = d.read_info().map_err(png_fail)?;
-    let (w, h, interlaced) = {
-        let i = r.info();
-        (i.width, i.height, i.interlaced)
-    };
-    let most = if interlaced { MOST_INTERLACED } else { MOST };
-    if w == 0 || h == 0 || w.max(h) > LONGEST || u64::from(w) * u64::from(h) > most {
+/// Undoes what PNG does to a row so that it packs better. `step` is the bytes of one dot.
+fn unfilter(how: u8, row: &mut [u8], above: &[u8], step: usize) -> Result<(), Fail> {
+    if how > 4 {
         return Err(Fail::Never);
     }
-    let step = r.output_color_type().0.samples();
-    let mut boxes = Boxes::new(w as usize, h as usize);
-    if interlaced {
-        let mut all = vec![0; r.output_buffer_size().ok_or(Fail::Never)?];
-        r.next_frame(&mut all).map_err(png_fail)?;
-        for (y, row) in all.chunks_exact(w as usize * step).enumerate() {
-            boxes.row(y, row, step);
+    for i in 0..row.len() {
+        let left = if i < step { 0 } else { row[i - step] };
+        let corner = if i < step { 0 } else { above[i - step] };
+        let up = above[i];
+        row[i] = row[i].wrapping_add(match how {
+            0 => 0,
+            1 => left,
+            2 => up,
+            3 => ((u16::from(left) + u16::from(up)) / 2) as u8,
+            _ => {
+                // Paeth: whichever of the three is nearest to left + up - corner
+                let guess = i16::from(left) + i16::from(up) - i16::from(corner);
+                let off = |v: u8| (guess - i16::from(v)).abs();
+                if off(left) <= off(up) && off(left) <= off(corner) {
+                    left
+                } else if off(up) <= off(corner) {
+                    up
+                } else {
+                    corner
+                }
+            }
+        });
+    }
+    Ok(())
+}
+
+/// Where each of the seven rounds of an interlaced PNG begins, and its steps: x, y, across, down
+const ROUNDS: [[usize; 4]; 7] = [
+    [0, 0, 8, 8],
+    [4, 0, 8, 8],
+    [0, 4, 4, 8],
+    [2, 0, 4, 4],
+    [0, 2, 2, 4],
+    [1, 0, 2, 2],
+    [0, 1, 1, 2],
+];
+
+/// Row by row, so the whole picture is never in memory. The check sums of the chunks are not
+/// looked at: what is damaged makes an odd placeholder at worst.
+fn png(mut f: BufReader<File>) -> Result<Small, Fail> {
+    let mut start = [0; 8];
+    f.read_exact(&mut start)?;
+    if start != *b"\x89PNG\r\n\x1a\n" {
+        return Err(Fail::Never);
+    }
+    let (mut head, mut colours, mut opaque) = (None, vec![], vec![]);
+    let length = loop {
+        let mut chunk = [0; 8];
+        f.read_exact(&mut chunk)?;
+        let length = u32::from_be_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        match &chunk[4..] {
+            b"IDAT" => break length,
+            b"IEND" => return Err(Fail::Never),
+            b"IHDR" if length == 13 => {
+                let mut b = [0; 13];
+                f.read_exact(&mut b)?;
+                head = Some(b);
+                f.seek_relative(4)?;
+            }
+            b"PLTE" | b"tRNS" if length <= 768 => {
+                let mut b = vec![0; length as usize];
+                f.read_exact(&mut b)?;
+                if chunk[4] == b'P' {
+                    colours = b;
+                } else {
+                    opaque = b;
+                }
+                f.seek_relative(4)?;
+            }
+            _ => f.seek_relative(i64::from(length) + 4)?,
         }
+    };
+    let h: [u8; 13] = head.ok_or(Fail::Never)?;
+    let width = u32::from_be_bytes([h[0], h[1], h[2], h[3]]);
+    let height = u32::from_be_bytes([h[4], h[5], h[6], h[7]]);
+    let [depth, kind, packing, filtering, interlaced] = [h[8], h[9], h[10], h[11], h[12]];
+    if width == 0
+        || height == 0
+        || width.max(height) > LONGEST
+        || u64::from(width) * u64::from(height) > MOST
+        || (packing, filtering) != (0, 0)
+        || interlaced > 1
+    {
+        return Err(Fail::Never);
+    }
+    // Grey, colour, a number in a list of colours; the last two may say how opaque
+    let samples = match (kind, depth) {
+        (0, 1 | 2 | 4 | 8 | 16) | (3, 1 | 2 | 4 | 8) => 1,
+        (2, 8 | 16) => 3,
+        (4, 8 | 16) => 2,
+        (6, 8 | 16) => 4,
+        _ => return Err(Fail::Never),
+    };
+    let (width, height, depth) = (width as usize, height as usize, usize::from(depth));
+    let step = (samples * depth / 8).max(1);
+    let mut rows = flate2::read::ZlibDecoder::new(Packed {
+        f,
+        left: length,
+        over: false,
+    });
+    let mut boxes = Boxes::new(width, height);
+    let rounds: &[[usize; 4]] = if interlaced == 1 {
+        &ROUNDS
     } else {
-        // Row by row: the whole picture is never in memory
-        let mut y = 0;
-        while let Some(row) = r.next_row().map_err(png_fail)? {
-            boxes.row(y, row.data(), step);
-            y += 1;
+        &[[0, 0, 1, 1]]
+    };
+    for &[x0, y0, across, down] in rounds {
+        let wide = (width + across - 1 - x0) / across;
+        let high = (height + down - 1 - y0) / down;
+        if wide == 0 || high == 0 {
+            continue;
+        }
+        let bytes = (wide * samples * depth).div_ceil(8);
+        let (mut row, mut above) = (vec![0; bytes], vec![0; bytes]);
+        for n in 0..high {
+            let mut how = [0];
+            rows.read_exact(&mut how)?;
+            rows.read_exact(&mut row)?;
+            unfilter(how[0], &mut row, &above, step)?;
+            // The i-th number of the row, as it stands there; of 16 bits the upper half
+            let sample = |i: usize| match depth {
+                8 => row[i],
+                16 => row[2 * i],
+                _ => (row[i * depth / 8] >> (8 - depth - i * depth % 8)) & ((1 << depth) - 1),
+            };
+            // Grey of fewer than 8 bits is stretched to the whole range
+            let grey = |i| match depth {
+                1 | 2 | 4 => sample(i) * (255 / ((1 << depth) - 1)),
+                _ => sample(i),
+            };
+            for x in 0..wide {
+                let i = x * samples;
+                let (colour, a) = match kind {
+                    0 => ([grey(i); 3], 255),
+                    2 => ([sample(i), sample(i + 1), sample(i + 2)], 255),
+                    3 => {
+                        let c = usize::from(sample(i));
+                        let rgb = colours.get(3 * c..3 * c + 3).ok_or(Fail::Never)?;
+                        let a = opaque.get(c).copied().unwrap_or(255);
+                        ([rgb[0], rgb[1], rgb[2]], a)
+                    }
+                    4 => ([sample(i); 3], sample(i + 1)),
+                    _ => ([sample(i), sample(i + 1), sample(i + 2)], sample(i + 3)),
+                };
+                boxes.add(x0 + x * across, y0 + n * down, colour, a);
+            }
+            std::mem::swap(&mut row, &mut above);
         }
     }
-    Ok(boxes.small((w, h)))
+    Ok(boxes.small((width as u32, height as u32)))
 }
 
 #[cfg(test)]
@@ -274,6 +415,48 @@ mod tests {
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xda, 0x00,
         0x08, 0x01, 0x01, 0x00, 0x00, 0x3f, 0x00, 0x9a, 0x0f, 0xff, 0xd9,
     ];
+    /// 40 by 33 dots of (200, 100, 50) with a list of colours, made with ImageMagick
+    const LISTED: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x21, 0x08, 0x03, 0x00, 0x00, 0x00, 0x9c,
+        0x2f, 0x19, 0x97, 0x00, 0x00, 0x00, 0x03, 0x50, 0x4c, 0x54, 0x45, 0xc8, 0x64, 0x32, 0xf1,
+        0x80, 0x05, 0x01, 0x00, 0x00, 0x00, 0x14, 0x49, 0x44, 0x41, 0x54, 0x38, 0xcb, 0x63, 0x60,
+        0x18, 0x05, 0xa3, 0x60, 0x14, 0x8c, 0x82, 0x51, 0x40, 0x11, 0x00, 0x00, 0x05, 0x49, 0x00,
+        0x01, 0x7f, 0x32, 0xa4, 0xb1, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42,
+        0x60, 0x82,
+    ];
+    /// The same, interlaced
+    const INTERLACED: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x21, 0x08, 0x02, 0x00, 0x00, 0x01, 0x53,
+        0x94, 0x4e, 0x64, 0x00, 0x00, 0x00, 0x4d, 0x49, 0x44, 0x41, 0x54, 0x48, 0xc7, 0x63, 0x3c,
+        0x91, 0x62, 0xc4, 0x80, 0x04, 0x98, 0x18, 0x50, 0x01, 0xa9, 0x7c, 0x46, 0x1a, 0x9b, 0x47,
+        0x40, 0x39, 0x55, 0xa5, 0x07, 0xd2, 0xee, 0x41, 0x2c, 0x4d, 0x20, 0x58, 0x28, 0x32, 0x7b,
+        0x54, 0xf3, 0xe0, 0xd1, 0x3c, 0x1a, 0xcf, 0xa3, 0x9a, 0x47, 0x35, 0x8f, 0x6a, 0x66, 0x60,
+        0xa0, 0xb4, 0x30, 0x18, 0x30, 0x57, 0x8f, 0x5a, 0x3c, 0x6a, 0xf1, 0xa8, 0xc5, 0xa3, 0x16,
+        0x8f, 0x5a, 0x3c, 0x6a, 0xf1, 0xf0, 0xb2, 0x18, 0x00, 0xc7, 0xf6, 0x0a, 0x0c, 0x4f, 0xc0,
+        0x88, 0xb7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    /// The same with 16 bits
+    const DEEP: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x21, 0x10, 0x02, 0x00, 0x00, 0x00, 0x74,
+        0x03, 0xa2, 0xb1, 0x00, 0x00, 0x00, 0x48, 0x49, 0x44, 0x41, 0x54, 0x58, 0xc3, 0xed, 0xcf,
+        0x01, 0x11, 0xc0, 0x20, 0x10, 0xc0, 0xb0, 0x6d, 0x92, 0xd0, 0x84, 0x58, 0x64, 0x4d, 0x06,
+        0x77, 0xfd, 0x54, 0x41, 0xf3, 0x9e, 0xb3, 0xf7, 0x5a, 0xcf, 0x98, 0xbe, 0xdb, 0x03, 0xc0,
+        0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0xc0, 0x73, 0x02, 0xae, 0x07, 0x5c, 0x0f, 0xb8, 0x1e, 0x70,
+        0x3d, 0xe0, 0x7a, 0xc0, 0xf5, 0x80, 0xeb, 0x01, 0xd7, 0x03, 0xae, 0x07, 0x5c, 0x0f, 0xb8,
+        0xde, 0x38, 0xf0, 0x0f, 0x10, 0xbb, 0x02, 0xfe, 0x1c, 0xfd, 0x1b, 0x76, 0x00, 0x00, 0x00,
+        0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    /// 40 by 33 white dots of 1 bit
+    const ONE_BIT: &[u8] = &[
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00, 0x21, 0x01, 0x00, 0x00, 0x00, 0x00, 0x83,
+        0x8a, 0xd4, 0x08, 0x00, 0x00, 0x00, 0x0f, 0x49, 0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xf8,
+        0x0f, 0x02, 0x0c, 0x43, 0x9c, 0x04, 0x00, 0x93, 0xa8, 0xa4, 0x5c, 0x74, 0x90, 0x33, 0xf5,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
 
     fn file(name: &str, bytes: &[u8]) -> PathBuf {
         let p = std::env::temp_dir().join(format!("picture-{}-{name}", std::process::id()));
@@ -325,6 +508,68 @@ mod tests {
         assert_eq!((s.width, s.height, s.whole), (32, 1, (64, 1)));
         assert_eq!(s.rgb[..3], [128, 0, 128]);
         assert_eq!(s.rgb[93..], [0, 0, 0]);
+    }
+
+    #[test]
+    fn png_of_every_sort() {
+        // 40 by 33, so that every dot of the small picture averages a few of the large one
+        let dots = |samples: usize| -> Vec<u8> {
+            (0..40 * 33 * samples)
+                .map(|i| (i * 7 + i / 11) as u8)
+                .collect()
+        };
+        for (colour, samples) in [
+            (png::ColorType::Grayscale, 1),
+            (png::ColorType::GrayscaleAlpha, 2),
+            (png::ColorType::Rgb, 3),
+            (png::ColorType::Rgba, 4),
+        ] {
+            let dots = dots(samples);
+            // Every way of filtering rows, which the encoder picks from
+            for filter in [
+                png::Filter::NoFilter,
+                png::Filter::Sub,
+                png::Filter::Up,
+                png::Filter::Avg,
+                png::Filter::Paeth,
+            ] {
+                let mut out = vec![];
+                let mut e = png::Encoder::new(&mut out, 40, 33);
+                e.set_color(colour);
+                e.set_filter(filter);
+                e.write_header().unwrap().write_image_data(&dots).unwrap();
+                let got = read("sorts.png", &out).unwrap();
+                let mut want = Boxes::new(40, 33);
+                for (n, p) in dots.chunks(samples).enumerate() {
+                    let c = if samples < 3 {
+                        [p[0]; 3]
+                    } else {
+                        [p[0], p[1], p[2]]
+                    };
+                    let a = if samples % 2 == 0 {
+                        p[samples - 1]
+                    } else {
+                        255
+                    };
+                    want.add(n % 40, n / 40, c, a);
+                }
+                assert_eq!(got.rgb, want.small((40, 33)).rgb, "{samples} {filter:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn png_with_a_list_of_colours_interlaced_and_of_16_bits() {
+        for (name, bytes, colour) in [
+            ("list.png", LISTED, [200, 100, 50]),
+            ("laced.png", INTERLACED, [200, 100, 50]),
+            ("deep.png", DEEP, [200, 100, 50]),
+            ("bits.png", ONE_BIT, [255, 255, 255]),
+        ] {
+            let s = read(name, bytes).unwrap();
+            assert_eq!(s.whole, (40, 33), "{name}");
+            assert!(near(&s, &colour), "{name}: {:?}", &s.rgb[..3]);
+        }
     }
 
     #[test]
