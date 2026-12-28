@@ -109,7 +109,13 @@ label.field .secret input { padding-right: 52px; }
 input:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
 .choice { display: flex; gap: 8px; padding: 4px 16px 14px; }
 .choice.people { flex-wrap: wrap; }
-.choice.heat { display: grid; grid-template-columns: repeat(3, 1fr); }
+/* Three in a row; two when the letters are too large for three. Text zoom changes no measure but
+   the letters, so the buttons' own words decide. All six are equally wide (digits of one width,
+   and "Off" as wide as the others), so that every row breaks at the same place. */
+.choice.heat { flex-wrap: wrap; }
+.choice.heat button { flex: 1 0 30%; display: grid; place-items: center; padding: 0 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.choice.heat button > * { grid-area: 1 / 1; }
+.choice.heat .fit { visibility: hidden; }
 #heat-limit { scroll-margin-top: calc(var(--top) + 68px); }
 #heat-help { padding: 14px 16px; }
 #heat-limit .note { margin: 0 16px 14px; }

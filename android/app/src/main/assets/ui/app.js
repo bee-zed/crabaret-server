@@ -167,7 +167,7 @@ function prepared(m) {
 function heatLimit() {
     const now = S.settings.heatLimit;
     return `<section id="heat-limit"><h2>Heat limit</h2><div class="panel"><p class="soft" id="heat-help">${now ? `The server pauses when the battery reaches ${now} °C, and goes on below ${now - 4} °C.` : 'The server is never paused for heat.'}</p>
-    <div class="choice heat" role="radiogroup" aria-label="Heat limit" aria-describedby="heat-help">${[0, 40, 45, 50, 55, 60].map(c => `<button type="button" role="radio" aria-checked="${now === c}" data-act="limit" data-key="${c}">${c ? `${c} °C` : 'Off'}</button>`).join('')}</div>
+    <div class="choice heat" role="radiogroup" aria-label="Heat limit" aria-describedby="heat-help">${[0, 40, 45, 50, 55, 60].map(c => `<button type="button" role="radio" aria-checked="${now === c}" data-act="limit" data-key="${c}">${c ? `${c} °C` : '<span class="fit" aria-hidden="true">00 °C</span><span>Off</span>'}</button>`).join('')}</div>
     ${!now || now > 50 ? '<p class="note" role="status">Heat shortens the life of a battery, and a swollen battery is dangerous. Android still switches the phone off if it overheats.</p>' : ''}</div></section>`;
 }
 
