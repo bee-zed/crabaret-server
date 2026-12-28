@@ -26,7 +26,6 @@ const PATIENCE: Duration = Duration::from_millis(9_000);
 const GONE: Duration = Duration::from_secs(75);
 static RUN: AtomicU64 = AtomicU64::new(1);
 const LOST: Duration = Duration::from_secs(30);
-const PAUSED: i64 = 15 * 60 * TICKS;
 
 pub struct Live {
     pub ticket: String,
@@ -221,7 +220,7 @@ fn taken(app: &App, l: &Live, token: &str, device: &str) -> bool {
             .is_some_and(|(at, p)| {
                 // Apps that play say so every few seconds; a film on pause may be quiet for a while
                 let most = if p["IsPaused"] == true {
-                    PAUSED
+                    crate::PAUSED
                 } else {
                     GONE.as_secs() as i64 * TICKS
                 };

@@ -61,6 +61,19 @@ pub struct Live {
     pub saved: i64,
     pub playing: Option<Value>,
 }
+/// An app that says nothing for this long is no longer playing, as in Jellyfin
+const IDLE: i64 = 5 * 60 * TICKS;
+/// A film on pause may be quiet for longer: our own app says nothing while it is paused
+pub const PAUSED: i64 = 15 * 60 * TICKS;
+impl Live {
+    /// What the app plays. An app that was closed or lost its connection never says that it
+    /// stopped, so what it said last counts only for a while.
+    pub fn now_playing(&self) -> Option<&Value> {
+        let p = self.playing.as_ref()?;
+        let most = if p["IsPaused"] == true { PAUSED } else { IDLE };
+        (now() - self.reported < most).then_some(p)
+    }
+}
 pub struct App {
     pub store: store::Store,
     pub dir: PathBuf,

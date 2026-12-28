@@ -842,7 +842,7 @@ pub fn session(app: &App, l: &Seen, s: &Session) -> Value {
         .get(&s.token)
         .cloned()
         .unwrap_or_default();
-    let caps = live.capabilities.unwrap_or_else(|| {
+    let caps = live.capabilities.clone().unwrap_or_else(|| {
         json!({
             "PlayableMediaTypes": [],
             "SupportedCommands": [],
@@ -879,8 +879,7 @@ pub fn session(app: &App, l: &Seen, s: &Session) -> Value {
         "ServerId": app.store.server_id,
     });
     if let Some((i, r)) = live
-        .playing
-        .as_ref()
+        .now_playing()
         .and_then(|r| Some((l.get(&norm_id(r["ItemId"].as_str()?)?)?, r)))
     {
         for k in [
@@ -919,6 +918,22 @@ pub fn session(app: &App, l: &Seen, s: &Session) -> Value {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_quiet_app_is_no_longer_playing() {
+        use crate::{util::now, util::TICKS, Live};
+        let said = |paused: bool, minutes: i64| Live {
+            playing: Some(json!({ "ItemId": "a", "IsPaused": paused })),
+            reported: now() - minutes * 60 * TICKS,
+            ..Default::default()
+        };
+        assert!(said(false, 4).now_playing().is_some());
+        assert!(said(false, 6).now_playing().is_none());
+        // Our own app says nothing while a film is paused
+        assert!(said(true, 14).now_playing().is_some());
+        assert!(said(true, 16).now_playing().is_none());
+        assert!(Live::default().now_playing().is_none());
+    }
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt, path::Path};
     #[test]
     fn names_that_are_not_text() {
