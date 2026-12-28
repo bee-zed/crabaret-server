@@ -784,6 +784,16 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
     }
 }
 
+/// One series: the folders that hold it, at most one from each folder of the library
+struct Show {
+    /// The name its folders have, in small letters, and the year where one of them says it
+    name: String,
+    year: Option<i64>,
+    /// Which folders of the library `dirs` come from
+    from: Vec<usize>,
+    dirs: Vec<PathBuf>,
+}
+
 struct Scan<'a> {
     old: HashMap<String, (String, Probe)>,
     new: Vec<(String, String, Probe)>,
@@ -1095,23 +1105,75 @@ impl<'a> Scan<'a> {
             }
         }
     }
-    fn series(&mut self, dir: &Path, view: &str) {
-        let d = self.list(dir);
+    /// The ids that the folder's own tvshow.nfo gives
+    fn own_ids(&self, dir: &Path) -> BTreeMap<String, String> {
+        let mut i = Item::new(Kind::Series, dir, String::new(), "", "");
+        // A folder that cannot be read is reported when it is scanned
+        let files = list(dir).map(|d| d.files).unwrap_or_default();
+        nfo(&mut i, &files, &["tvshow"]);
+        i.ids
+    }
+    /// Puts the series folder `dir`, found in folder number `folder` of the library, with the same
+    /// series from an earlier folder: same name, and no different year or number in an .nfo file.
+    /// Within one folder of the library, each folder stays a series of its own.
+    fn gather(&self, shows: &mut Vec<Show>, folder: usize, dir: PathBuf) {
+        let (title, year) = title_year(&file(&dir));
+        let name = title.to_lowercase();
+        let same = shows.iter_mut().find(|s| {
+            s.name == name
+                && !s.from.contains(&folder)
+                && (s.year.is_none() || year.is_none() || s.year == year)
+                && !s.dirs.contains(&dir)
+                && {
+                    let new = self.own_ids(&dir);
+                    !s.dirs.iter().any(|d| {
+                        let old = self.own_ids(d);
+                        new.iter().any(|(k, v)| old.get(k).is_some_and(|o| o != v))
+                    })
+                }
+        });
+        match same {
+            Some(s) => {
+                s.year = s.year.or(year);
+                s.from.push(folder);
+                s.dirs.push(dir);
+            }
+            None => shows.push(Show {
+                name,
+                year,
+                from: vec![folder],
+                dirs: vec![dir],
+            }),
+        }
+    }
+    /// One series from its folders. The first one gives the series and its seasons their ids.
+    fn series(&mut self, dirs: &[PathBuf], view: &str) {
+        let dir = dirs[0].as_path();
+        // What lies in the series folders themselves, the first one's first
+        let mut beside = vec![];
+        for d in dirs {
+            beside.extend(self.list(d).files);
+        }
         let (title, year) = title_year(&file(dir));
         let mut s = Item::new(Kind::Series, dir, title, view, view);
-        s.year = year;
-        art(&mut s, &d.files, None, true);
-        nfo(&mut s, &d.files, &["tvshow"]);
+        s.year = year.or_else(|| dirs.iter().find_map(|d| title_year(&file(d)).1));
+        art(&mut s, &beside, None, true);
+        nfo(&mut s, &beside, &["tvshow"]);
         let mut found: Vec<(Item, Option<i64>, PathBuf)> = vec![];
-        let mut folders = vec![(dir.to_path_buf(), None, 0)];
-        while let Some((p, n, depth)) = folders.pop() {
+        // The last one is looked at first, so the first folder goes in last
+        let mut folders: Vec<_> = dirs
+            .iter()
+            .rev()
+            .map(|d| (d.clone(), None, 0, d.as_path()))
+            .collect();
+        while let Some((p, n, depth, root)) = folders.pop() {
             if (self.stop)() {
                 return;
             }
             let d = self.list(&p);
             let (d, vids) = self.whole(d);
             for v in &vids {
-                let st = Self::home(v, dir).map_or_else(|| stem(v), |h| file(&h));
+                let st = Self::home(v, root).map_or_else(|| stem(v), |h| file(&h));
                 let nums = episode_numbers(&st);
                 let mut e = Item::new(Kind::Episode, v, String::new(), "", view);
                 if let Some((a, b, c)) = nums {
@@ -1139,7 +1201,7 @@ impl<'a> Scan<'a> {
                     .iter()
                     .filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str()))
                 {
-                    folders.push((q.clone(), season_number(&file(q)).or(n), depth + 1))
+                    folders.push((q.clone(), season_number(&file(q)).or(n), depth + 1, root))
                 }
             }
         }
@@ -1147,8 +1209,16 @@ impl<'a> Scan<'a> {
             return;
         }
         let mut seasons: BTreeMap<i64, Item> = BTreeMap::new();
+        // The folders that are a season's own, of which there may be one in each series folder
+        let mut homes: BTreeMap<i64, Vec<PathBuf>> = BTreeMap::new();
         for (mut e, folder, p) in found {
             let n = e.parent_index.unwrap_or(1);
+            if folder == Some(n) {
+                let of_it = homes.entry(n).or_default();
+                if !of_it.contains(&p) {
+                    of_it.push(p.clone())
+                }
+            }
             let season = seasons.entry(n).or_insert_with(|| {
                 let own = folder == Some(n);
                 let at = if own {
@@ -1170,20 +1240,6 @@ impl<'a> Scan<'a> {
                 x.id = md5_hex(&format!("Season:{}:{n}", dir.display()));
                 x.sort = format!("{n:05}");
                 (x.index, x.series, x.year) = (Some(n), Some(s.id.clone()), None);
-                if own {
-                    art(
-                        &mut x,
-                        &list(&p).map(|d| d.files).unwrap_or_default(),
-                        None,
-                        true,
-                    )
-                }
-                let tag = if n == 0 {
-                    "season-specials-poster".into()
-                } else {
-                    format!("season{n:02}-poster")
-                };
-                x.primary = x.primary.or_else(|| pick(&d.files, &[tag]));
                 x
             });
             season.created = season.created.max(e.created);
@@ -1198,6 +1254,21 @@ impl<'a> Scan<'a> {
                 Some(season.id.clone()),
             );
             self.items.push(e);
+        }
+        for (n, x) in &mut seasons {
+            let in_its_folders: Vec<_> = homes
+                .get(n)
+                .into_iter()
+                .flatten()
+                .flat_map(|p| list(p).map(|d| d.files).unwrap_or_default())
+                .collect();
+            art(x, &in_its_folders, None, true);
+            let tag = if *n == 0 {
+                "season-specials-poster".into()
+            } else {
+                format!("season{n:02}-poster")
+            };
+            x.primary = x.primary.take().or_else(|| pick(&beside, &[tag]));
         }
         if s.premiere.is_none() {
             s.premiere = seasons
@@ -1261,12 +1332,16 @@ pub fn scan(
         if l.kind == "tvshows" {
             // The pictures of all folders together, so that the first folder that has one wins
             let mut files = vec![];
-            for folder in &l.paths {
-                let d = s.list(folder);
+            let mut shows: Vec<Show> = vec![];
+            for (folder, path) in l.paths.iter().enumerate() {
+                let d = s.list(path);
                 for x in d.dirs {
-                    s.series(&x, &id)
+                    s.gather(&mut shows, folder, x)
                 }
                 files.extend(d.files);
+            }
+            for x in shows {
+                s.series(&x.dirs, &id)
             }
             art(&mut v, &files, None, true);
         } else {
@@ -1538,6 +1613,61 @@ mod tests {
                 .count(),
             3
         );
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn one_series_in_two_folders() {
+        let (d, store) = made(&[
+            "disk/Show/Season 1/Show S01E01.mp4",
+            "disk/Twin (1990)/Twin S01E01.mp4",
+            "disk/Numbered/Numbered S01E01.mp4",
+            "card/Show (2005)/Season 1/Show S01E02.mp4",
+            "card/Show (2005)/Season 1/poster.jpg",
+            "card/Show (2005)/Season 2/Show S02E01.mp4",
+            "card/Show (2005)/poster.jpg",
+            "card/Show (2005)/season02-poster.jpg",
+            "card/Twin (2020)/Twin S01E01.mp4",
+            "card/Numbered/Numbered S01E02.mp4",
+        ]);
+        let nfo = |f: &str, n: u32| {
+            let text = format!("<tvshow><tmdbid>{n}</tmdbid></tvshow>");
+            fs::write(d.join(f), text).unwrap()
+        };
+        nfo("disk/Numbered/tvshow.nfo", 1);
+        nfo("card/Numbered/tvshow.nfo", 2);
+        let folders = [d.join("disk"), d.join("card")];
+        let libs = [library_of("Series", "tvshows", &folders)];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        // Other years or other numbers: other series
+        assert_eq!(
+            of_kind(&l, Kind::Series),
+            ["Numbered", "Numbered", "Show", "Twin", "Twin"]
+        );
+        let show = l
+            .items()
+            .find(|i| i.kind == Kind::Series && i.name == "Show");
+        let show = show.unwrap();
+        let episodes = l.episodes(&show.id);
+        let numbers: Vec<_> = episodes
+            .iter()
+            .map(|e| (e.parent_index.unwrap(), e.index.unwrap()))
+            .collect();
+        assert_eq!(numbers, [(1, 1), (1, 2), (2, 1)]);
+        let seasons: Vec<_> = l.children(&show.id).collect();
+        assert_eq!(seasons.len(), 2);
+        // Pictures that only the second folder has
+        assert_eq!(show.year, Some(2005));
+        assert!(show.primary.is_some() && seasons.iter().all(|s| s.primary.is_some()));
+        // The series and its first season are what they were with the first folder alone
+        let first = [library_of("Series", "tvshows", &folders[..1])];
+        let less = scan(&first, &store, false, &|| false).unwrap();
+        assert!(less.get(&show.id).is_some());
+        assert!(seasons
+            .iter()
+            .filter(|s| s.index == Some(1))
+            .all(|s| less.get(&s.id).is_some()));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
