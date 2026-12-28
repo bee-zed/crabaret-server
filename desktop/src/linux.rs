@@ -54,6 +54,8 @@ pub fn secret(_: &Path, _: fn() -> [u8; 32]) -> Option<[u8; 32]> {
 }
 pub fn hide(_: &mut Command) {}
 pub fn kill(process: u32) {
+    // SAFETY: `kill` takes two numbers and touches no memory. A process that is gone only makes it
+    // fail.
     unsafe {
         libc::kill(process as i32, libc::SIGKILL);
     }
@@ -61,6 +63,8 @@ pub fn kill(process: u32) {
 /// Ending the first start closes the media server's input, which stops it
 pub fn ask_to_stop(_: &Path, r: Option<&Running>) {
     if let Some(r) = r.filter(|r| r.process > 1) {
+        // SAFETY: `kill` takes two numbers and touches no memory. A process that is gone only makes
+        // it fail.
         unsafe {
             libc::kill(r.process as i32, libc::SIGTERM);
         }
@@ -132,6 +136,9 @@ pub fn tell(text: &str) {
 /// A window with two buttons. It goes away with this program.
 fn window(text: &str) -> Option<std::process::Child> {
     let start = |c: &mut Command| {
+        // SAFETY: The closure runs in the new process between fork and exec, where only very little
+        // is allowed. `prctl` is a bare system call, which is allowed, and the closure does nothing
+        // else: no memory is asked for and no lock is taken.
         unsafe {
             c.pre_exec(|| {
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
@@ -202,6 +209,8 @@ pub fn run(p: &Places, silent: bool) -> Result<(), String> {
             drop(say);
             let n = w.swap(1, Ordering::SeqCst);
             if n > 1 {
+                // SAFETY: `kill` takes two numbers and touches no memory. A process that is gone
+                // only makes it fail.
                 unsafe {
                     libc::kill(n as i32, libc::SIGTERM);
                 }
@@ -257,6 +266,7 @@ pub fn add_user(name: &str) -> Result<(), String> {
             eprint!("Password (it is shown while you type): ")
         }
     };
+    // SAFETY: `geteuid` takes nothing, touches no memory and cannot fail.
     let mut c = if unsafe { libc::geteuid() } == 0 && Path::new(SERVICE_DATA).is_dir() {
         if Path::new(SERVICE).is_dir() {
             return Err("Stop the service first: systemctl stop crabaret-server".into());

@@ -80,6 +80,7 @@ pub fn hide(c: &mut Command) {
     c.creation_flags(CREATE_NO_WINDOW);
 }
 pub fn kill(process: u32) {
+    // SAFETY: The handle is only used if the system gave one, and it is closed once, here.
     unsafe {
         let h = OpenProcess(PROCESS_TERMINATE, 0, process);
         if !h.is_null() {
@@ -114,6 +115,9 @@ fn protect(b: &[u8], lock: bool) -> Option<Vec<u8>> {
         cbData: 0,
         pbData: null_mut(),
     };
+    // SAFETY: `from` points at `b`, which lives during the call and is only read. When a call
+    // succeeds, `to` points at `cbData` bytes that Windows allocated: they are copied first and
+    // then freed once with `LocalFree`.
     unsafe {
         let ok = if lock {
             CryptProtectData(
@@ -146,6 +150,8 @@ fn protect(b: &[u8], lock: bool) -> Option<Vec<u8>> {
 }
 fn shell(what: impl AsRef<OsStr>) {
     let w = wide(what);
+    // SAFETY: Both texts end in a zero and live until the call returns. The other arguments may be
+    // null.
     unsafe {
         ShellExecuteW(
             null_mut(),
@@ -162,6 +168,7 @@ pub fn open(address: &str) {
 }
 pub fn tell(text: &str) {
     let (t, n) = (wide(text), wide(NAME));
+    // SAFETY: Both texts end in a zero and live until the call returns. No parent window is needed.
     unsafe {
         MessageBoxW(
             null_mut(),
@@ -175,11 +182,14 @@ pub fn tell(text: &str) {
 /// told apart.
 fn window(data: &Path) -> Option<HWND> {
     let t = wide(data);
+    // SAFETY: `CLASS` and `t` are wide texts that end in a zero and live until the call returns.
     let h = unsafe { FindWindowW(CLASS, t.as_ptr()) };
     (!h.is_null()).then_some(h)
 }
 pub fn ask_to_stop(data: &Path, _: Option<&Running>) {
     if let Some(h) = window(data) {
+        // SAFETY: Only numbers are sent. If the window has closed in the meantime, the call just
+        // fails.
         unsafe {
             PostMessageW(h, WM_CLOSE, 0, 0);
         }
@@ -187,6 +197,8 @@ pub fn ask_to_stop(data: &Path, _: Option<&Running>) {
 }
 pub fn show(data: &Path) {
     if let Some(h) = window(data) {
+        // SAFETY: Only numbers are sent. If the window has closed in the meantime, the call just
+        // fails.
         unsafe {
             PostMessageW(h, SHOW, 0, 0);
         }
@@ -198,12 +210,15 @@ pub fn add_user(_: &str) -> Result<(), String> {
 
 fn icon(h: HWND, what: u32, says: Option<&str>) {
     let Some(s) = STATE.get() else { return };
+    // SAFETY: A struct of numbers, handles and arrays, for which all zeros is a valid value.
     let mut n: NOTIFYICONDATAW = unsafe { std::mem::zeroed() };
     n.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
     n.hWnd = h;
     n.uID = 1;
     n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     n.uCallbackMessage = ICON;
+    // SAFETY: The program's own module handle, and the number of an icon inside it. If there is no
+    // such icon the call returns null, which is allowed.
     n.hIcon = unsafe {
         LoadImageW(
             GetModuleHandleW(null()),
@@ -228,6 +243,7 @@ fn icon(h: HWND, what: u32, says: Option<&str>) {
         put(&mut n.szInfoTitle, "Crabaret Server is running");
         put(&mut n.szInfo, t);
     }
+    // SAFETY: `n` is filled in above, with its size in `cbSize`, and lives until the call returns.
     unsafe {
         Shell_NotifyIconW(what, &n);
     }
@@ -241,6 +257,8 @@ fn how() -> String {
     )
 }
 fn menu(h: HWND) {
+    // SAFETY: The menu is made, shown and destroyed here. Its texts are constants, and `p` is ours
+    // to write to.
     unsafe {
         let m = CreatePopupMenu();
         AppendMenuW(m, MF_STRING, OPEN, w!("Open in browser"));
@@ -257,6 +275,8 @@ fn menu(h: HWND) {
         DestroyMenu(m);
     }
 }
+// SAFETY: Windows calls this function, with the window it belongs to, on the thread that made that
+// window. Inside it, only that handle and numbers go back to Windows.
 unsafe extern "system" fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let Some(s) = STATE.get() else {
         return DefWindowProcW(h, m, w, l);
@@ -313,6 +333,7 @@ unsafe extern "system" fn hear(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 }
 pub fn run(p: &Places, quiet: bool) -> Result<(), String> {
     let server = Arc::new(Server::new());
+    // SAFETY: The text is a constant that ends in a zero.
     let taskbar = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     let _ = STATE.set(State {
         server: server.clone(),
@@ -325,6 +346,8 @@ pub fn run(p: &Places, quiet: bool) -> Result<(), String> {
     });
     let s = STATE.get().unwrap();
     let title = wide(&p.data);
+    // SAFETY: `c` is zero except for the fields set here, which is valid for this struct. `hear`
+    // has the signature Windows expects. `CLASS` and `title` end in a zero and live long enough.
     let h = unsafe {
         let own = GetModuleHandleW(null());
         let c = WNDCLASSW {
@@ -364,6 +387,8 @@ pub fn run(p: &Places, quiet: bool) -> Result<(), String> {
                 server.run(p, false, &|r| {
                     *s.address.lock().unwrap() = Some(r.address());
                     *s.port.lock().unwrap() = r.port;
+                    // SAFETY: Only numbers are sent, and sending a message to a window of another
+                    // thread is allowed.
                     unsafe {
                         PostMessageW(to as HWND, READY, first.replace(0), 0);
                     }
@@ -371,10 +396,14 @@ pub fn run(p: &Places, quiet: bool) -> Result<(), String> {
             }))
             .unwrap_or_else(|_| Err("Crabaret Server stopped because of a mistake in it.".into()));
             *s.result.lock().unwrap() = Some(r);
+            // SAFETY: Only numbers are sent, and sending a message to a window of another thread is
+            // allowed.
             unsafe {
                 PostMessageW(to as HWND, ENDED, 0, 0);
             }
         });
+        // SAFETY: `m` starts as zeros, which is valid for this struct, and is written by
+        // `GetMessageW` before it is read. This is the thread that made the window.
         unsafe {
             let mut m: MSG = std::mem::zeroed();
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
