@@ -348,14 +348,13 @@ document.addEventListener('submit', async e => {
 // back to the middle, also when it is turned back. The top would not do: what stands lower would be left below the window.
 let spot = null, across = innerWidth, turned = 0;
 const parts = () => [...$('page').querySelectorAll('h2, .row, .panel')];
-const middle = e => { const r = e.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
-/** The height of the window that the bar leaves free */
-const below = () => innerHeight - $('bar').offsetHeight;
+/** The middle of the window that the bar leaves free */
+const middle = () => ($('bar').offsetHeight + innerHeight) / 2;
 document.addEventListener('scroll', () => {
     if (innerWidth !== across || performance.now() - turned < 500) return;
-    const y = $('bar').offsetHeight + below() / 2, far = parts().map(e => Math.abs(middle(e) - y)), n = far.indexOf(Math.min(...far));
-    // The part, and how far down the window it was, as a share of the height
-    spot = scrollY > 0 && n >= 0 ? [here(), n, (middle(parts()[n]) - $('bar').offsetHeight) / below()] : null;
+    const y = middle(), boxes = parts().map(e => e.getBoundingClientRect()), far = boxes.map(r => Math.abs((r.top + r.bottom) / 2 - y)), n = far.indexOf(Math.min(...far));
+    // The part, and which point of it was in the middle, as a share of its height: a long text is one part, many windows tall
+    spot = scrollY > 0 && n >= 0 ? [here(), n, (y - boxes[n].top) / boxes[n].height] : null;
 }, { passive: true });
 window.addEventListener('resize', () => {
     if (innerWidth === across) return;
@@ -364,6 +363,8 @@ window.addEventListener('resize', () => {
 function settle() {
     turned = performance.now();
     const e = spot && spot[0] === here() && parts()[spot[1]];
-    if (e) window.scrollBy(0, middle(e) - $('bar').offsetHeight - spot[2] * below());
+    if (!e) return;
+    const r = e.getBoundingClientRect();
+    window.scrollBy(0, r.top + spot[2] * r.height - middle());
 }
 refresh().then(() => draw(true));

@@ -62,6 +62,14 @@ try {
         await p.evaluate(share => { const h = [...document.querySelectorAll('#page h2')].find(e => e.innerText === 'Updates'), bar = $('bar').offsetHeight; window.scrollTo(0, h.getBoundingClientRect().top + scrollY - bar - share * (innerHeight - bar)); }, share); await rest(700); await turn(800, 360);
         const [t, u, h] = await updates(); is(`turned: "Updates" from ${share * 100}% down the window stays in view`, t >= 0 && u <= h, [t, u, h]); await turn(360, 800);
     }
+    // A long text is one part, many windows tall
+    await p.evaluate(() => open('licence', { id: 'gpl-2' })); await rest(700); await p.evaluate(() => { document.querySelector('pre').textContent = Array.from({ length: 600 }, (_, n) => `line ${n} of a long list of messages from the server`).join('\n'); });
+    const line = () => p.evaluate(() => { const r = document.caretRangeFromPoint(innerWidth / 2, ($('bar').offsetHeight + innerHeight) / 2); return r.startContainer.textContent.slice(0, r.startOffset).split('\n').length - 1; });
+    for (const share of [0.03, 0.95]) {
+        await p.evaluate(share => window.scrollTo(0, share * (document.documentElement.scrollHeight - innerHeight)), share); await rest(700); const up = await line(); await turn(800, 360); const side = await line();
+        is(`turned: a long text keeps its place, ${share * 100}% down`, Math.abs(side - up) <= 3, [up, side]); await turn(360, 800);
+    }
+    await p.evaluate(() => open('phone', {})); await rest(700);
     await p.evaluate(() => ACTS.user('', {}, 'media')); await p.type('[name=username]', 'boss'); await p.focus('[name=again]'); await p.keyboard.type('pw12'); await turn(800, 360); await turn(360, 800); await turn(800, 360);
     is('turned: the dialog keeps its words and the focus', await p.evaluate(() => document.querySelector('[name=username]').value + document.activeElement.name + document.activeElement.value) === 'bossagainpw12');
     await edges(p, { bottom: 200 }); const [t, u] = await p.evaluate(() => { const r = document.activeElement.getBoundingClientRect(); return [r.top, r.bottom]; }); is('with the keyboard open, the field being filled shows', t >= 24 && u <= 160, [t, u]);
