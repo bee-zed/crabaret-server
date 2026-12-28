@@ -36,6 +36,10 @@ pub struct Probe {
     pub size: u64,
     #[serde(default)]
     pub chapters: Vec<Chapter>,
+    /// The tracks are listed for people and players to see, and that is all: the film is sent as it
+    /// is, whatever they are, and is never converted. So for AVI and TS films.
+    #[serde(default)]
+    pub listed_only: bool,
 }
 /// `at` is in ticks (100 ns)
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

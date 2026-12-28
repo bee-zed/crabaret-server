@@ -74,6 +74,12 @@ pub fn can_play(i: &Item, profile: &Value, audio: Option<i64>) -> bool {
     let Some(direct) = profile["DirectPlayProfiles"].as_array() else {
         return true;
     };
+    // Only the kind of file counts for these: a player is not refused for what is merely listed
+    if i.probe.listed_only {
+        return direct.iter().any(|p| {
+            p["Type"].as_str() == Some("Video") && holds(&p["Container"], &i.probe.container)
+        });
+    }
     let of = |k: &str| {
         i.probe
             .tracks
@@ -173,6 +179,7 @@ pub fn in_the_way(i: &Item, profile: &Value, sound: Option<usize>) -> Option<Str
         .next()
         .into_iter()
         .chain(heard)
+        .filter(|_| !i.probe.listed_only)
         .filter(|t| {
             alone.probe.tracks = vec![(*t).clone()];
             !files.iter().any(|c| {
@@ -329,6 +336,52 @@ mod tests {
         assert_eq!(
             [1, 2, 3].map(|n| only_its_place(&i, &browser, n)),
             [false, true, false]
+        );
+    }
+    #[test]
+    fn listed_tracks_refuse_nobody() {
+        let track = |kind: &str, codec: &str| Track {
+            kind: kind.into(),
+            codec: codec.into(),
+            ..Default::default()
+        };
+        let mut i = Item::new(
+            crate::library::Kind::Movie,
+            std::path::Path::new("/a.avi"),
+            "a".into(),
+            "",
+            "",
+        );
+        i.probe.container = "avi".into();
+        i.probe.listed_only = true;
+        i.probe.tracks = vec![
+            track("Video", "mpeg4"),
+            track("Audio", "ac3"),
+            track("Audio", "dts"),
+        ];
+        let player = |files: &str| {
+            serde_json::json!({
+                "DirectPlayProfiles": [
+                    { "Type": "Video", "Container": files, "VideoCodec": "h264", "AudioCodec": "aac" },
+                ],
+                "CodecProfiles": [
+                    {
+                        "Type": "VideoAudio",
+                        "Conditions": [
+                            { "Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false" },
+                        ],
+                    },
+                ],
+            })
+        };
+        assert!(can_play(&i, &player("avi"), None));
+        assert!(can_play(&i, &player("avi"), Some(2)));
+        assert!(!can_play(&i, &player("mp4"), None));
+        // The kind of file is what is in the way, not what is inside it
+        assert_eq!(in_the_way(&i, &player("mp4"), None).unwrap(), "AVI files");
+        assert_eq!(
+            in_the_way(&i, &serde_json::json!({ "DirectPlayProfiles": [] }), None).unwrap(),
+            "AVI files"
         );
     }
     #[test]

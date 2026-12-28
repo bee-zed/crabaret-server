@@ -51,7 +51,9 @@ enum Need {
     Yes { width: u32, height: u32, bits: u64 },
 }
 fn need(i: &Item) -> Need {
-    if i.kind.folder() || crate::pack::is_list(&i.path) || i.probe.seconds < 1.0 {
+    // Films whose tracks are only listed are not converted, so there is nothing to wait for
+    let listed = i.probe.listed_only;
+    if i.kind.folder() || crate::pack::is_list(&i.path) || listed || i.probe.seconds < 1.0 {
         return Need::No;
     }
     let Some(v) = i
@@ -91,6 +93,9 @@ pub fn fit(i: &Item, most: i64) -> Result<(u32, u32, u64), &'static str> {
     // Nothing at all was read: another kind of file than MP4 and MKV, or a damaged one
     if i.probe.tracks.is_empty() {
         return Err("the server cannot read this kind of file");
+    }
+    if i.probe.listed_only {
+        return Err("the server does not convert this kind of file");
     }
     let v = i
         .probe

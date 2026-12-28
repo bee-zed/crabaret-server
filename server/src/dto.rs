@@ -250,6 +250,27 @@ pub fn track(t: &Track, n: usize) -> Value {
         .extend(base.as_object().unwrap().clone());
     v
 }
+/// The reader of AVI and TS films leaves 0 where it did not find a number. Saying nothing is better
+/// than "0 ch" or a guessed "480p".
+fn leave_out_unknown(t: &Track, v: &mut Value) {
+    let Some(m) = v.as_object_mut() else { return };
+    let mut title = m["DisplayTitle"].as_str().unwrap_or("").to_string();
+    if t.kind == "Video" && (t.width == 0 || t.height == 0) {
+        m.remove("Width");
+        m.remove("Height");
+        m.remove("AspectRatio");
+        title = title.split_once(' ').map_or(String::new(), |x| x.1.into());
+    }
+    if t.kind == "Audio" && t.channels == 0 {
+        m.remove("Channels");
+        m.remove("ChannelLayout");
+        title = title.trim_end_matches(" - 0 ch").into();
+    }
+    if t.kind == "Audio" && t.rate == 0 {
+        m.remove("SampleRate");
+    }
+    m.insert("DisplayTitle".into(), title.into());
+}
 /// Adds what players need to know about a subtitle track
 pub fn subtitle(t: &Track, mut v: Value) -> Value {
     if t.kind != "Subtitle" {
@@ -291,7 +312,13 @@ pub fn streams(i: &Item) -> Vec<Value> {
         .iter()
         .enumerate()
         .filter(|x| x.1.kind != "Subtitle" || crate::embedded::text(&x.1.codec))
-        .map(|(n, t)| subtitle(t, track(t, n)))
+        .map(|(n, t)| {
+            let mut x = subtitle(t, track(t, n));
+            if i.probe.listed_only {
+                leave_out_unknown(t, &mut x)
+            }
+            x
+        })
         .collect();
     for (k, s) in i.subs.iter().enumerate() {
         let n = i.probe.tracks.len() + k;
@@ -630,7 +657,12 @@ pub fn item(
         put(&mut m, "OriginalTitle", i.original.clone().map(Into::into))
     }
     if w.full {
-        let v = i.probe.tracks.iter().find(|t| t.kind == "Video");
+        let v = i
+            .probe
+            .tracks
+            .iter()
+            .find(|t| t.kind == "Video")
+            .filter(|v| !i.probe.listed_only || v.width > 0 && v.height > 0);
         put(&mut m, "Width", v.map(|v| v.width.into()));
         put(&mut m, "Height", v.map(|v| v.height.into()));
         for (k, x) in [
