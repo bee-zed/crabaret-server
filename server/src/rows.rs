@@ -5,10 +5,11 @@
 //! the order they are shown.
 use crate::library::{Item, Kind, Library};
 use crate::query::Data;
-use crate::util::{md5_hex, TICKS};
+use crate::util::{iso, md5_hex, TICKS};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
+const DAY_TICKS: i64 = TICKS * 86_400;
 /// A row with fewer items than this is not shown: it would look empty
 const ENOUGH: usize = 6;
 /// The items of one row
@@ -21,6 +22,8 @@ const MOST_USES: usize = 2;
 const GENRE_ROWS: usize = 3;
 /// After so many days, something watched says half as much about a person's taste
 const TASTE_DAYS: f64 = 90.0;
+/// A film shorter than this is short
+const SHORT_SECONDS: f64 = 90.0 * 60.0;
 
 /// One row as it goes to the app
 pub struct Row<'a> {
@@ -109,6 +112,12 @@ impl<'a> Home<'a> {
         md5_hex(&format!("{}:{}:{what}", self.user, self.day))
     }
 
+    /// The year of `day`
+    fn year(&self) -> i64 {
+        let date = iso(self.day * DAY_TICKS);
+        date[..4].parse().unwrap_or(1970)
+    }
+
     /// The choices that pass the test, best rated first
     fn only(&self, test: impl Fn(&Choice<'a>) -> bool) -> Vec<&Choice<'a>> {
         self.all.iter().filter(|c| test(c)).collect()
@@ -173,6 +182,18 @@ struct Page<'a> {
 }
 
 impl<'a> Page<'a> {
+    /// Takes the first of these rows that has enough items
+    fn first<'h>(&mut self, ideas: impl IntoIterator<Item = Idea<'h, 'a>>)
+    where
+        'a: 'h,
+    {
+        for idea in ideas {
+            if self.add(idea, false) {
+                break;
+            }
+        }
+    }
+
     /// Takes the row if enough of its items are left. Says whether it did. With `distinct`, a row
     /// that would mostly repeat one that is there already is not taken either.
     fn add(&mut self, idea: Idea<'_, 'a>, distinct: bool) -> bool {
@@ -254,7 +275,7 @@ fn taste(home: &Home, c: &Choice) -> f64 {
     if c.fresh() {
         return 0.0;
     }
-    let days = home.day - c.last_played / (TICKS * 86_400);
+    let days = home.day - c.last_played / DAY_TICKS;
     TASTE_DAYS / (TASTE_DAYS + days.max(0) as f64)
 }
 
@@ -312,6 +333,77 @@ fn add_genres<'a>(page: &mut Page<'a>, home: &Home<'a>) {
     }
 }
 
+/// "Released lately": this year and last. By the year alone, as many films have no exact date.
+fn recent<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
+    let (year, end) = (home.year(), (home.day + 1) * DAY_TICKS);
+    let mut candidates = home.only(|c| {
+        let lately = c.item.year.is_some_and(|y| y == year || y == year - 1);
+        c.fresh() && lately && c.item.premiere.is_none_or(|p| p < end)
+    });
+    candidates.sort_by_key(|c| std::cmp::Reverse((c.item.year, c.item.premiere)));
+    Idea {
+        id: "recent".into(),
+        kind: "Recent",
+        title: "Released lately".into(),
+        subject: None,
+        candidates,
+        more: Some(query(json!({
+            "Filters": "IsUnplayed",
+            "Years": format!("{},{year}", year - 1),
+            "SortBy": "ProductionYear,PremiereDate,CommunityRating,SortName",
+            "SortOrder": "Descending,Descending,Descending,Ascending",
+        }))),
+    }
+}
+
+/// The decade a film is from: 1990 for 1994
+fn decade(c: &Choice) -> Option<i64> {
+    c.item.year.map(|y| y - y.rem_euclid(10))
+}
+
+/// "From the 1990s": every decade there is, in today's order. The first with enough items is shown,
+/// so that it is another decade on another day.
+fn decades<'h, 'a>(home: &'h Home<'a>) -> impl Iterator<Item = Idea<'h, 'a>> {
+    let mut all: Vec<i64> = home.all.iter().filter_map(decade).collect();
+    all.sort_unstable();
+    all.dedup();
+    all.sort_by_cached_key(|d| home.chance(&d.to_string()));
+    all.into_iter().map(|d| decade_row(home, d))
+}
+
+fn decade_row<'h, 'a>(home: &'h Home<'a>, from: i64) -> Idea<'h, 'a> {
+    let mut candidates = home.only(|c| decade(c) == Some(from));
+    candidates.sort_by_key(|c| c.played);
+    let years: Vec<String> = (from..from + 10).map(|y| y.to_string()).collect();
+    Idea {
+        id: format!("decade-{from}"),
+        kind: "Decade",
+        title: format!("From the {from}s"),
+        subject: Some(from.to_string()),
+        candidates,
+        more: Some(query(json!({
+            "Years": years.join(","),
+            "SortBy": "IsPlayed,CommunityRating,SortName",
+            "SortOrder": "Ascending,Descending,Ascending",
+        }))),
+    }
+}
+
+/// "Under 90 minutes": films only, and only where the length is known
+fn short<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
+    let is_short = |seconds: f64| seconds > 0.0 && seconds < SHORT_SECONDS;
+    Idea {
+        id: "short".into(),
+        kind: "Short",
+        title: "Under 90 minutes".into(),
+        subject: None,
+        candidates: home
+            .only(|c| c.fresh() && c.item.kind == Kind::Movie && is_short(c.item.probe.seconds)),
+        // The lists cannot be narrowed by length
+        more: None,
+    }
+}
+
 /// The rows for one person on one day, at most `limit` of them. `l` is the library as that person
 /// sees it. A smaller limit gives the first rows of the same answer.
 pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize) -> Vec<Row<'a>> {
@@ -319,6 +411,9 @@ pub fn rows<'a>(l: &'a Library, data: &Data, user: &str, day: i64, limit: usize)
     let mut page = Page::default();
     page.add(top_unseen(&home), false);
     add_genres(&mut page, &home);
+    page.add(recent(&home), false);
+    page.first(decades(&home));
+    page.add(short(&home), false);
     page.rows.truncate(limit.min(MOST_ROWS));
     page.rows
 }
@@ -557,5 +652,51 @@ mod tests {
         assert_eq!(rows[1].items.len(), 12);
         assert!(names(&rows[2]).iter().all(|n| !n.starts_with("Hot")));
         assert_eq!(rows[2].items.len(), 6);
+    }
+
+    #[test]
+    fn released_lately_newest_first() {
+        let new = films("New", 6, |i, k| i.year = Some(2025 + k as i64 % 2));
+        let old = films("Old", 6, |i, _| i.year = Some(2024));
+        let mut coming = film("Coming");
+        coming.year = Some(2026);
+        coming.premiere = Some((DAY + 30) * DAY_TICKS);
+        let l = Library::of([new, old, vec![coming]].concat());
+        let r = row(&l, &Data::new(), "recent").unwrap();
+        let years: Vec<_> = r.items.iter().map(|i| i.year.unwrap()).collect();
+        assert_eq!(years, [2026, 2026, 2026, 2025, 2025, 2025]);
+    }
+
+    #[test]
+    fn one_decade_a_day() {
+        let of = |year: i64| {
+            films(&year.to_string(), 6, move |i, k| {
+                i.year = Some(year + k as i64);
+            })
+        };
+        let few = films("1950", 5, |i, _| i.year = Some(1950));
+        let l = Library::of([of(1970), of(1980), of(1990), few].concat());
+        let on = |day: i64| {
+            let rows = rows(&l, &Data::new(), "ann", day, MOST_ROWS);
+            let all: Vec<_> = rows.into_iter().filter(|r| r.kind == "Decade").collect();
+            assert_eq!(all.len(), 1);
+            all[0].subject.clone().unwrap()
+        };
+        let mut seen: Vec<String> = (DAY..DAY + 30).map(on).collect();
+        assert_eq!(on(DAY), on(DAY));
+        seen.sort();
+        seen.dedup();
+        assert_eq!(seen, ["1970", "1980", "1990"]);
+    }
+
+    #[test]
+    fn short_films_of_a_known_length() {
+        let short = films("Short", 6, |i, _| i.probe.seconds = 3000.0);
+        let long = films("Long", 6, |i, _| i.probe.seconds = 5400.0);
+        let unknown = films("Unknown", 6, |_, _| {});
+        let l = Library::of([short.clone(), long, unknown].concat());
+        let r = row(&l, &Data::new(), "short").unwrap();
+        assert!(names(&r).iter().all(|n| n.starts_with("Short")));
+        assert!(row(&l, &marked(&short[..1], played()), "short").is_none());
     }
 }
