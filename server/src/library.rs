@@ -7,6 +7,7 @@ use crate::{
     numbers::{self, Found},
     pack,
     probe::{self, Probe},
+    seasons,
     skipped::skipped,
     store::Store,
     util::*,
@@ -472,7 +473,8 @@ fn which_episode(st: &str, told_by: &str, around: Option<&str>) -> Option<Found>
 }
 /// Whether the folder of a disc, `depth` below the series folder, is one episode. Directly in the
 /// series folder, Jellyfin takes a folder for a season unless its name says season and episode.
-fn is_one_episode(name: &str, told: &Found, depth: usize) -> bool {
+/// `season`: what the folder's name would say as a season folder.
+fn is_one_episode(season: Option<i64>, told: &Found, depth: usize) -> bool {
     match depth {
         0 => false,
         1 => {
@@ -483,7 +485,7 @@ fn is_one_episode(name: &str, told: &Found, depth: usize) -> bool {
                     ..
                 }
             );
-            both && season_number(name).is_none()
+            both && season.is_none()
         }
         _ => true,
     }
@@ -561,22 +563,6 @@ pub fn episode_numbers(s: &str) -> Option<(i64, i64, Option<i64>)> {
     }
     None
 }
-fn season_number(s: &str) -> Option<i64> {
-    let l = s.trim().to_lowercase();
-    if l == "specials" {
-        return Some(0);
-    }
-    let t = ["season", "staffel", "saison", "series", "s"]
-        .iter()
-        .find_map(|p| l.strip_prefix(p))
-        .unwrap_or(&l);
-    t.trim()
-        .split(|c: char| !c.is_ascii_digit())
-        .next()
-        .filter(|x| !x.is_empty() && x.len() < 5)
-        .and_then(|x| x.parse().ok())
-}
-
 pub fn image(p: &Path) -> Option<Image> {
     let m = fs::metadata(p).ok()?;
     let t = m.modified().map(to_ticks).unwrap_or(0);
@@ -1469,10 +1455,16 @@ impl<'a> Scan<'a> {
                 // Jellyfin. Without that it is not listed: it might hold a whole season.
                 let st = file(&p);
                 let told = which_episode(&st, &in_library(&p, root, ".mp4"), None);
-                if told.as_ref().is_some_and(|t| is_one_episode(&st, t, depth)) {
+                let season = seasons::number(&st, &file(root));
+                if told
+                    .as_ref()
+                    .is_some_and(|t| is_one_episode(season, t, depth))
+                {
                     // The season is that of the folder around it, not a number in its own name
                     let around = p.parent().unwrap_or(dir);
-                    let n = (depth > 1).then(|| season_number(&file(around))).flatten();
+                    let n = (depth > 1)
+                        .then(|| seasons::number(&file(around), &file(root)))
+                        .flatten();
                     let disc = EpisodeFile {
                         key: &p,
                         path: stream,
@@ -1510,7 +1502,11 @@ impl<'a> Scan<'a> {
                     .iter()
                     .filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str()))
                 {
-                    folders.push((q.clone(), season_number(&file(q)).or(n), depth + 1, root))
+                    // As in Jellyfin, a folder directly in the series folder says the season, and
+                    // one further down counts only where those above it say none
+                    let own = || seasons::number(&file(q), &file(root));
+                    let season = n.or_else(own);
+                    folders.push((q.clone(), season, depth + 1, root))
                 }
             }
         }
@@ -1599,8 +1595,12 @@ fn season_text(season: &mut Item, homes: &[PathBuf], dirs: &[PathBuf], n: i64) {
         .map(|p| {
             p.ancestors()
                 .take_while(|a| !dirs.iter().any(|d| d == a))
-                .filter(|a| season_number(&file(a)) == Some(n))
+                // The outermost, which lies directly in the series folder
                 .last()
+                .filter(|a| {
+                    let series = a.parent().map(file).unwrap_or_default();
+                    seasons::number(&file(a), &series) == Some(n)
+                })
                 .unwrap_or(p)
         })
         .flat_map(|p| list(p).map(|d| d.files).unwrap_or_default())
@@ -1780,14 +1780,6 @@ mod tests {
             Some("The Long Night")
         );
         assert_eq!(episode_title("Pioneer One S01E01"), None);
-        assert_eq!(
-            (
-                season_number("Season 02"),
-                season_number("Specials"),
-                season_number("Bonus")
-            ),
-            (Some(2), Some(0), None)
-        );
     }
     #[test]
     fn subtitles_of_a_longer_name() {
@@ -2270,6 +2262,29 @@ mod tests {
         assert_eq!(names(&episodes), "dbac");
         drop(store);
         fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn the_folder_says_the_season_of_a_file_that_does_not() {
+        let files = [
+            "Show/Show Season 1/01 - x.mkv",
+            "Show/Show Season 2/01 - x.mkv",
+            "Show/Show S03/01.mkv",
+            "Show/Season 4 (2011)/01.mkv",
+            "Show/S05 Extras-free/01.mkv",
+            "Show/Temporada 6/01.mkv",
+            "Show/7. Staffel/01.mkv",
+            "Show/Show.S08.1080p.WEB/Show.S09E01.mkv",
+            "Show/Season 10/Disc 2/01.mkv",
+            "Show/Show Specials/01.mkv",
+        ];
+        let found = numbered(&files);
+        let told = files.map(|f| {
+            let e = &found[f];
+            (e.parent_index.unwrap(), e.index.unwrap())
+        });
+        let seasons = [1, 2, 3, 4, 5, 6, 7, 9, 10, 0];
+        assert_eq!(told, seasons.map(|s| (s, 1)));
     }
 
     #[test]

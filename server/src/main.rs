@@ -33,6 +33,7 @@ mod prepare;
 mod probe;
 mod query;
 mod rows;
+mod seasons;
 mod settings;
 mod skipped;
 mod socket;
