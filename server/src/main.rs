@@ -20,6 +20,7 @@ mod live;
 mod metrics;
 mod mkv;
 mod pack;
+mod picture;
 mod platform;
 mod playback;
 mod prepare;
