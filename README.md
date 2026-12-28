@@ -12,6 +12,9 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 - Sign-in, users, administrators, changing passwords
 - Films and series from folders, with names, posters and `.nfo` files as Jellyfin and Kodi use them (also `tvshow.nfo` for a series and `season.nfo` for a season)
 - While a JPEG or PNG poster or background loads, apps can show a blurred placeholder of it (BlurHash), as with Jellyfin. The server makes them in the background after a scan; other kinds of picture, such as WebP, get none.
+- Episode numbers as Jellyfin reads them: `S01E02` and `1x02`, and also `01 - Title`, `Episode 16`, `E01`, `Show - 101` and others, with the season from the folder. Shows named after their day (`Show 2024-03-17`) are listed in the order of their days.
+- A Blu-ray copied to a folder (`BDMV` in it) is one film, named after the folder. What plays is its largest piece, which on most discs is the film itself; the pieces are not joined.
+- What Jellyfin always leaves out is left out: recycle bins, what NAS boxes keep for themselves (such as `@eaDir`), `lost+found`, `metadata`, `subs` and samples.
 - Libraries with one folder or several, as in Jellyfin: the same series in two folders is one
 - Browsing, search, filters, similar titles, resume, next up, watched, favourites
 - Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files. These may be Unicode or a Windows character set: the language in the name (`Film.ru.srt`) says which; without it Western European, Cyrillic and Arabic are told apart by guessing.

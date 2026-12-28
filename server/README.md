@@ -148,6 +148,9 @@ Rules for all of them:
 | File | What it is for |
 | --- | --- |
 | `library.rs` | Finds films and series in folders and understands their names. |
+| `skipped.rs` | Files and folders that a scan leaves out. |
+| `numbers.rs` | Episode numbers in the other forms that Jellyfin understands. |
+| `disc.rs` | Blu-ray discs that were copied to a folder. |
 | `query.rs` | Filtering, searching and sorting. |
 | `rows.rs` | Which films and series make the rows of the home screen. |
 | `dto.rs` | Turns our data into the JSON that Jellyfin apps expect. |
