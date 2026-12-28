@@ -9,6 +9,7 @@ use crate::store::{User, UserData};
 use crate::util::norm_id;
 use crate::{dto, query};
 use axum::response::Response;
+use serde_json::Value;
 use std::collections::HashMap;
 
 /// Everything a handler of a signed-in request works with
@@ -91,12 +92,15 @@ impl<'a> Signed<'a> {
     pub fn list(&self, v: Vec<&Item>) -> Response {
         let (v, n, st) = query::page(v, self.start, self.limit);
         ok(dto::page(
-            v.into_iter()
-                .map(|i| dto::item(self.c.app, &self.l, i, Some(&self.data), &self.want))
-                .collect(),
+            v.into_iter().map(|i| self.listed(i)).collect(),
             n,
             st,
         ))
+    }
+
+    /// One item as every list shows it: with the person's own marks and picture addresses
+    pub fn listed(&self, i: &Item) -> Value {
+        dto::item(self.c.app, &self.l, i, Some(&self.data), &self.want)
     }
 
     /// The item with this id, as far as the person may see it
