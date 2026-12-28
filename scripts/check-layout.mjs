@@ -51,7 +51,8 @@ try {
     const turn = async (width, height, bars) => { await p.setViewport({ width, height, isMobile: true, hasTouch: true }); if (bars) { await rest(100); await edges(p, bars); } await rest(700); };
     await turn(360, 800); await p.evaluate(() => open('phone', {})); await rest(100);
     const top = () => p.evaluate(() => { const y = $('bar').offsetHeight, e = [...document.querySelectorAll('#page .row')].map(e => [e.innerText.split('\n')[0], e.getBoundingClientRect()]); return e.filter(([, r]) => r.top < y + 120 && r.bottom > y).map(x => x[0]); }), where = () => p.evaluate(() => scrollY);
-    await p.evaluate(() => window.scrollTo(0, 700)); await rest(700); const was = await top(), y = await where(); await turn(800, 360); const now = await top();
+    // A row is put just under the bar: the page has parts without rows, so a fixed place may show none
+    await p.evaluate(() => { const r = [...document.querySelectorAll('#page .row')].find(e => e.getBoundingClientRect().top + scrollY > 700); window.scrollTo(0, r.getBoundingClientRect().top + scrollY - $('bar').offsetHeight - 20); }); await rest(700); const was = await top(), y = await where(); await turn(800, 360); const now = await top();
     is('turned: the same place at the top', now.includes(was[0]), [was, now]); await turn(360, 800); is('turned back: exactly there', Math.abs(await where() - y) < 2, [y, await where()]);
     await turn(800, 360, { left: 48, right: 24 }); const beside = await top(); is('turned, and the bars at the side come later: still the same place', beside.includes(was[0]), [was, beside]);
     await turn(360, 800, { left: 0, right: 0 }); is('and back again', Math.abs(await where() - y) < 2, [y, await where()]);
