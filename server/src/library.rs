@@ -1461,9 +1461,13 @@ impl<'a> Scan<'a> {
                 let told = which_episode(&st, &in_library(&p, root, ".mp4"), None);
                 // Only what Jellyfin takes for a season folder: "S01E03" is none
                 let season = seasons::as_jellyfin(&st, &file(root));
-                if told
-                    .as_ref()
-                    .is_some_and(|t| is_one_episode(season, t, depth))
+                // "Disc 2" of a season's box holds several episodes. Its number is the disc's, not
+                // an episode's, so its recordings are listed below like those of an unnamed disc.
+                let of_a_box = disc::mark(&st).is_some();
+                if !of_a_box
+                    && told
+                        .as_ref()
+                        .is_some_and(|t| is_one_episode(season, t, depth))
                 {
                     // The season is that of the folder around it, not a number in its own name
                     let around = p.parent().unwrap_or(dir);
@@ -1493,7 +1497,9 @@ impl<'a> Scan<'a> {
                 Some(Disc::Film(stream)) => stream.parent(),
                 None => None,
             };
-            if let Some(clips) = clips.filter(|_| depth + 2 <= 3) {
+            // Down to a disc in a folder of a season ("Season 1/Disc 2"); nothing is looked for
+            // below the recordings themselves
+            if let Some(clips) = clips.filter(|_| depth <= 2) {
                 folders.push((clips.to_path_buf(), n, depth + 2, root))
             }
             let (d, vids) = self.whole(d);
@@ -2103,6 +2109,27 @@ mod tests {
             .find(piece)
             .unwrap();
         assert_eq!((second.parent_index, second.index), (Some(2), None));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_disc_of_a_seasons_box_keeps_all_its_episodes() {
+        let (d, store) = made(&[
+            "tv/Show/Season 1/Disc 2/BDMV/STREAM/00000.m2ts",
+            "tv/Show/Season 1/Disc 2/BDMV/STREAM/00001.m2ts",
+            "tv/Show/Season 1/Show S01 Disc 3/BDMV/STREAM/00000.m2ts",
+            "tv/Show/Season 1/Show S01 Disc 3/BDMV/STREAM/00001.m2ts",
+        ]);
+        let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let found: Vec<_> = l
+            .items()
+            .filter(|i| i.kind == Kind::Episode)
+            .map(|e| (e.parent_index, e.index))
+            .collect();
+        // "Disc 2" is not episode 2: all four are listed, in season 1, without a number
+        assert_eq!(found, [(Some(1), None); 4]);
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
