@@ -128,6 +128,9 @@ Sizes differ a lot. The first line of each file says what it is for.
 | --- | --- |
 | `probe.rs` | Reads the header of a film file: length, picture, sound, chapters. |
 | `length.rs` | The length of AVI and TS files. |
+| `avi.rs` | The tracks of AVI files. Only listed: such a film is sent as it is. |
+| `ts.rs` | The tracks of transport streams (TS, M2TS, MTS), only listed too. |
+| `headers.rs` | Size, speed and channels, from the start of a picture or sound stream. |
 | `mkv.rs` | Walks through an MKV file. |
 | `guard.rs` | Remembers which file was being read, in case it brings the server down. |
 | `subtitles.rs` | SRT and WebVTT text. |

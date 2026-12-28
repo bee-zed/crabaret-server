@@ -1,5 +1,8 @@
-//! Reads what a player needs to know from the header of an MP4 or MKV file, and the length of some
-//! others. No FFmpeg.
+//! Reads what a player needs to know from the header of an MP4 or MKV file. No FFmpeg.
+//!
+//! For AVI and transport streams (TS, M2TS, MTS) the length (`length.rs`) and the tracks (`avi.rs`,
+//! `ts.rs`) are read elsewhere. Those tracks are only listed, see `Probe::listed_only`: the film is
+//! sent as it is to any player that knows its kind of file, and is never converted.
 use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
