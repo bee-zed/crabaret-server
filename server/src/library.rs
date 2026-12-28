@@ -1944,7 +1944,7 @@ mod tests {
         assert_eq!((disc.year, disc.size), (Some(2019), 900));
         assert!(disc.primary.is_some() && disc.subs.len() == 1);
         // The id is the folder's, so it stays when another stream is the largest
-        let folder = d.join("films/Disc (2019)");
+        let folder = below(&d, "films/Disc (2019)");
         assert_eq!(
             disc.id,
             Item::new(Kind::Movie, &folder, "".into(), "", "").id
@@ -1992,7 +1992,7 @@ mod tests {
         // Each id is made of the recording's own path, as before discs were known, so what a
         // person marked stays theirs
         let as_before = |kind: Kind, files: &[&str]| -> HashSet<String> {
-            let one = |f: &&str| Item::new(kind, &d.join(f), "".into(), "", "").id;
+            let one = |f: &&str| Item::new(kind, &below(&d, f), "".into(), "", "").id;
             files.iter().map(one).collect()
         };
         assert_eq!(ids(Kind::Movie), as_before(Kind::Movie, &films));
@@ -2039,7 +2039,7 @@ mod tests {
             ]
         );
         // The film's poster serves both discs; each disc has its own id and its own stream
-        let long = d.join("films/Long (2001)");
+        let long = below(&d, "films/Long (2001)");
         for (film, disc) in films[5..].iter().zip(["Disc 1", "Disc 2"]) {
             let folder = long.join(disc);
             assert_eq!(
@@ -2399,7 +2399,7 @@ mod tests {
         let (d, store) = made(&["tv/Show/Season 1/01 - Pilot.mkv", "tv/Show/Season 1/02.mkv"]);
         let libs = [library_of("Series", "tvshows", &[d.join("tv")])];
         let l = scan(&libs, &store, false, &|| false).unwrap();
-        let path = d.join("tv/Show/Season 1/01 - Pilot.mkv");
+        let path = below(&d, "tv/Show/Season 1/01 - Pilot.mkv");
         let e = l.items().find(|i| i.path == path).unwrap();
         // The id is made of the kind and the path alone, as before it had a number, so the watched
         // mark and the place where one stopped are still its own
@@ -2496,6 +2496,11 @@ mod tests {
         fs::remove_dir_all(d).unwrap();
     }
     /// An empty store and these files under a new folder
+    /// `d` and then `f`, part by part. An id is made of the path as it is written, and on Windows
+    /// a path joined in one piece would keep the test's "/" where a scan finds a backslash.
+    fn below(d: &Path, f: &str) -> PathBuf {
+        f.split('/').fold(d.to_path_buf(), |p, part| p.join(part))
+    }
     fn made(files: &[&str]) -> (PathBuf, Store) {
         let d = std::env::temp_dir().join(format!("folders-{}", random_hex(8)));
         for f in files {
