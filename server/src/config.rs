@@ -134,16 +134,22 @@ pub fn new_id(kind: &str, first: &Path, taken: &HashSet<String>) -> String {
     }
     id
 }
-/// Gives an id to each library that has none, as in a file from before libraries kept one
+/// Gives an id to each library that has none, as in a file from before libraries kept one. An id
+/// that an earlier library has already counts as none: in a file written by hand an entry may have
+/// been copied, and whoever may see one of the two would see both.
 pub fn give_ids(libraries: &mut [LibraryConfig]) {
     let good =
         |id: &str| id.len() == 32 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
-    let mut taken: HashSet<String> = libraries
-        .iter()
-        .filter(|l| good(&l.id))
-        .map(|l| l.id.clone())
-        .collect();
-    for l in libraries.iter_mut().filter(|l| !good(&l.id)) {
+    let mut taken = HashSet::new();
+    let mut without = vec![];
+    for (n, l) in libraries.iter().enumerate() {
+        if !good(&l.id) || !taken.insert(l.id.clone()) {
+            without.push(n)
+        }
+    }
+    // Only now, so that a new id is none that a later library has
+    for n in without {
+        let l = &mut libraries[n];
         l.id = new_id(&l.kind, l.path(), &taken);
         taken.insert(l.id.clone());
     }
@@ -535,6 +541,11 @@ mod tests {
                 paths: vec!["/films".into()],
             },
         ];
+        give_ids(&mut l);
+        assert_eq!(l[0].id, first);
+        assert!(l[1].id != first && l[1].id.len() == 32);
+        // An entry copied by hand, with its id: the first keeps it
+        l[1].id = first.clone();
         give_ids(&mut l);
         assert_eq!(l[0].id, first);
         assert!(l[1].id != first && l[1].id.len() == 32);
