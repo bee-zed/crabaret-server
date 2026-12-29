@@ -2,7 +2,9 @@
 
 For Windows 10 or 11 (64-bit Intel or AMD) and for Linux (64-bit Intel, AMD or ARM, such as a Raspberry Pi with a 64-bit system). To run it from the source code instead, see `running.md`.
 
-A server on a computer **cannot convert films**. That is done by the phone's video chip, through the phone app. On a computer, files are sent as they are, so a film must be of a kind that the player knows. (Converting on a computer would need FFmpeg, which is about ten times larger than Crabaret. It is not included. It may come later as something you add yourself.)
+A server on a computer sends files as they are, so the picture of a film must be of a kind that the player knows. Converting the picture is done by the phone's video chip, through the phone app.
+
+From version 0.5.4 an administrator can add the **converter**, under Settings, Converting films. It is a small FFmpeg of our own that converts a film's **sound** only, so that browsers can play Dolby and DTS films. It is not part of the packages: without it nothing changes. See the [user's page about it](https://github.com/bee-zed/crabaret/blob/main/docs/converter.md), and `modules.md` for how it works.
 
 ## Which file?
 
