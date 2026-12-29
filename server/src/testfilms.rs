@@ -48,12 +48,17 @@ impl Films {
             .arg(&path));
         path
     }
-    /// Two sounds of different pitch with other tracks around and between them
+    /// Two sounds of different pitch with something else between them: in MKV a track of words, and
+    /// an attached picture besides; in MOV a data track
     pub fn with_two_sounds(&self, name: &str) -> PathBuf {
         let path = self.dir.join(name);
-        let words = self.dir.join("words.srt");
-        std::fs::write(&words, "1\n00:00:00,100 --> 00:00:01,000\nwords\n").unwrap();
         let mkv = name.ends_with(".mkv");
+        let (words, cover) = (self.dir.join("words.srt"), self.dir.join("cover.png"));
+        std::fs::write(&words, "1\n00:00:00,100 --> 00:00:01,000\nwords\n").unwrap();
+        run(Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=64x64"])
+            .args(["-frames:v", "1"])
+            .arg(&cover));
         let mut command = Command::new("ffmpeg");
         command
             .args(["-v", "error", "-y"])
@@ -62,17 +67,30 @@ impl Films {
             .args(["-f", "lavfi", "-i", "sine=f=1760:r=48000:d=3"])
             .arg("-i")
             .arg(&words)
-            .args(["-map", "0:v", "-map", "1:a", "-map", "3:s", "-map", "2:a"])
             .args(["-c:v", "mpeg4", "-g", "12", "-c:a", "ac3"]);
         if mkv {
             command
+                .args(["-map", "0:v", "-map", "1:a", "-map", "3:s", "-map", "2:a"])
                 .args(["-c:s", "srt", "-attach"])
-                .arg(&words)
-                .args(["-metadata:s:t", "mimetype=text/plain"]);
+                .arg(&cover)
+                .args(["-metadata:s:t", "mimetype=image/png"]);
+            run(command.arg(&path));
         } else {
-            command.args(["-c:s", "mov_text", "-timecode", "00:00:00:00"]);
+            // The data track that a time code makes is written last: copied once more to move it
+            let first = self.dir.join("with-timecode.mov");
+            command
+                .args(["-map", "0:v", "-map", "1:a", "-map", "2:a"])
+                .args(["-timecode", "00:00:00:00"]);
+            run(command.arg(&first));
+            run(Command::new("ffmpeg")
+                .args(["-v", "error", "-y", "-i"])
+                .arg(&first)
+                .args([
+                    "-map", "0:v", "-map", "0:a:0", "-map", "0:d", "-map", "0:a:1",
+                ])
+                .args(["-c", "copy", "-map_metadata", "-1"])
+                .arg(&path));
         }
-        run(command.arg(&path));
         path
     }
     /// How many times a second the sound goes up and down, after it was converted as `-map 0:a:N`

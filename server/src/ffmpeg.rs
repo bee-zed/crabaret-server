@@ -711,14 +711,13 @@ pub(crate) mod tests {
     }
 
     /// Which sound FFmpeg's `-map 0:a:N` takes is the one counted from the file, also with other
-    /// things among the tracks: subtitles and an attached picture in MKV, a data track and text in
-    /// MP4
+    /// things among the tracks: words and an attached picture in MKV, a data track in MOV
     #[test]
     fn the_sounds_are_counted_as_ffmpeg_counts_them() {
         let Some(films) = Films::new("ffmpeg-sounds") else {
             return;
         };
-        for name in ["sounds.mkv", "sounds.mp4"] {
+        for name in ["sounds.mkv", "sounds.mov"] {
             let film = films.with_two_sounds(name);
             let tracks = crate::probe::probe(&film).tracks;
             let sounds: Vec<_> = tracks.iter().filter(|t| t.kind == "Audio").collect();
