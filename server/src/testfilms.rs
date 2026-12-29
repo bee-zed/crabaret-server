@@ -58,12 +58,16 @@ impl Films {
         path
     }
 }
-pub fn has_encoder(name: &str) -> bool {
-    let asked = format!("encoder={name}");
+/// Whether this FFmpeg has an encoder or a decoder: `has("encoder", "libx264")`
+pub fn has(what: &str, name: &str) -> bool {
+    let asked = format!("{what}={name}");
     Command::new("ffmpeg")
         .args(["-hide_banner", "-h", &asked])
         .output()
-        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).starts_with("Encoder "))
+        .is_ok_and(|out| {
+            let said = String::from_utf8_lossy(&out.stdout).to_lowercase();
+            said.starts_with(&format!("{what} "))
+        })
 }
 fn run(command: &mut Command) -> Vec<u8> {
     let done = command.output().unwrap();

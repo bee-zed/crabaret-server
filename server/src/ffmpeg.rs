@@ -332,7 +332,7 @@ impl Pieces {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testfilms::{has_encoder, Films};
+    use crate::testfilms::{has, Films};
 
     fn job<'a>(input: &'a Path, start: f64, video: &'a str) -> Job<'a> {
         Job {
@@ -641,7 +641,12 @@ mod tests {
         let Some(films) = Films::new("ffmpeg") else {
             return;
         };
-        let eac3: &[&str] = &["-c:a", "eac3"];
+        // Dolby Digital Plus where this FFmpeg can read it back, else the plain AC3 of `make`
+        let eac3: &[&str] = if has("decoder", "eac3") {
+            &["-c:a", "eac3"]
+        } else {
+            &[]
+        };
         for name in ["pictures.mkv", "pictures.mp4"] {
             keeps_the_films_times(&films.make(name, &[], eac3), "mpeg4");
         }
@@ -667,7 +672,7 @@ mod tests {
         ];
         let hevc = [&hevc[..], &["-g", "12"]].concat();
         for (video, encoder, out) in [("h264", "libx264", &h264[..]), ("hevc", "libx265", &hevc)] {
-            if !has_encoder(encoder) {
+            if !has("encoder", encoder) {
                 eprintln!("note: {video}: skipped, this FFmpeg has no {encoder}");
                 continue;
             }
