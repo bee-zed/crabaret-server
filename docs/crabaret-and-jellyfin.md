@@ -207,6 +207,7 @@ How other apps fit in, for developers:
 ### 8. Settings and users
 - **One Settings.** Jellyfin has separate places for your own settings and for managing the server. Here they are one list, and the phone app opens the same one.
 - Shorter settings pages for the server: General, Users, Libraries, Converting films
+- **Profile pictures**, as in Jellyfin: you set your own, and an administrator anybody's. Differences: up to 5 MB, JPEG, PNG, WebP or GIF, and the picture is kept and sent as it came, without being made smaller.
 - Administrators can set their own password without typing the old one.
 - **The username is separate from the name others see.** In Jellyfin one name does both jobs, so the name shown on the screen is also half of the sign-in. In Crabaret a user has a username, a display name, a password and, if they like, an email address. Only the username signs in. Two people may show the same name. People change their own display name; only administrators change usernames.
 - **New people can sign up on their own, if an administrator allows it.** It is off at first, never makes an administrator, and does not work before there is one. Creating the first administrator from another device is off too, so that a stranger on the Wi-Fi cannot take over a new server.
