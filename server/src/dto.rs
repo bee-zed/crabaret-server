@@ -511,10 +511,18 @@ pub fn item(
             put(&mut m, "PrimaryImageAspectRatio", Some(r.into()))
         }
     }
-    if matches!(i.kind, Kind::Series | Kind::Season | Kind::View)
-        && (w.has("childcount") || w.has("recursiveitemcount"))
+    if matches!(
+        i.kind,
+        Kind::Series | Kind::Season | Kind::View | Kind::Folder
+    ) && (w.has("childcount") || w.has("recursiveitemcount"))
     {
         put(&mut m, "ChildCount", Some(l.children(&i.id).count().into()))
+    }
+    // All videos below it, however deep
+    if i.kind == Kind::Folder && w.has("recursiveitemcount") {
+        let below = l.descendants(&i.id);
+        let n = below.iter().filter(|v| !v.kind.folder()).count();
+        put(&mut m, "RecursiveItemCount", Some(n.into()))
     }
 
     // Kind of picture -> tag as sent -> placeholder, for the item's own pictures and those of its

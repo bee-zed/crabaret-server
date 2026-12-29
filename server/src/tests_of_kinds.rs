@@ -168,3 +168,23 @@ async fn a_folder_is_watched_when_all_videos_below_it_are() {
     let played = h.names(&format!("{all}&isPlayed=true")).await;
     assert_eq!(played, ["a", "b", "Day", "None", "Trip"]);
 }
+
+#[tokio::test]
+async fn a_folder_tells_what_is_in_it() {
+    let h = home().await;
+    let trip = h.one(&h.trip).await;
+    assert_eq!(
+        (&trip["ChildCount"], &trip["RecursiveItemCount"]),
+        (&json!(2), &json!(2))
+    );
+    let fields = "fields=ChildCount,RecursiveItemCount";
+    let listed = h
+        .server
+        .get(&format!("/Items?ids={}&{fields}", h.none))
+        .await;
+    let none = &listed["Items"][0];
+    assert_eq!(
+        (&none["ChildCount"], &none["RecursiveItemCount"]),
+        (&json!(0), &json!(0))
+    );
+}
