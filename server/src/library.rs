@@ -285,6 +285,13 @@ impl Library {
         }
         out
     }
+    /// Whether `i` is somewhere in the library, series or folder with the id `id`
+    pub fn within(&self, i: &Item, id: &str) -> bool {
+        i.view == id
+            || i.series.as_deref() == Some(id)
+            || std::iter::successors(self.get(&i.parent), |p| self.get(&p.parent))
+                .any(|p| p.id == id)
+    }
     pub fn views(&self) -> impl Iterator<Item = &Item> {
         self.items().filter(|i| i.kind == Kind::View)
     }

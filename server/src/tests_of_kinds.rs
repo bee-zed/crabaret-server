@@ -202,3 +202,22 @@ async fn folders_and_videos_say_which_folder_holds_them() {
     assert_eq!(parent("a"), h.day.as_str());
     assert_eq!(parent("c"), h.view.as_str());
 }
+
+#[tokio::test]
+async fn latest_and_resume_look_below_a_folder() {
+    let h = home().await;
+    let latest = |id: &str| format!("/Items/Latest?parentId={id}");
+    assert_eq!(h.names(&latest(&h.trip)).await, ["b", "a"]);
+    assert_eq!(h.names(&latest(&h.day)).await, ["a"]);
+    assert_eq!(h.names(&latest(&h.view)).await, ["b", "a", "c"]);
+    for id in [&h.a, &h.c] {
+        let at = json!({ "PlaybackPositionTicks": 5_000_000_000u64 });
+        h.server
+            .post(&format!("/UserItems/{id}/UserData"), at)
+            .await;
+    }
+    let resume = |id: &str| format!("/UserItems/Resume?parentId={id}");
+    assert_eq!(h.names(&resume(&h.trip)).await, ["a"]);
+    assert_eq!(h.names(&resume(&h.none)).await, [""; 0]);
+    assert_eq!(h.names(&resume(&h.view)).await.len(), 2);
+}

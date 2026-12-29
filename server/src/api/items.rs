@@ -119,11 +119,7 @@ pub(super) fn latest(r: &Signed) -> Out {
             && r.user.config["HidePlayedInLatest"]
                 .as_bool()
                 .unwrap_or(true);
-    let in_parent = |i: &Item| {
-        parent
-            .as_ref()
-            .is_none_or(|p| i.view == *p || i.series.as_ref() == Some(p))
-    };
+    let in_parent = |i: &Item| parent.as_ref().is_none_or(|p| l.within(i, p));
     let mut v: Vec<&Item> = l
         .items()
         .filter(|i| !i.kind.folder() && in_parent(i) && !(hide && query::played(l, data, i)))
@@ -167,11 +163,7 @@ pub(super) fn resume(r: &Signed) -> Out {
         return Ok(none());
     }
     let started = |i: &Item| data.get(&i.id).is_some_and(|d| d.position > 0);
-    let in_parent = |i: &Item| {
-        parent
-            .as_ref()
-            .is_none_or(|p| i.view == *p || i.series.as_ref() == Some(p))
-    };
+    let in_parent = |i: &Item| parent.as_ref().is_none_or(|p| l.within(i, p));
     let mut v: Vec<&Item> = l.items().filter(|i| started(i) && in_parent(i)).collect();
     v.sort_by_key(|i| std::cmp::Reverse(data[&i.id].last_played));
     Ok(r.list(v))
