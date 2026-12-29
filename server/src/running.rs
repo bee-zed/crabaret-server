@@ -71,6 +71,11 @@ impl Shared {
             if let Err(why) = &how {
                 log(format!("cannot convert the sound of the film: {why}"))
             }
+            // After a failure FFmpeg may still be there
+            if let Some(mut child) = state.child.take().filter(|_| how.is_err()) {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
             state.end = Some(how);
         }
         self.changed.notify_all();
@@ -222,6 +227,19 @@ impl Read for Stamped<'_> {
     }
 }
 
+/// Why the output could not be made into pieces
+enum Broke {
+    /// What FFmpeg wrote, or that it stopped writing
+    Output(io::Error),
+    /// The disk
+    Writing(io::Error),
+}
+impl From<io::Error> for Broke {
+    fn from(e: io::Error) -> Broke {
+        Broke::Output(e)
+    }
+}
+
 /// The work of a run, on a thread of its own
 fn make(
     shared: &Shared,
@@ -236,8 +254,10 @@ fn make(
         Ok(Some(pieces)) => pieces,
         // Stopped: nothing to tell
         Ok(None) => return Ok(()),
+        // FFmpeg is still at it, and would only complain that nobody reads it
+        Err(Broke::Writing(e)) => return Err(cannot_write(e)),
         // What FFmpeg said explains more than what was wrong with what it wrote
-        Err(e) => {
+        Err(Broke::Output(e)) => {
             let how = end_of(shared, errors);
             return Err(how.err().unwrap_or_else(|| e.to_string()));
         }
@@ -295,16 +315,16 @@ fn take_apart(
     first: usize,
     number: u64,
     out: Stamped,
-) -> io::Result<Option<ffmpeg::Pieces>> {
+) -> Result<Option<ffmpeg::Pieces>, Broke> {
     let (start, mut fragments) = ffmpeg::Splitter::new(out)?;
-    std::fs::create_dir_all(&film.dir)?;
-    if !put(shared, film, number, "v-start.mp4", &start)? {
+    std::fs::create_dir_all(&film.dir).map_err(Broke::Writing)?;
+    if !put(shared, film, number, "v-start.mp4", &start).map_err(Broke::Writing)? {
         return Ok(None);
     }
     let mut pieces = ffmpeg::Pieces::new(film.cuts.clone(), first);
     while let Some(fragment) = fragments.next()? {
         for (n, bytes) in pieces.add(fragment)? {
-            if !keep(shared, film, number, n, &bytes)? {
+            if !keep(shared, film, number, n, &bytes).map_err(Broke::Writing)? {
                 return Ok(None);
             }
             if !wait_while_far_ahead(shared, film, n + 1) {
@@ -503,6 +523,24 @@ mod tests {
             drop(run);
             let _ = std::fs::remove_dir_all(folder);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_piece_that_cannot_be_written_is_the_reason_given() {
+        let (film, folder) = film("cat \"$0.mp4\"; exec sleep 30", STALL);
+        std::fs::write(
+            film.program.with_extension("mp4"),
+            crate::ffmpeg::tests::start_piece(),
+        )
+        .unwrap();
+        // Where the folder for the pieces should be, there is a file
+        std::fs::write(&film.dir, "in the way").unwrap();
+        let run = Run::start(film.clone(), 0, 0);
+        let why = ended(&run).unwrap();
+        assert!(why.starts_with("a piece cannot be written"), "{why}");
+        drop(run);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[cfg(unix)]

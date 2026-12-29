@@ -359,7 +359,7 @@ impl Pieces {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::testfilms::{has, Films};
 
@@ -388,7 +388,7 @@ mod tests {
         all.iter().flat_map(|n| n.to_be_bytes()).collect()
     }
     /// A start piece with a picture as track 1, 1000 units a second, and a sound as track 2
-    pub(super) fn start_piece() -> Vec<u8> {
+    pub(crate) fn start_piece() -> Vec<u8> {
         let trak = |number: u32, kind: &[u8; 4]| {
             let mut handler = vec![0; 12];
             handler[8..12].copy_from_slice(kind);
