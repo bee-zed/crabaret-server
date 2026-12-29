@@ -1,8 +1,9 @@
-//! Converting a film while somebody watches it, for players that cannot play it as it is. The phone
-//! app does the converting (see docs/modules.md, "live"); this side promises the whole film as a
-//! row of pieces, and asks for them as the player does. One viewer at a time: an old phone's chip
-//! has no room for more.
-use crate::{library::*, prepare, util::*, App};
+//! Converting a film while somebody watches it, for players that cannot play it as it is. This side
+//! promises the whole film as a row of pieces, and asks for them as the player does. Who makes them
+//! is one of two: the phone app, which converts picture and sound with the phone's chip (see
+//! docs/modules.md, "live"), or FFmpeg, which converts only the sound (see running.rs). One viewer
+//! at a time: an old phone's chip has no room for more.
+use crate::{ffmpeg, keyframes, library::*, playback, prepare, probe, running, util::*, App};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -24,6 +25,11 @@ const PATIENCE: Duration = Duration::from_millis(9_000);
 /// Without a request for this long the viewer has gone, unless their app still says that the film
 /// is open
 const GONE: Duration = Duration::from_secs(75);
+/// Free space wanted before FFmpeg begins: its pieces are the film's own size
+const SPARE_FOR_FFMPEG: u64 = 600 << 20;
+/// A piece is held in memory while it is made. A film whose pieces would take more than this, going
+/// by its average size, is not converted: a phone-sized computer has to manage it.
+const LARGEST_PIECE: f64 = (128 << 20) as f64;
 static RUN: AtomicU64 = AtomicU64::new(1);
 const LOST: Duration = Duration::from_secs(30);
 
@@ -31,6 +37,11 @@ const LOST: Duration = Duration::from_secs(30);
 enum Maker {
     /// The phone app, which asks what is wanted: see `work` and `ended`
     Phone,
+    /// FFmpeg on this computer. No run before the first request.
+    Ffmpeg {
+        film: Arc<running::Film>,
+        run: Option<running::Run>,
+    },
 }
 
 pub struct Live {
@@ -109,19 +120,31 @@ impl Live {
     }
     /// For the maker: what is wanted has changed
     fn poke(&mut self) {
-        match self.maker {
+        match &self.maker {
             Maker::Phone => ring(),
+            Maker::Ffmpeg { run, .. } => {
+                if let Some(run) = run {
+                    run.viewer_at(self.at)
+                }
+            }
         }
     }
     /// The place is given up: the maker stops, and the pieces go
     fn over(mut self) {
-        self.poke();
+        if matches!(self.maker, Maker::Phone) {
+            self.poke()
+        }
+        // FFmpeg is killed, and gone, before its pieces are deleted
+        drop(self.maker);
         clear(self.dir)
     }
     /// Makes sure that piece `n` is on its way
     fn want(&mut self, kind: char, n: usize) {
         self.seen = Instant::now();
         self.at = n;
+        if matches!(self.maker, Maker::Ffmpeg { .. }) {
+            return self.want_of_ffmpeg(n);
+        }
         let until = (n + AHEAD).min(self.count() - 1);
         if self.has(kind, n) {
             // Go on early enough that the viewer does not notice, but not for every single piece
@@ -152,6 +175,51 @@ impl Live {
             self.until = until;
             if self.busy {
                 self.poke()
+            }
+        }
+    }
+    /// The same for FFmpeg, whose pieces are deleted again when they take too much space. It says
+    /// which piece it is at, and a missing one that it is not about to make starts a new run.
+    fn want_of_ffmpeg(&mut self, n: usize) {
+        let Maker::Ffmpeg { run, .. } = &self.maker else {
+            return;
+        };
+        // Asked before the files are looked at: a piece written in between still counts as coming
+        let now = run.as_ref().map(|run| {
+            run.viewer_at(n);
+            run.progress()
+        });
+        let running = now.as_ref().is_some_and(|now| now.running);
+        let soon = (n + 3).min(self.count() - 1);
+        let first = match (n..=soon).find(|k| !self.has('v', *k)) {
+            Some(k) => {
+                let coming =
+                    now.is_some_and(|now| now.running && now.next <= k && k <= now.next + 3);
+                (!coming).then_some(k)
+            }
+            // All there, but the start piece is wanted too
+            None => (!running && !self.dir.join("v-start.mp4").is_file()).then_some(n),
+        };
+        let Some(first) = first else { return };
+        if let Maker::Ffmpeg { film, run } = &mut self.maker {
+            // The old one is gone before the new one begins
+            drop(run.take());
+            *run = Some(running::Run::start(film.clone(), first, n));
+        }
+    }
+    /// Whether no run is at work
+    fn idle(&self) -> bool {
+        match &self.maker {
+            Maker::Phone => !self.busy,
+            Maker::Ffmpeg { run, .. } => run.as_ref().is_none_or(|run| !run.progress().running),
+        }
+    }
+    /// Takes note of an FFmpeg run that failed. The film is then given up, or a broken one would
+    /// be started again and again.
+    fn look_for_failure(&mut self) {
+        if let Maker::Ffmpeg { run: Some(run), .. } = &self.maker {
+            if let Some(why) = run.progress().failed {
+                self.wrong = Some(why)
             }
         }
     }
@@ -330,60 +398,193 @@ pub fn open(
             "the name of the server's own folder is not readable text".into(),
         ));
     }
-    let mut place = app.watching.lock().unwrap();
-    if place.as_ref().is_some_and(|l| taken(app, l, token, device)) {
-        return Err(No::Busy);
-    }
-    let old = place.replace(Live {
-        ticket: ticket.into(),
-        film: i.id.clone(),
-        token: token.into(),
-        device: device.into(),
-        dir: d.clone(),
-        maker: Maker::Phone,
-        starts,
-        seconds,
-        // The last piece may be up to a second longer than the others
-        target: (piece + 1.0).ceil() as u64,
-        sound: sound.is_some(),
-        run: 0,
-        from,
-        busy: false,
-        begun: Instant::now(),
-        at: from,
-        until: from,
-        seen: Instant::now(),
-        wrong: None,
-        job: {
-            let mut j = json!({
-                "name": i.name,
-                "input": i.path,
-                "output": d,
-                "seconds": seconds,
-                "count": count,
-                "pieceSeconds": piece,
-                "fps": if v.fps > 0.0 { v.fps } else { 25.0 },
-                "width": width,
-                "height": height,
-                "videoBitsPerSecond": bits,
-            });
-            if !audio.is_null() {
-                j["audio"] = audio
-            }
-            j
+    let url = take_place(
+        app,
+        Live {
+            ticket: ticket.into(),
+            film: i.id.clone(),
+            token: token.into(),
+            device: device.into(),
+            dir: d.clone(),
+            maker: Maker::Phone,
+            starts,
+            seconds,
+            // The last piece may be up to a second longer than the others
+            target: (piece + 1.0).ceil() as u64,
+            sound: sound.is_some(),
+            run: 0,
+            from,
+            busy: false,
+            begun: Instant::now(),
+            at: from,
+            until: from,
+            seen: Instant::now(),
+            wrong: None,
+            job: {
+                let mut j = json!({
+                    "name": i.name,
+                    "input": i.path,
+                    "output": d,
+                    "seconds": seconds,
+                    "count": count,
+                    "pieceSeconds": piece,
+                    "fps": if v.fps > 0.0 { v.fps } else { 25.0 },
+                    "width": width,
+                    "height": height,
+                    "videoBitsPerSecond": bits,
+                });
+                if !audio.is_null() {
+                    j["audio"] = audio
+                }
+                j
+            },
         },
-    });
-    drop(place);
-    if let Some(o) = old {
-        o.over()
-    }
+    )?;
     log(format!(
         "converting {} while it is watched, {width}x{height}",
         i.name
     ));
+    Ok(url)
+}
+/// Takes the place for a film whose sound FFmpeg converts while its picture is copied. `sound`: the
+/// track's place among all the film's tracks; `at`: where the film starts, in ticks.
+#[allow(dead_code)] // no player is sent here yet
+pub fn open_for_sound(
+    app: &Arc<App>,
+    i: &Item,
+    token: &str,
+    device: &str,
+    ticket: &str,
+    sound: usize,
+    at: i64,
+) -> Result<String, No> {
+    let never = |why: &'static str| No::Never(why.into());
+    let found = app
+        .converter
+        .lock()
+        .unwrap()
+        .found()
+        .ok_or(never("the converter is not there"))?;
+    let track = i
+        .probe
+        .tracks
+        .get(sound)
+        .filter(|t| t.kind == "Audio")
+        .ok_or(never("the chosen sound is missing"))?;
+    if !found.reads(&track.codec) {
+        return Err(No::Never(
+            format!(
+                "the FFmpeg on this computer cannot read its {}",
+                playback::name_of(track)
+            )
+            .into(),
+        ));
+    }
+    if !["mkv", "mp4", "mov"].contains(&i.probe.container.as_str()) {
+        return Err(never("only MKV and MP4 files can be converted"));
+    }
+    let video = i
+        .probe
+        .tracks
+        .iter()
+        .find(|t| t.kind == "Video")
+        .ok_or(never("it has no picture"))?;
+    // The film's own index is read now: on a thread that may wait for the disk
+    let (keyframes, ordinal, container) = tokio::task::block_in_place(|| {
+        let container = if probe::is_mkv(&i.path) {
+            ffmpeg::Container::Matroska
+        } else {
+            ffmpeg::Container::Mp4
+        };
+        (
+            keyframes::keyframes(&i.path),
+            keyframes::sound_ordinal(&i.path, track.number),
+            container,
+        )
+    });
+    let keyframes = keyframes.ok_or(never("it has no index of keyframes that can be used"))?;
+    let ordinal = ordinal.ok_or(never("the chosen sound cannot be found in the file"))?;
+    let seconds = i.probe.seconds;
+    let cuts = keyframes::cuts(&keyframes, seconds).map_err(never)?;
+    let ends = cuts.iter().skip(1).chain([&seconds]);
+    let longest = cuts
+        .iter()
+        .zip(ends)
+        .map(|(a, b)| b - a)
+        .fold(0.0, f64::max);
+    if i.size as f64 / seconds * longest > LARGEST_PIECE {
+        return Err(never(
+            "its keyframes are too far apart for its size: a piece would take too much memory",
+        ));
+    }
+    if prepare::free(&app.dir) < SPARE_FOR_FFMPEG {
+        log("no space to convert a film while it is watched");
+        return Err(never("the server has too little free space"));
+    }
+    let d = dir(app).join(ticket);
+    let at = at.max(0) as f64 / TICKS as f64;
+    let from = cuts.partition_point(|cut| *cut <= at).saturating_sub(1);
+    let film = Arc::new(running::Film {
+        program: found.program.clone(),
+        input: i.path.clone(),
+        container,
+        sound: ordinal,
+        video: video.codec.clone(),
+        keyframes,
+        cuts: cuts.clone(),
+        dir: d.clone(),
+        stall: running::STALL,
+    });
+    let url = take_place(
+        app,
+        Live {
+            ticket: ticket.into(),
+            film: i.id.clone(),
+            token: token.into(),
+            device: device.into(),
+            dir: d,
+            maker: Maker::Ffmpeg { film, run: None },
+            job: Value::Null,
+            starts: cuts,
+            seconds,
+            target: longest.ceil() as u64,
+            // Picture and sound come together, in one row of pieces
+            sound: false,
+            run: 0,
+            from,
+            busy: false,
+            begun: Instant::now(),
+            at: from,
+            until: from,
+            seen: Instant::now(),
+            wrong: None,
+        },
+    )?;
+    log(format!(
+        "converting the sound of {} while it is watched",
+        i.name
+    ));
+    Ok(url)
+}
+/// Puts this viewer's film in the one place there is, unless somebody else has it, and says where
+/// the player finds it
+fn take_place(app: &Arc<App>, new: Live) -> Result<String, No> {
+    let (ticket, film) = (new.ticket.clone(), new.film.clone());
+    let mut place = app.watching.lock().unwrap();
+    if place
+        .as_ref()
+        .is_some_and(|l| taken(app, l, &new.token, &new.device))
+    {
+        return Err(No::Busy);
+    }
+    let old = place.replace(new);
+    drop(place);
+    if let Some(o) = old {
+        o.over()
+    }
     // Frees the place when the viewer is gone without a word, and at once when their sign-in
     // ends: signed out, signed in again on the same device, or signed out by an administrator
-    let (a, t) = (app.clone(), ticket.to_string());
+    let (a, t) = (app.clone(), ticket.clone());
     let mut ended = app.store.ended.subscribe();
     tokio::spawn(async move {
         loop {
@@ -410,7 +611,7 @@ pub fn open(
     // Apps read the number of the session from here, and give the place back with it
     Ok(format!(
         "/Videos/{}/live/{ticket}/main.m3u8?PlaySessionId={ticket}",
-        dashed(&i.id)
+        dashed(&film)
     ))
 }
 fn clear(d: PathBuf) {
@@ -464,6 +665,7 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
             let Some(l) = place.as_mut().filter(|l| l.ticket == ticket) else {
                 return Answer::Missing;
             };
+            l.look_for_failure();
             if l.wrong.is_some() {
                 return Answer::Broken;
             }
@@ -473,7 +675,11 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                 "main.m3u8" => {
                     let from = l.from;
                     l.want('v', from);
-                    return Answer::List(l.main());
+                    return Answer::List(match l.maker {
+                        Maker::Phone => l.main(),
+                        // Picture and sound in one: the list of pieces is all there is
+                        Maker::Ffmpeg { .. } => l.list('v'),
+                    });
                 }
                 "v.m3u8" => return Answer::List(l.list('v')),
                 "a.m3u8" if l.sound => return Answer::List(l.list('a')),
@@ -482,7 +688,7 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                     if p.is_file() {
                         return Answer::File(p);
                     }
-                    if !l.busy {
+                    if l.idle() {
                         let at = l.at;
                         l.want('v', at)
                     }
@@ -495,11 +701,12 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                     };
                     // Asked once. Later only if the run has ended, so that an old request never
                     // pulls the converter back.
-                    if first || !l.busy {
+                    if first || l.idle() {
                         l.want(k, n)
                     }
                     if l.has(k, n) {
-                        if n % 20 == 0 && k == 'v' {
+                        // FFmpeg's runs make room by themselves, by size
+                        if n % 20 == 0 && k == 'v' && matches!(l.maker, Maker::Phone) {
                             l.trim()
                         }
                         return Answer::File(l.dir.join(name));
@@ -518,7 +725,7 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
 /// What the phone should be doing now, or null when nobody is watching
 pub fn work(app: &App) -> Value {
     let place = app.watching.lock().unwrap();
-    let Some(l) = place.as_ref() else {
+    let Some(l) = place.as_ref().filter(|l| matches!(l.maker, Maker::Phone)) else {
         return Value::Null;
     };
     let mut j = l.job.clone();
@@ -535,7 +742,10 @@ pub fn work(app: &App) -> Value {
 /// A run is over: finished, resting, or failed
 pub fn ended(app: &App, run: u64, b: &Value) {
     let mut place = app.watching.lock().unwrap();
-    let Some(l) = place.as_mut().filter(|l| l.run == run) else {
+    let Some(l) = place
+        .as_mut()
+        .filter(|l| l.run == run && matches!(l.maker, Maker::Phone))
+    else {
         return;
     };
     l.busy = false;

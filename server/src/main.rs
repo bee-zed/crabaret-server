@@ -21,7 +21,6 @@ mod guard;
 mod headers;
 mod http;
 mod joining;
-#[allow(dead_code)] // nothing cuts films into pieces yet
 mod keyframes;
 mod length;
 mod library;
@@ -38,7 +37,6 @@ mod prepare;
 mod probe;
 mod query;
 mod rows;
-#[allow(dead_code)] // nothing starts a run yet
 mod running;
 mod seasons;
 mod settings;
@@ -597,6 +595,8 @@ async fn run(app: Arc<App>, parent: bool) {
         _ = app.stop.notified() => log("asked to stop"),
         _ = tokio::signal::ctrl_c() => log("asked to stop"),
     }
+    // FFmpeg, if it is at work, ends with the server
+    live::close(&app, |_| true);
     app.store.reading.stop();
     app.flush();
 }

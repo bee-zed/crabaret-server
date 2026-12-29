@@ -16,7 +16,6 @@ pub const SHIFT: f64 = 10.0;
 
 /// The kinds of file that can be converted
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[allow(dead_code)] // nothing converts an MP4 film yet
 pub enum Container {
     Matroska,
     Mp4,
