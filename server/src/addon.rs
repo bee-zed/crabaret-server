@@ -1,7 +1,7 @@
 //! The "Converter (FFmpeg)" add-on: finding an FFmpeg on this computer and making sure that it can
 //! do the job. FFmpeg is not part of this program, and no film is handed to one that has not passed
 //! these checks.
-use crate::{ffmpeg, install, platform, probe, util::*, App};
+use crate::{ffmpeg, install, live, platform, probe, util::*, App};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -9,7 +9,10 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{mpsc, Arc, Mutex, MutexGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        mpsc, Arc, Mutex, MutexGuard,
+    },
     time::{Duration, Instant},
 };
 
@@ -95,16 +98,26 @@ impl Found {
 
 /// Why there is no converter in the phone app
 pub const PHONE: &str = "The phone app already converts with the phone's own video chip.";
+pub const NO_BUILD: &str = "A download is not available for this system yet.";
+/// Without anything for this long, a download is given up
+const STALL: Duration = Duration::from_secs(60);
 
 /// Work on the converter. There is one piece of it at a time.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Job {
+    Downloading,
     Testing,
     Removing,
 }
 
 /// The work is its holder's until this is gone, also when that ends in a panic
 pub struct Claim(Arc<Mutex<Option<Job>>>);
+impl Claim {
+    /// The work has come to another part of it
+    fn now(&self, job: Job) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(job);
+    }
+}
 impl Drop for Claim {
     fn drop(&mut self) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -112,7 +125,6 @@ impl Drop for Claim {
 }
 
 /// The server's converter: what was found, and what is being done about it
-#[derive(Default)]
 pub struct Converter {
     /// The server's folder for add-ons, `<data>/addons`
     addons: PathBuf,
@@ -122,14 +134,40 @@ pub struct Converter {
     passed_over: Mutex<String>,
     /// What this server may add on this computer, if there is such a thing
     build: Option<install::Build>,
+    /// Why the last installation did not happen
+    failed: Mutex<Option<String>>,
+    /// Bytes of the download that have arrived
+    done: AtomicU64,
+    /// Tests download from this computer. Never otherwise.
+    local: bool,
+    stall: Duration,
 }
 impl Converter {
     pub fn new(data: &Path) -> Converter {
         Converter {
             addons: data.join("addons"),
+            state: Default::default(),
+            job: Default::default(),
+            passed_over: Default::default(),
             build: install::ours(),
-            ..Default::default()
+            failed: Default::default(),
+            done: Default::default(),
+            local: false,
+            stall: STALL,
         }
+    }
+    /// One with a build of a test's own making, downloaded from this computer
+    #[cfg(test)]
+    pub fn for_test(data: &Path, build: install::Build, stall: Duration) -> Converter {
+        Converter {
+            build: Some(build),
+            local: true,
+            stall,
+            ..Converter::new(data)
+        }
+    }
+    pub fn can_install(&self) -> bool {
+        self.build.is_some()
     }
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -149,6 +187,7 @@ impl Converter {
             return Err("The converter is busy. Try again in a moment.".into());
         }
         *held = Some(job);
+        self.done.store(0, Ordering::Relaxed);
         Ok(Claim(self.job.clone()))
     }
     fn job(&self) -> Option<Job> {
@@ -158,34 +197,83 @@ impl Converter {
     pub fn status(&self, phone: bool) -> Value {
         let job = self.job();
         let found = self.found().filter(|_| !phone);
+        let build = self.build.filter(|_| !phone);
         let passed_over = self.passed_over.lock().unwrap().clone();
-        let why_not = match &*self.state() {
-            State::Failed(why) => Some(why.clone()),
-            _ => None,
-        };
-        let (state, why) = if phone {
-            ("unavailable", Some(PHONE.to_string()))
-        } else if job.is_some() {
-            ("testing", None)
-        } else {
-            match &*self.state() {
-                State::Ready(_) => ("ready", Some(passed_over).filter(|w| !w.is_empty())),
-                State::Looking => ("testing", None),
-                State::Unavailable => ("unavailable", Some(PHONE.to_string())),
-                State::Absent => ("absent", None),
-                State::Failed(_) => ("failed", why_not),
+        let failed = self.failed.lock().unwrap().clone();
+        let (state, why) = match (&*self.state(), job) {
+            _ if phone => ("unavailable", Some(PHONE.to_string())),
+            (_, Some(Job::Downloading)) => ("downloading", None),
+            (_, Some(_)) | (State::Looking, _) => ("testing", None),
+            (State::Unavailable, _) => ("unavailable", Some(PHONE.to_string())),
+            (State::Ready(_), _) => {
+                let why: Vec<_> = failed
+                    .into_iter()
+                    .chain(Some(passed_over).filter(|w| !w.is_empty()))
+                    .collect();
+                ("ready", Some(why.join("; ")).filter(|w| !w.is_empty()))
             }
+            (State::Absent, _) if failed.is_none() => ("absent", None),
+            (State::Absent, _) => ("failed", failed),
+            (State::Failed(why), _) => ("failed", failed.or_else(|| Some(why.clone()))),
         };
         json!({
             "State": state,
             "Source": found.as_ref().map(|f| f.source.name()),
             "Version": found.as_ref().map(|f| &f.version),
-            "DownloadBytes": null,
-            "InstalledBytes": null,
-            "Done": 0,
-            "CanInstall": false,
+            "DownloadBytes": build.map(|b| b.packed),
+            "InstalledBytes": build.map(|b| b.unpacked),
+            "Done": match job {
+                Some(Job::Downloading) => self.done.load(Ordering::Relaxed),
+                _ => 0,
+            },
+            "CanInstall": build.is_some(),
             "Why": why,
         })
+    }
+    /// Downloads this computer's build, tries it, and only then puts it where it is run from. It
+    /// takes long: not for a thread that answers requests. What goes wrong is kept for `status`.
+    /// `close` as for `remove`.
+    pub fn install(
+        &self,
+        claim: &Claim,
+        configured: &str,
+        path: Option<&OsStr>,
+        close: impl FnOnce(&Path),
+    ) {
+        *self.failed.lock().unwrap() = None;
+        let installed = self.try_install(claim, configured, path, close);
+        if let Err(why) = &installed {
+            log(format!("the converter was not installed: {why}"));
+        }
+        *self.failed.lock().unwrap() = installed.err();
+    }
+    fn try_install(
+        &self,
+        claim: &Claim,
+        configured: &str,
+        path: Option<&OsStr>,
+        close: impl FnOnce(&Path),
+    ) -> Result<(), String> {
+        let build = self.build.ok_or(NO_BUILD)?;
+        let folder = self.folder();
+        let from = install::From {
+            build: &build,
+            local: self.local,
+            stall: self.stall,
+        };
+        let program = install::fetch(&from, &folder, &self.done)?;
+        claim.now(Job::Testing);
+        check(&program.0, Source::Added, &self.addons, LIMIT)
+            .map_err(|why| format!("The downloaded FFmpeg does not work here: {why}."))?;
+        // An added one that is there already goes: nobody new starts with it, and Windows cannot
+        // replace a program that runs
+        if self.found().is_some_and(|f| f.source == Source::Added) {
+            *self.state() = State::Looking;
+        }
+        close(&folder);
+        let kept = install::keep(&folder, &build, &program.0);
+        self.detect(configured, path);
+        kept.map_err(|e| format!("It cannot be put in its place: {e}."))
     }
     /// Removes what this server added, and looks what is left. `close` stops those who watch with
     /// an FFmpeg from the folder it is given.
@@ -204,12 +292,17 @@ impl Converter {
             });
         }
         // Nobody new starts with what is about to go
+        *self.failed.lock().unwrap() = None;
         *self.state() = State::Looking;
         let folder = self.folder();
         close(&folder);
         let removed = std::fs::remove_dir_all(&folder);
         self.detect(configured, path);
         removed.map_err(|e| format!("The added converter cannot be removed: {e}"))
+    }
+    #[cfg(test)]
+    pub fn detect_for_test(&self, path: Option<&OsStr>) {
+        self.detect("", path)
     }
     /// Looks for an FFmpeg and writes down what it found. It runs other programs and waits for
     /// them: not for a thread that answers requests.
@@ -232,6 +325,8 @@ pub fn look_for_one(app: &App, _claim: Claim) {
     } else {
         let configured = app.config().ffmpeg_path.clone();
         let path = std::env::var_os("PATH");
+        install::tidy(&app.converter.folder());
+        *app.converter.failed.lock().unwrap() = None;
         app.converter.detect(&configured, path.as_deref());
     }
     // What could not be converted before may be now
@@ -253,6 +348,16 @@ pub fn look_for_one(app: &App, _claim: Claim) {
         State::Failed(why) => log(format!("the converter cannot be used: {why}")),
         _ => {}
     }
+}
+
+/// Adds this computer's build, for an administrator who asked
+pub fn add_one(app: &App, claim: Claim) {
+    let configured = app.config().ffmpeg_path.clone();
+    let path = std::env::var_os("PATH");
+    let close = |folder: &Path| live::close_using(app, folder);
+    app.converter
+        .install(&claim, &configured, path.as_deref(), close);
+    app.unfit.lock().unwrap().clear();
 }
 
 /// An FFmpeg to try, or what is said of one that is not to be run
@@ -445,12 +550,23 @@ fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
 
 /// Runs the program to its end and gives what it wrote, unless it takes too long or fails
 fn run(program: &Path, args: &[OsString], limit: Duration) -> Result<Vec<u8>, String> {
-    let mut child = ffmpeg::command(program)
+    let mut command = ffmpeg::command(program);
+    command
         .args(args)
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("it cannot be started: {e}"))?;
+        .stderr(Stdio::piped());
+    // A file that was written a moment ago can be "busy" while another program is being started
+    let mut tries = 0;
+    let mut child = loop {
+        match command.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 50 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            spawned => break spawned,
+        }
+    }
+    .map_err(|e| format!("it cannot be started: {e}"))?;
     platform::lower_priority(&child);
     let out = drain(child.stdout.take().expect("asked for above"));
     let errors = drain(child.stderr.take().expect("asked for above"));

@@ -216,6 +216,10 @@ mod system {
             fs::set_permissions(p, fs::Permissions::from_mode(0o600)).ok();
         }
     }
+    /// Lets this user, and nobody else, run a program
+    pub fn make_runnable(p: &Path) -> io::Result<()> {
+        fs::set_permissions(p, fs::Permissions::from_mode(0o700))
+    }
     /// Puts a finished file in the place of an older one
     pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
@@ -378,6 +382,10 @@ mod system {
         fs::OpenOptions::new().write(true).create_new(true).open(p)
     }
     pub fn make_private(_: &Path) {}
+    /// Its name says that it is a program
+    pub fn make_runnable(_: &Path) -> io::Result<()> {
+        Ok(())
+    }
     /// Lets a helper program give way to everything else
     pub fn lower_priority(child: &std::process::Child) {
         use std::os::windows::io::AsRawHandle;

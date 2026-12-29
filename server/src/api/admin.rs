@@ -82,6 +82,18 @@ pub(super) fn test_converter(r: &Signed) -> Out {
     Ok(ok(converter_status(r.c.app)))
 }
 
+/// Downloads an FFmpeg for this computer. The answer does not wait for that.
+pub(super) fn install_converter(r: &Signed) -> Out {
+    r.admin()?;
+    let a = r.c.app.clone();
+    let claim = claim_converter(&a, addon::Job::Downloading)?;
+    if !a.converter.can_install() {
+        return no(refused(addon::NO_BUILD));
+    }
+    std::thread::spawn(move || addon::add_one(&a, claim));
+    Ok(ok(converter_status(r.c.app)))
+}
+
 /// Removes the added FFmpeg. One that was on the computer already stays.
 pub(super) async fn remove_converter(r: &Signed<'_>) -> Out {
     r.admin()?;

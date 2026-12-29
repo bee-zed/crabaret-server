@@ -1,17 +1,23 @@
 //! The FFmpeg that this server adds for itself, when an administrator asks for it: what it has to
 //! be is compiled into the server, and nothing else is run.
-use crate::util::hex;
+use crate::{platform, update, util::*};
 use ring::digest;
 use std::{
     fs,
-    io::Read,
+    io::{Read, Write},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
+
+/// Left free beside the download and what comes out of it
+const SPARE: u64 = 50 << 20;
+/// However slowly it comes, the download is given up after this
+const LONGEST: Duration = Duration::from_secs(30 * 60);
 
 /// The build for one kind of computer: where it is and what it has to be. It is published as one
 /// gzip file that holds the program alone.
 #[derive(Clone, Copy, Debug)]
-#[allow(dead_code)] // the address and the gzip file's size and hash: until the download uses them
 pub struct Build {
     /// As `std::env::consts` names them: "linux" or "windows", "x86_64" or "aarch64"
     pub os: &'static str,
@@ -73,6 +79,161 @@ pub fn added(folder: &Path, build: Option<&Build>) -> Option<Result<PathBuf, Str
     })
 }
 
+/// A file that is still being made. It is deleted unless it was given its real name first.
+pub struct Part(pub PathBuf);
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Deletes what an earlier run of the server left unfinished. Only for whoever holds the
+/// converter's work.
+pub fn tidy(folder: &Path) {
+    for file in fs::read_dir(folder).into_iter().flatten().flatten() {
+        if file.file_name().to_string_lossy().contains(".part") {
+            let _ = fs::remove_file(file.path());
+        }
+    }
+}
+
+/// Where a build is downloaded from, and how
+pub struct From<'a> {
+    pub build: &'a Build,
+    /// Tests download from this computer. Never true otherwise.
+    pub local: bool,
+    /// Without anything for this long, the download is given up
+    pub stall: Duration,
+}
+
+/// Downloads the build and unpacks it, in the add-on's folder. What it gives back has the pinned
+/// size and SHA-256, and only its owner may run it. `done`: counts the bytes that have arrived.
+pub fn fetch(from: &From, folder: &Path, done: &AtomicU64) -> Result<Part, String> {
+    let build = from.build;
+    let written = |e: std::io::Error| format!("It cannot be written here: {e}.");
+    fs::create_dir_all(folder).map_err(written)?;
+    let needed = build
+        .packed
+        .saturating_add(build.unpacked)
+        .saturating_add(SPARE);
+    if platform::space(folder).map_or(0, |space| space.0) < needed {
+        return Err("The server has too little free space for it.".into());
+    }
+    let packed = Part(folder.join(format!("download-{}.part", random_hex(4))));
+    download(from, &packed.0, done)?;
+    // The same ending as the real name, which Windows wants to run it
+    let name = format!("new-{}.part{}", random_hex(4), std::env::consts::EXE_SUFFIX);
+    let program = Part(folder.join(name));
+    unpack(build, &packed.0, &program.0)?;
+    platform::make_runnable(&program.0).map_err(written)?;
+    Ok(program)
+}
+
+fn download(from: &From, to: &Path, done: &AtomicU64) -> Result<(), String> {
+    const BROKE: &str = "The download broke off.";
+    let build = from.build;
+    let http = update::agent();
+    let answer = update::follow(build.url.into(), from.local, |url| {
+        http.get(url)
+            // The bytes as they are kept there: their size and hash are what is pinned
+            .header("accept-encoding", "identity")
+            .config()
+            .timeout_resolve(Some(Duration::from_secs(20)))
+            .timeout_connect(Some(Duration::from_secs(20)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(from.stall))
+            .timeout_recv_body(Some(LONGEST))
+            .build()
+            .call()
+            .map_err(|_| update::Problem::Offline)
+    });
+    let mut answer = answer.map_err(|problem| match problem {
+        update::Problem::Offline => "The download could not be reached.",
+        update::Problem::Nothing => "The download was not found.",
+        update::Problem::Refused => "The download was refused. Try again later.",
+        update::Problem::Strange => "The download led to an address that is not allowed.",
+    })?;
+    let mut body = answer.body_mut().as_reader();
+    copy(&mut body, to, build.packed, build.packed_sha256, |n| {
+        done.store(n, Ordering::Relaxed)
+    })
+    .map_err(|wrong| match wrong {
+        Wrong::Reading => BROKE.into(),
+        Wrong::Short => BROKE.into(),
+        Wrong::Long => "The download is larger than it should be.".into(),
+        Wrong::Other => "The download is not what it should be.".into(),
+        Wrong::Writing(e) => format!("It cannot be written here: {e}."),
+    })
+}
+
+fn unpack(build: &Build, from: &Path, to: &Path) -> Result<(), String> {
+    let file = fs::File::open(from).map_err(|e| format!("It cannot be read again: {e}."))?;
+    let mut program = flate2::read::GzDecoder::new(file);
+    copy(&mut program, to, build.unpacked, build.sha256, |_| {}).map_err(|wrong| match wrong {
+        Wrong::Writing(e) => format!("It cannot be written here: {e}."),
+        _ => "The downloaded file does not unpack into what it should.".into(),
+    })
+}
+
+/// Why what was read is not the file that was to come
+enum Wrong {
+    Reading,
+    Short,
+    Long,
+    /// The right size and another content
+    Other,
+    Writing(std::io::Error),
+}
+
+/// Writes what is read into a new file, never more than `size` bytes, and checks it
+fn copy(
+    from: &mut impl Read,
+    to: &Path,
+    size: u64,
+    sha256: &str,
+    mut arrived: impl FnMut(u64),
+) -> Result<(), Wrong> {
+    let mut file = platform::create_private(to).map_err(Wrong::Writing)?;
+    let mut hash = digest::Context::new(&digest::SHA256);
+    let mut buffer = vec![0; 64 << 10];
+    let mut total = 0;
+    loop {
+        let n = match from.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(Wrong::Reading),
+        };
+        total += n as u64;
+        if total > size {
+            return Err(Wrong::Long);
+        }
+        hash.update(&buffer[..n]);
+        file.write_all(&buffer[..n]).map_err(Wrong::Writing)?;
+        arrived(total);
+    }
+    if total < size {
+        Err(Wrong::Short)
+    } else if !hex(hash.finish().as_ref()).eq_ignore_ascii_case(sha256) {
+        Err(Wrong::Other)
+    } else {
+        Ok(())
+    }
+}
+
+/// Gives the program that was checked its real name, and deletes the other versions
+pub fn keep(folder: &Path, build: &Build, program: &Path) -> std::io::Result<()> {
+    let to = place(folder, build);
+    fs::create_dir_all(folder.join(build.version))?;
+    platform::replace(program, &to)?;
+    for other in fs::read_dir(folder)?.flatten() {
+        if other.path().is_dir() && other.file_name() != build.version {
+            let _ = fs::remove_dir_all(other.path());
+        }
+    }
+    Ok(())
+}
+
 /// Whether the file has this size and this SHA-256
 fn is(file: &Path, size: u64, sha256: &str) -> bool {
     let read = || -> std::io::Result<bool> {
@@ -97,10 +258,330 @@ fn is(file: &Path, size: u64, sha256: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::util::random_hex;
+    use crate::addon::{Converter, Job};
+    use serde_json::Value;
+    use std::{
+        ffi::OsString,
+        net::{TcpListener, TcpStream},
+        sync::{Arc, Mutex},
+        time::Instant,
+    };
 
     /// SHA-256 of "abc"
     const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    fn sha256(bytes: &[u8]) -> String {
+        hex(digest::digest(&digest::SHA256, bytes).as_ref())
+    }
+    fn leak(text: String) -> &'static str {
+        Box::leak(text.into_boxed_str())
+    }
+    fn gzip(bytes: &[u8]) -> Vec<u8> {
+        let mut out = flate2::write::GzEncoder::new(vec![], flate2::Compression::fast());
+        out.write_all(bytes).unwrap();
+        out.finish().unwrap()
+    }
+
+    /// A web server on this computer. It notes what is asked, and `answer` writes what comes back.
+    struct Site {
+        port: u16,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+    fn site(answer: impl Fn(&str, &mut TcpStream) + Send + 'static) -> Site {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked: Arc<Mutex<Vec<String>>> = Default::default();
+        let notes = asked.clone();
+        std::thread::spawn(move || {
+            for mut one in listener.incoming().flatten() {
+                let (mut request, mut byte) = (vec![], [0]);
+                while !request.ends_with(b"\r\n\r\n") && matches!(one.read(&mut byte), Ok(1)) {
+                    request.push(byte[0]);
+                }
+                let request = String::from_utf8_lossy(&request);
+                let path = request.split(' ').nth(1).unwrap_or("").to_string();
+                notes.lock().unwrap().push(path.clone());
+                answer(&path, &mut one);
+            }
+        });
+        Site { port, asked }
+    }
+    /// Sends `body`, saying that it is `length` bytes long
+    fn send(one: &mut TcpStream, length: usize, body: &[u8]) {
+        let _ = write!(
+            one,
+            "HTTP/1.1 200 OK\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n"
+        );
+        let _ = one.write_all(body);
+    }
+    fn sent_on(one: &mut TcpStream, to: &str) {
+        let _ = write!(
+            one,
+            "HTTP/1.1 302 Found\r\nlocation: {to}\r\ncontent-length: 0\r\nconnection: \
+             close\r\n\r\n"
+        );
+    }
+
+    /// This computer's FFmpeg as the thing to download, and a data folder of its own
+    struct Case {
+        data: PathBuf,
+        program: Vec<u8>,
+        packed: Arc<Vec<u8>>,
+    }
+    impl Drop for Case {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.data);
+        }
+    }
+    impl Case {
+        fn new() -> Option<Case> {
+            let path = std::env::var_os("PATH")?;
+            let ffmpeg = std::env::split_paths(&path)
+                .map(|folder| folder.join("ffmpeg"))
+                .find(|p| p.is_file());
+            let Some(ffmpeg) = ffmpeg.filter(|_| cfg!(unix)) else {
+                eprintln!("note: skipped, there is no ffmpeg here");
+                return None;
+            };
+            Some(Case::of(fs::read(ffmpeg).unwrap()))
+        }
+        fn of(program: Vec<u8>) -> Case {
+            Case {
+                data: std::env::temp_dir().join(format!("fetch-{}", random_hex(6))),
+                packed: Arc::new(gzip(&program)),
+                program,
+            }
+        }
+        fn build(&self, url: String) -> Build {
+            Build {
+                os: std::env::consts::OS,
+                arch: std::env::consts::ARCH,
+                version: "8.1-1",
+                url: leak(url),
+                packed: self.packed.len() as u64,
+                packed_sha256: leak(sha256(&self.packed)),
+                unpacked: self.program.len() as u64,
+                sha256: leak(sha256(&self.program)),
+            }
+        }
+        /// A site that gives the file as it should
+        fn honest(&self) -> Site {
+            let packed = self.packed.clone();
+            site(move |_, one| send(one, packed.len(), &packed))
+        }
+        fn url(site: &Site) -> String {
+            format!("http://127.0.0.1:{}/ffmpeg.gz", site.port)
+        }
+        fn converter(&self, build: Build) -> Converter {
+            let converter = Converter::for_test(&self.data, build, Duration::from_secs(2));
+            // As at the start, without any FFmpeg on the computer
+            converter.detect_for_test(None);
+            converter
+        }
+        /// Every file that is left in the add-on's folder
+        fn files(&self) -> Vec<OsString> {
+            fn walk(folder: &Path, all: &mut Vec<OsString>) {
+                for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                    if entry.path().is_dir() {
+                        walk(&entry.path(), all)
+                    } else {
+                        all.push(entry.file_name())
+                    }
+                }
+            }
+            let mut all = vec![];
+            walk(&self.data, &mut all);
+            all
+        }
+    }
+
+    fn install(converter: &Converter) -> Value {
+        let claim = converter.claim(Job::Downloading).unwrap();
+        converter.install(&claim, "", None, |_| {});
+        drop(claim);
+        converter.status(false)
+    }
+
+    /// The installation fails with these words, and leaves nothing behind
+    fn refused(case: &Case, build: Build, why: &str) {
+        let converter = case.converter(build);
+        let told = install(&converter);
+        assert_eq!(told["State"], "failed", "{told}");
+        assert!(told["Why"].as_str().unwrap().contains(why), "{why}: {told}");
+        assert!(converter.found().is_none());
+        assert_eq!(case.files(), Vec::<OsString>::new(), "{why}");
+    }
+
+    #[test]
+    fn a_good_download_is_installed() {
+        let Some(case) = Case::new() else { return };
+        let site = case.honest();
+        let converter = case.converter(case.build(Case::url(&site)));
+        let told = converter.status(false);
+        eprintln!("absent: {told}");
+        assert_eq!(told["State"], "absent");
+        assert_eq!(told["CanInstall"], true);
+        // An older version that goes
+        let old = converter.folder().join("7.0");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("ffmpeg"), "old").unwrap();
+        let told = install(&converter);
+        eprintln!("ready: {told}");
+        assert_eq!(told["State"], "ready", "{told}");
+        assert_eq!(told["Source"], "added");
+        assert_eq!(told["Why"], Value::Null);
+        let program = converter.found().unwrap().program.clone();
+        assert_eq!(program, converter.folder().join("8.1-1").join("ffmpeg"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&program).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700);
+        }
+        assert_eq!(case.files(), ["ffmpeg"].map(OsString::from));
+        assert!(!old.exists());
+
+        // The next start of the server, and one after somebody changed the file
+        converter.detect_for_test(None);
+        assert_eq!(converter.status(false)["State"], "ready");
+        let mut changed = case.program.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        fs::write(&program, changed).unwrap();
+        let after = case.converter(case.build(Case::url(&site)));
+        let told = after.status(false);
+        eprintln!("changed: {told}");
+        assert_eq!(told["State"], "failed");
+        assert!(told["Why"].as_str().unwrap().contains("has been changed"));
+        assert!(after.found().is_none());
+    }
+
+    #[test]
+    fn what_is_not_the_pinned_file_is_not_taken() {
+        let case = Case::of(b"abc".repeat(1000));
+        let site = case.honest();
+        let good = case.build(Case::url(&site));
+        let wrong = Build {
+            packed_sha256: ABC,
+            ..good
+        };
+        refused(&case, wrong, "not what it should be");
+        let wrong = Build {
+            sha256: ABC,
+            ..good
+        };
+        refused(&case, wrong, "does not unpack");
+        for unpacked in [good.unpacked - 1, good.unpacked + 1] {
+            refused(&case, Build { unpacked, ..good }, "does not unpack");
+        }
+        // Longer than pinned
+        let packed = good.packed - 1;
+        refused(&case, Build { packed, ..good }, "larger than it should be");
+        // Whole, and shorter than pinned
+        let packed = good.packed + 1;
+        refused(&case, Build { packed, ..good }, "broke off");
+        // Not a program that can do the job: it passes the download and fails its test
+        refused(&case, good, "does not work here");
+    }
+
+    #[test]
+    fn a_download_that_breaks_off_or_stands_still() {
+        let case = Case::of(b"abc".repeat(1000));
+        let body = case.packed.clone();
+        let broken = site(move |_, one| send(one, body.len(), &body[..body.len() / 2]));
+        refused(&case, case.build(Case::url(&broken)), "broke off");
+        let body = case.packed.clone();
+        let stuck = site(move |_, one| {
+            send(one, body.len(), &body[..body.len() / 2]);
+            std::thread::sleep(Duration::from_secs(20));
+        });
+        let began = Instant::now();
+        refused(&case, case.build(Case::url(&stuck)), "broke off");
+        assert!(began.elapsed() < Duration::from_secs(10));
+        refused(&case, case.build("http://127.0.0.1:9/x".into()), "reached");
+        let gone = site(|_, one| {
+            let _ = write!(one, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n");
+        });
+        refused(&case, case.build(Case::url(&gone)), "not found");
+    }
+
+    #[test]
+    fn where_it_may_be_sent_on_to() {
+        let case = Case::of(b"abc".repeat(1000));
+        // This computer by another name is not allowed, and is not asked
+        let other = case.honest();
+        let to = format!("http://localhost:{}/ffmpeg.gz", other.port);
+        let first = site(move |_, one| sent_on(one, &to));
+        refused(&case, case.build(Case::url(&first)), "not allowed");
+        assert!(other.asked.lock().unwrap().is_empty());
+        let elsewhere = site(|_, one| sent_on(one, "https://example.invalid/ffmpeg.gz"));
+        refused(&case, case.build(Case::url(&elsewhere)), "not allowed");
+        // Five requests at most: four times sent on is followed, five times is not
+        for (times, why) in [(4, "does not work here"), (5, "not allowed")] {
+            let packed = case.packed.clone();
+            let port = Arc::new(Mutex::new(0));
+            let own = port.clone();
+            let chain = site(move |path, one| {
+                let n: usize = path[1..].parse().unwrap_or(0);
+                if n < times {
+                    sent_on(
+                        one,
+                        &format!("http://127.0.0.1:{}/{}", own.lock().unwrap(), n + 1),
+                    )
+                } else {
+                    send(one, packed.len(), &packed)
+                }
+            });
+            *port.lock().unwrap() = chain.port;
+            let url = format!("http://127.0.0.1:{}/0", chain.port);
+            refused(&case, case.build(url), why);
+            assert_eq!(chain.asked.lock().unwrap().len(), 5);
+        }
+    }
+
+    #[test]
+    fn too_little_space_is_said_before_anything_is_asked() {
+        let case = Case::of(b"abc".into());
+        let site = case.honest();
+        let build = Build {
+            unpacked: u64::MAX,
+            ..case.build(Case::url(&site))
+        };
+        refused(&case, build, "too little free space");
+        assert!(site.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn one_installation_at_a_time_and_how_far_it_is() {
+        let case = Case::of(b"abc".repeat(1000));
+        let body = case.packed.clone();
+        let half = body.len() / 2;
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let slow = site(move |_, one| {
+            send(one, body.len(), &body[..half]);
+            let _ = wait.recv();
+            let _ = one.write_all(&body[half..]);
+        });
+        let converter = Arc::new(case.converter(case.build(Case::url(&slow))));
+        let claim = converter.claim(Job::Downloading).unwrap();
+        let other = converter.clone();
+        let running = std::thread::spawn(move || other.install(&claim, "", None, |_| {}));
+        let began = Instant::now();
+        let told = loop {
+            let told = converter.status(false);
+            if told["Done"].as_u64() == Some(half as u64) {
+                break told;
+            }
+            assert!(began.elapsed() < Duration::from_secs(10), "{told}");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        eprintln!("downloading: {told}");
+        assert_eq!(told["State"], "downloading");
+        assert!(converter.claim(Job::Downloading).is_err());
+        assert!(converter.claim(Job::Removing).is_err());
+        go.send(()).unwrap();
+        running.join().unwrap();
+        assert!(converter.claim(Job::Testing).is_ok());
+    }
 
     #[test]
     fn only_what_was_installed_is_taken() {
