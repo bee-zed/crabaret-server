@@ -34,8 +34,40 @@ pub struct Build {
     pub sha256: &'static str,
 }
 
-/// There is no build to be had yet, so nothing can be installed
-pub static BUILDS: &[Build] = &[];
+/// The builds that are published, from `server-table.txt` of their release (how they are made: `scripts/ffmpeg` in the
+/// main repository). A computer that is not listed here cannot install one
+pub static BUILDS: &[Build] = &[
+    Build {
+        os: "linux",
+        arch: "x86_64",
+        version: "8.1.4-1",
+        url: "https://github.com/bee-zed/crabaret/releases/download/ffmpeg-8.1.4-1/crabaret-ffmpeg-8.1.4-1-linux-x86_64.gz",
+        packed: 1993845,
+        packed_sha256: "6c7af0eb382ff987d2a0880af3349ee442e4b03d65fa8246f189d0923ac6a05c",
+        unpacked: 4528920,
+        sha256: "f9d7307734c0e8c6819b5f7098f99b8ae4c421be5a65ad1b66c26aa597de5738",
+    },
+    Build {
+        os: "linux",
+        arch: "aarch64",
+        version: "8.1.4-1",
+        url: "https://github.com/bee-zed/crabaret/releases/download/ffmpeg-8.1.4-1/crabaret-ffmpeg-8.1.4-1-linux-aarch64.gz",
+        packed: 1926190,
+        packed_sha256: "a53a95cb36cbef1c89ef734be5640fc6e3bb62720a76a62a3379fbf7766b3dbf",
+        unpacked: 3934944,
+        sha256: "431950310d26b1e874688980cd89d384ac5d745eb15f55dab941fb9ecdfc1072",
+    },
+    Build {
+        os: "windows",
+        arch: "x86_64",
+        version: "8.1.4-1",
+        url: "https://github.com/bee-zed/crabaret/releases/download/ffmpeg-8.1.4-1/crabaret-ffmpeg-8.1.4-1-windows-x86_64.gz",
+        packed: 1749778,
+        packed_sha256: "2cd56c08bcb169904355225b48810a12f13c4cdc5db908841c53c4ce309f5cee",
+        unpacked: 4132864,
+        sha256: "cd2502a52c431a9f27da12d28fe2f7ab69ca39411d8b77fd34078e3426c5adf4",
+    },
+];
 
 /// The build for this computer
 pub fn ours() -> Option<Build> {
