@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
         Arc,
@@ -671,6 +671,13 @@ pub fn close(app: &App, which: impl Fn(&Live) -> bool) {
             l.over()
         }
     }
+}
+/// Stops whoever is watching with an FFmpeg from this folder, which is about to change
+pub fn close_using(app: &App, folder: &Path) {
+    close(
+        app,
+        |l| matches!(&l.maker, Maker::Ffmpeg { film, .. } if film.program.starts_with(folder)),
+    )
 }
 /// The viewer's app has stopped playing
 pub fn stopped(app: &App, token: &str, film: &str) {

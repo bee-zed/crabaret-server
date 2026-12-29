@@ -6,11 +6,11 @@ use crate::http::{done, empty, missing, ok, reply};
 use crate::library::Kind;
 use crate::prepare;
 use crate::util::norm_id;
-use crate::{addon, App};
+use crate::{addon, live, App};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
-use std::time::Duration;
+use std::{path::Path, time::Duration};
 use tokio::sync::Semaphore;
 
 // Handlers: each answers one line of the route table in api.rs
@@ -80,6 +80,24 @@ pub(super) fn test_converter(r: &Signed) -> Out {
     let claim = claim_converter(&a, addon::Job::Testing)?;
     std::thread::spawn(move || addon::look_for_one(&a, claim));
     Ok(ok(converter_status(r.c.app)))
+}
+
+/// Removes the added FFmpeg. One that was on the computer already stays.
+pub(super) async fn remove_converter(r: &Signed<'_>) -> Out {
+    r.admin()?;
+    let a = r.c.app.clone();
+    let claim = claim_converter(&a, addon::Job::Removing)?;
+    // It waits for FFmpeg to end, for the disk, and for the look at what is left
+    let removed = tokio::task::spawn_blocking(move || {
+        let configured = a.config().ffmpeg_path.clone();
+        let path = std::env::var_os("PATH");
+        let close = |folder: &Path| live::close_using(&a, folder);
+        a.converter.remove(&configured, path.as_deref(), close)?;
+        a.unfit.lock().unwrap().clear();
+        drop(claim);
+        Ok(converter_status(&a))
+    });
+    Ok(answer(removed.await))
 }
 
 /// Takes the converter's work, or says why that cannot be had

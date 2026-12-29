@@ -181,6 +181,34 @@ impl Converter {
             "Why": why,
         })
     }
+    /// Whether there is anything here that this server added
+    fn has_added(&self) -> bool {
+        std::fs::read_dir(self.folder()).is_ok_and(|all| all.flatten().any(|x| x.path().is_dir()))
+    }
+    /// Removes what this server added, and looks what is left. `close` stops those who watch with
+    /// an FFmpeg from the folder it is given.
+    pub fn remove(
+        &self,
+        configured: &str,
+        path: Option<&OsStr>,
+        close: impl FnOnce(&Path),
+    ) -> Result<(), String> {
+        if !self.has_added() {
+            return Err(match self.found() {
+                Some(_) => {
+                    "It is not ours to remove: this FFmpeg was on the computer already.".into()
+                }
+                None => "No converter was added here, so there is nothing to remove.".into(),
+            });
+        }
+        // Nobody new starts with what is about to go
+        *self.state() = State::Looking;
+        let folder = self.folder();
+        close(&folder);
+        let removed = std::fs::remove_dir_all(&folder);
+        self.detect(configured, path);
+        removed.map_err(|e| format!("The added converter cannot be removed: {e}"))
+    }
     /// Looks for an FFmpeg and writes down what it found. It runs other programs and waits for
     /// them: not for a thread that answers requests.
     fn detect(&self, configured: &str, path: Option<&OsStr>) {
@@ -494,6 +522,29 @@ mod tests {
         assert_eq!(v["State"], "unavailable");
         assert_eq!(v["CanInstall"], false);
         assert_eq!(v["Why"], PHONE);
+    }
+
+    #[test]
+    fn only_what_was_added_is_removed() {
+        let folder = Folder::new();
+        let converter = Converter::new(&folder.0);
+        let path = std::env::var_os("PATH");
+        converter.detect("", path.as_deref());
+        let nothing = |_: &Path| panic!("nothing to close");
+        let said = converter.remove("", path.as_deref(), nothing).unwrap_err();
+        match converter.found() {
+            Some(_) => assert!(said.contains("not ours"), "{said}"),
+            None => assert!(said.contains("nothing to remove"), "{said}"),
+        }
+        let added = converter.folder().join("1.0");
+        std::fs::create_dir_all(&added).unwrap();
+        let mut closed = None;
+        converter
+            .remove("", path.as_deref(), |f| closed = Some(f.to_path_buf()))
+            .unwrap();
+        assert_eq!(closed, Some(converter.folder()));
+        assert!(!converter.folder().exists());
+        assert!(!matches!(*converter.state(), State::Looking));
     }
 
     #[test]
