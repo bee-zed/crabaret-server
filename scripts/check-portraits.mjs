@@ -49,6 +49,7 @@ try {
   is('a tag appears', typeof first, 'string');
   is('Me has it', JSON.parse((await get('/Users/Me', bo)).body).PrimaryImageTag, first);
   is('the list of users has it', JSON.parse((await get('/Users', ana)).body).find(u => u.Id === bo.id).PrimaryImageTag, first);
+  is('the list of sessions has it', JSON.parse((await get('/Sessions', ana)).body).find(s => s.UserId === bo.id).UserPrimaryImageTag, first);
   is('the sign-in answer has it', (await signIn('bo')).user.PrimaryImageTag, first);
   bo = await signIn('bo');
 

@@ -882,6 +882,9 @@ pub fn session(app: &App, l: &Seen, s: &Session) -> Value {
         "HasCustomDeviceName": false,
         "ServerId": app.store.server_id,
     });
+    if let Some(p) = app.store.portrait(&s.user) {
+        m["UserPrimaryImageTag"] = p.tag.into();
+    }
     if let Some((i, r)) = live
         .now_playing()
         .and_then(|r| Some((l.get(&norm_id(r["ItemId"].as_str()?)?)?, r)))
