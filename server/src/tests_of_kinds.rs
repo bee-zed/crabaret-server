@@ -6,7 +6,6 @@ use std::{path::Path, sync::Arc};
 
 /// A library of home videos without files: `trip` holds `b` and the folder `day`, which holds
 /// `a`; beside `trip` lie the video `c` and the folder `none`, which holds nothing.
-#[allow(dead_code)] // all of it is used by the tests that follow
 struct Home {
     server: Server,
     view: String,
@@ -52,7 +51,6 @@ async fn home() -> Home {
         c,
     }
 }
-#[allow(dead_code)]
 impl Home {
     /// The names in the list that `path` answers with
     async fn names(&self, path: &str) -> Vec<String> {
@@ -220,4 +218,47 @@ async fn latest_and_resume_look_below_a_folder() {
     assert_eq!(h.names(&resume(&h.trip)).await, ["a"]);
     assert_eq!(h.names(&resume(&h.none)).await, [""; 0]);
     assert_eq!(h.names(&resume(&h.view)).await.len(), 2);
+}
+
+#[tokio::test]
+async fn folders_are_browsed_level_by_level_and_come_first() {
+    let h = home().await;
+    let of = |id: &str| format!("/Items?parentId={id}&sortBy=IsFolder,SortName");
+    // What the web app's list of a folder asks: direct children, folders first
+    assert_eq!(h.names(&of(&h.view)).await, ["None", "Trip", "c"]);
+    assert_eq!(h.names(&of(&h.trip)).await, ["Day", "b"]);
+    let below = format!("{}&recursive=true", of(&h.trip));
+    assert_eq!(h.names(&below).await, ["Day", "a", "b"]);
+    let videos = format!("{below}&includeItemTypes=Video");
+    assert_eq!(h.names(&videos).await, ["a", "b"]);
+    let folders = format!("{below}&includeItemTypes=Folder");
+    assert_eq!(h.names(&folders).await, ["Day"]);
+}
+
+#[tokio::test]
+async fn search_and_favourites_take_folders_and_videos() {
+    let h = home().await;
+    let search = "/Items?recursive=true&searchTerm=a&includeItemTypes=Video,Folder";
+    assert_eq!(h.names(search).await, ["a", "Day"]);
+    let hints = h.server.get("/Search/Hints?searchTerm=Trip").await;
+    assert_eq!(hints["SearchHints"][0]["Type"], "Folder");
+    for id in [&h.a, &h.trip] {
+        let mark = format!("/UserFavoriteItems/{id}");
+        assert_eq!(h.server.post(&mark, Value::Null).await.0, 200);
+    }
+    let favourites = "/Items?recursive=true&filters=IsFavorite&sortBy=SortName";
+    assert_eq!(h.names(favourites).await, ["a", "Trip"]);
+}
+
+#[tokio::test]
+async fn folders_and_videos_cannot_be_identified() {
+    let h = home().await;
+    for id in [&h.a, &h.trip] {
+        let sites = h.server.get(&format!("/Items/{id}/ExternalIdInfos")).await;
+        assert_eq!(sites, json!([]));
+        let chosen = json!({ "ProviderIds": { "Tmdb": "1" } });
+        let apply = format!("/Items/RemoteSearch/Apply/{id}");
+        let (status, why) = h.server.post(&apply, chosen).await;
+        assert_eq!(status, 400, "{why}");
+    }
 }
