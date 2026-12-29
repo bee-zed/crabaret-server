@@ -1,8 +1,9 @@
 # The Crabaret server with its web app, in a small image. Build it with scripts/build-image.sh, which prepares the web app.
 #
 # Two folders matter: /data (users, progress, settings; must be writable) and /media (your films and series; read only is enough).
-# The server in a container cannot convert films. That needs the phone app. MODULE_TOKEN stays unset on purpose: with it the
-# server would tell players that it can convert, and nothing would answer.
+# The image has no FFmpeg. An administrator can add the converter in Settings, which puts it in /data and converts the sound
+# of films only; the picture of a film can be converted by the phone app alone. MODULE_TOKEN stays unset on purpose: with it
+# the server would tell players that the phone app converts, nothing would answer, and the converter would not be used.
 
 # Runs on the machine that builds, whatever the image is for, so an arm64 image needs no emulator
 FROM --platform=$BUILDPLATFORM docker.io/tonistiigi/xx:1.6.1 AS xx
