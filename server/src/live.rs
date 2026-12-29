@@ -3,7 +3,9 @@
 //! is one of two: the phone app, which converts picture and sound with the phone's chip (see
 //! docs/modules.md, "live"), or FFmpeg, which converts only the sound (see running.rs). One viewer
 //! at a time: an old phone's chip has no room for more.
-use crate::{ffmpeg, keyframes, library::*, playback, prepare, probe, running, util::*, App};
+use crate::{
+    addon, ffmpeg, keyframes, library::*, playback, prepare, probe, running, util::*, App,
+};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -293,6 +295,37 @@ impl Live {
 pub fn able(app: &App) -> bool {
     app.control.is_some() && app.config().convert_live
 }
+/// Whether FFmpeg may convert films' sound here now: there is one that passed, the owner allows
+/// converting, and no phone is there to do the converting
+pub fn sound_able(app: &App) -> bool {
+    app.control.is_none()
+        && app.config().convert_live
+        && app.converter.lock().unwrap().found().is_some()
+}
+/// Why a film that needs more than FFmpeg's help, or more than is there, is not converted: the end
+/// of the sentence "the server cannot convert it: ..."
+fn why_not_here(app: &App) -> &'static str {
+    let turned_off = "converting while watching is turned off in Settings";
+    if app.control.is_some() {
+        return turned_off;
+    }
+    if cfg!(target_os = "android") {
+        return "it only converts in the Crabaret Server app for Android";
+    }
+    match &*app.converter.lock().unwrap() {
+        addon::State::Ready(_) if !app.config().convert_live => turned_off,
+        addon::State::Ready(_) => {
+            "it can only convert the sound here, not the picture, its size or this kind of file"
+        }
+        addon::State::Looking => "it is still starting up: try again in a moment",
+        addon::State::Failed(_) => {
+            "the FFmpeg on this computer cannot be used; the server's log says why"
+        }
+        addon::State::Absent | addon::State::Unavailable => {
+            "the converter is not installed; an administrator can add it in Settings"
+        }
+    }
+}
 /// Whether this film can be converted, as far as is known before trying
 pub fn can(app: &App, i: &Item) -> bool {
     able(app) && !app.unfit.lock().unwrap().contains_key(&i.id) && prepare::fit(i, i64::MAX).is_ok()
@@ -345,14 +378,7 @@ pub fn open(
     at: i64,
 ) -> Result<String, No> {
     if !able(app) {
-        return Err(No::Never(
-            if app.control.is_some() {
-                "converting while watching is turned off in Settings"
-            } else {
-                "it only converts in the Crabaret Server app for Android"
-            }
-            .into(),
-        ));
+        return Err(No::Never(why_not_here(app).into()));
     }
     {
         let unfit = app.unfit.lock().unwrap();
@@ -448,7 +474,6 @@ pub fn open(
 }
 /// Takes the place for a film whose sound FFmpeg converts while its picture is copied. `sound`: the
 /// track's place among all the film's tracks; `at`: where the film starts, in ticks.
-#[allow(dead_code)] // no player is sent here yet
 pub fn open_for_sound(
     app: &Arc<App>,
     i: &Item,

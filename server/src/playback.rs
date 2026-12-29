@@ -1,4 +1,5 @@
-//! Deciding whether a player can play a file as it is. Nothing is ever converted.
+//! Deciding whether a player can play a file as it is. What to convert, if anything, is for the
+//! caller to say.
 use crate::{library::Item, probe::Track};
 use serde_json::Value;
 
@@ -218,7 +219,6 @@ pub fn can_stream(codec: &str, profile: &Value) -> bool {
 }
 /// Whether the player could take this film if only its sound were converted to AAC: the picture
 /// goes as it is, in MP4 pieces. It does not say whether that is needed.
-#[allow(dead_code)] // nothing converts sound yet
 pub fn sound_only(i: &Item, profile: &Value, sound: Option<usize>) -> bool {
     if i.probe.listed_only {
         return false;

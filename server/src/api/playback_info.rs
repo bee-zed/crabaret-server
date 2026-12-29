@@ -244,27 +244,29 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let mut why = "NoCompatibleStream";
     let mut never = None;
     // The last way: convert it while it is watched
-    if !pack::is_list(&i.path)
-        && small.is_none()
-        && (!direct || tried)
-        && playback::can_stream("h264", profile)
-    {
+    if !pack::is_list(&i.path) && small.is_none() && (!direct || tried) {
         let sound = sound
             .or(src["DefaultAudioStreamIndex"].as_i64())
             .and_then(|n| usize::try_from(n).ok())
             .filter(|n| i.probe.tracks.get(*n).is_some_and(|t| t.kind == "Audio"));
         let device = c.me.as_ref().map_or("", |m| m.session.device_id.as_str());
-        match crate::live::open(
-            c.app,
-            i,
-            &c.token,
-            device,
-            &ticket,
-            sound,
-            most,
-            number("StartTimeTicks").unwrap_or(0),
-        ) {
-            Ok(url) => {
+        let at = number("StartTimeTicks").unwrap_or(0);
+        // A smaller version is asked for the way a failed try is: a copy as large as the film is no
+        // answer to that
+        let smaller = tried && most < src["Bitrate"].as_i64().unwrap_or(0);
+        // On a computer FFmpeg converts the sound, where that is all it takes
+        let by_sound = sound.filter(|n| {
+            !smaller && crate::live::sound_able(c.app) && playback::sound_only(i, profile, Some(*n))
+        });
+        let opened = match by_sound {
+            Some(n) => Some(crate::live::open_for_sound(
+                c.app, i, &c.token, device, &ticket, n, at,
+            )),
+            None => playback::can_stream("h264", profile)
+                .then(|| crate::live::open(c.app, i, &c.token, device, &ticket, sound, most, at)),
+        };
+        match opened {
+            Some(Ok(url)) => {
                 fine = true;
                 for k in ["SupportsDirectPlay", "SupportsDirectStream"] {
                     src[k] = false.into()
@@ -273,17 +275,22 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
                 src["TranscodingUrl"] = url.into();
                 src["TranscodingSubProtocol"] = "hls".into();
                 src["TranscodingContainer"] = "mp4".into();
+                // A field of our own: the picture is the film's, only the sound is converted
+                if by_sound.is_some() {
+                    src["SoundOnly"] = true.into()
+                }
             }
             // A film that failed once in the player is still offered as it is when nothing better
             // can be had
-            Err(crate::live::No::Busy) => {
+            Some(Err(crate::live::No::Busy)) => {
                 fine = false;
                 why = "RateLimitExceeded"
             }
-            Err(crate::live::No::Never(x)) => {
+            Some(Err(crate::live::No::Never(x))) => {
                 fine = fine && direct;
                 never = Some(x)
             }
+            None => {}
         }
     }
     // Said in place of "cannot play this film", where only the place of the chosen sound is in the
