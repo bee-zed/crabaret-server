@@ -148,6 +148,9 @@ pub fn show(app: &App) -> Value {
         // Only the phone app has the chip for it, and only something that runs this program can
         // start it again
         "canPrepare": app.control.is_some(), "restartsItself": app.restarts,
+        // By the phone or by FFmpeg, whether or not the owner has it switched on: the switch for
+        // that is shown by this
+        "canConvertLive": app.control.is_some() || app.converter.found().is_some(),
     })
 }
 /// One entry of the list of libraries, as it was sent
