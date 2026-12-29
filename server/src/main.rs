@@ -19,6 +19,8 @@ mod guard;
 mod headers;
 mod http;
 mod joining;
+#[allow(dead_code)] // nothing cuts films into pieces yet
+mod keyframes;
 mod length;
 mod library;
 mod live;
@@ -40,6 +42,8 @@ mod skipped;
 mod socket;
 mod store;
 mod subtitles;
+#[cfg(test)]
+mod testfilms;
 mod tracks;
 mod tries;
 mod ts;

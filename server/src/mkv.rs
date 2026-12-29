@@ -15,6 +15,8 @@ const CLUSTER: u32 = 0x1F43_B675;
 /// but large steps 18 s, which is as fast as its storage goes.
 const JUMPS: usize = 4096;
 const STEPS: usize = 1 << 20;
+/// More places in an index than any film has
+const CUES: usize = 200_000;
 
 /// How the data of a track was made smaller
 #[derive(Clone, Debug, PartialEq)]
@@ -343,6 +345,71 @@ impl Mkv {
             }
         }
         true
+    }
+    /// The times, in ticks, at which the file's index says this track can be started. None when
+    /// there is no index, or one that does not read to its end.
+    pub fn cue_times(&self, track: u64) -> Option<Vec<i64>> {
+        let points = ebml(&self.cues);
+        let whole = points.last()?.1.as_ptr_range().end == self.cues.as_ptr_range().end;
+        if !whole || points.len() > CUES {
+            return None;
+        }
+        let mut times = vec![];
+        for (_, point) in points.into_iter().filter(|x| x.0 == 0xBB) {
+            let point = ebml(point);
+            let of_track = point
+                .iter()
+                .filter(|x| x.0 == 0xB7)
+                .any(|x| ebml(x.1).iter().any(|y| y.0 == 0xF7 && be(y.1) == track));
+            if of_track {
+                let time = point.iter().find(|x| x.0 == 0xB3).map(|x| be(x.1))?;
+                let ticks = i128::from(time) * i128::from(self.scale) / 100;
+                times.push(i64::try_from(ticks).ok()?);
+            }
+        }
+        Some(times)
+    }
+    /// The earliest moment of any picture or sound, in ticks, judging by the first blocks of the
+    /// file. A track that starts later than those does not matter.
+    pub fn first_time(&mut self) -> Option<i64> {
+        let (mut pos, mut time, mut first) = (self.first, 0i64, None::<i64>);
+        if pos == 0 {
+            return None;
+        }
+        let heard_or_seen: HashSet<u64> = self
+            .entries
+            .iter()
+            .filter(|e| e.codec.starts_with("V_") || e.codec.starts_with("A_"))
+            .map(|e| e.number)
+            .collect();
+        for _ in 0..1000 {
+            let Some((id, size, at)) = self.head(pos) else {
+                break;
+            };
+            if id == CLUSTER {
+                pos = at;
+                continue;
+            }
+            let Some(size) = size else { break };
+            match id {
+                0xE7 if size <= 8 => {
+                    time = self.fill(at, size as usize).map_or(0, |b| be(b) as i64)
+                }
+                0xA0 | 0xA3 => {
+                    let found = self.block(id, at, size, time, &|_| false, &mut |_| {});
+                    // A block's own time is what FFmpeg starts from, whatever delay the track has
+                    if let Some(f) = found.filter(|f| heard_or_seen.contains(&f.track)) {
+                        first = Some(first.map_or(f.at, |first| first.min(f.at)));
+                    }
+                }
+                _ => {}
+            }
+            let Some(next) = at.checked_add(size) else {
+                break;
+            };
+            pos = next;
+        }
+        first
     }
     /// where the body starts, where it ends, the time it starts from
     fn cluster(&mut self, at: u64) -> Option<(u64, u64, i64)> {
