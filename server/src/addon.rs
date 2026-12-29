@@ -227,6 +227,8 @@ impl Converter {
                 _ => 0,
             },
             "CanInstall": build.is_some(),
+            // Whether there is something to remove, in use or not, working or not
+            "Added": !phone && install::holds_one(&self.folder()),
             "Why": why,
         })
     }
@@ -657,7 +659,11 @@ mod tests {
         assert_eq!(told(&converter), ("testing".into(), None));
         drop(held);
         assert!(converter.claim(Job::Removing).is_ok());
+        assert_eq!(converter.status(false)["Added"], false);
+        std::fs::create_dir_all(converter.folder().join("1.0")).unwrap();
+        assert_eq!(converter.status(false)["Added"], true);
         let v = converter.status(true);
+        assert_eq!(v["Added"], false);
         assert_eq!(v["State"], "unavailable");
         assert_eq!(v["CanInstall"], false);
         assert_eq!(v["Why"], PHONE);

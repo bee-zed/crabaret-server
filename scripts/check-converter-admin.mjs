@@ -31,7 +31,7 @@ const signIn = async name => ({ name, token: (await (await fetch(U + '/Users/Aut
 
 const C = '/Crabaret/Converter';
 const ROUTES = [['GET', C], ['POST', C + '/Test'], ['POST', C + '/Install'], ['DELETE', C]];
-const KEYS = 'CanInstall,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
+const KEYS = 'Added,CanInstall,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
 let boss;
 /** The status, once nothing is being done any more */
 async function settled() { for (let i = 0; i < 200; i++) { const r = await ask('GET', C, boss); if (r.j?.State !== 'testing') return r.j; await rest(100); } throw new Error('it stays testing'); }
@@ -50,7 +50,7 @@ try {
     let c = await settled();
     console.log('     system:', JSON.stringify(c));
     is('the shape of the answer', Object.keys(c).sort().join() === KEYS, c);
-    is('the FFmpeg of this computer', c.State === 'ready' && c.Source === 'system' && /\d/.test(c.Version) && c.Why === null, c);
+    is('the FFmpeg of this computer', c.State === 'ready' && c.Source === 'system' && /\d/.test(c.Version) && c.Why === null && c.Added === false, c);
     is('no build yet, so nothing to download', c.CanInstall === false && c.DownloadBytes === null && c.InstalledBytes === null && c.Done === 0, c);
     const settings = async () => (await ask('GET', '/Crabaret/Settings', boss)).j;
     is('the settings say that films can be converted while watched', (await settings()).canConvertLive === true && (await settings()).canPrepare === false, await settings());
@@ -79,9 +79,9 @@ try {
     plant();
     await ask('POST', C + '/Test', boss); c = await settled();
     console.log('     passed over:', JSON.stringify(c));
-    is('it is not run, and that is said', c.State === 'ready' && c.Source === 'system' && /the added FFmpeg/.test(c.Why) && !fs.existsSync(ADDED + '/0.0/ffmpeg.ran'), c);
+    is('it is not run, and that is said', c.State === 'ready' && c.Source === 'system' && c.Added === true && /the added FFmpeg/.test(c.Why) && !fs.existsSync(ADDED + '/0.0/ffmpeg.ran'), c);
     const removed = await ask('DELETE', C, boss);
-    is('and it can be removed', removed.s === 200 && removed.j.State === 'ready' && removed.j.Why === null && !fs.existsSync(ADDED), removed.text);
+    is('and it can be removed', removed.s === 200 && removed.j.State === 'ready' && removed.j.Why === null && removed.j.Added === false && !fs.existsSync(ADDED), removed.text);
     await stop();
 
     // A computer without FFmpeg, and what an earlier run left unfinished
@@ -98,7 +98,7 @@ try {
     plant();
     await ask('POST', C + '/Test', boss); c = await settled();
     console.log('     failed:', JSON.stringify(c));
-    is('only something that cannot be run: failed, with the reason', c.State === 'failed' && /the added FFmpeg/.test(c.Why), c);
+    is('only something that cannot be run: failed, with the reason', c.State === 'failed' && c.Added === true && /the added FFmpeg/.test(c.Why), c);
     is('removed: absent again', (await ask('DELETE', C, boss)).j?.State === 'absent');
 } catch (e) { is('the test runs to its end', false, e.stack); } finally { await stop(); fs.rmSync(D, { recursive: true, force: true }); }
 console.log(bad ? bad + ' FAILED' : 'all passed'); process.exit(bad ? 1 : 0);
