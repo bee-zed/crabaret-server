@@ -1,7 +1,7 @@
 //! Converting a film while somebody watches it, for players that cannot play it as it is. The phone
 //! app does the converting (see docs/modules.md, "live"); this side promises the whole film as a
-//! row of pieces of equal length, and asks for them as the player does. One viewer at a time: an
-//! old phone's chip has no room for more.
+//! row of pieces, and asks for them as the player does. One viewer at a time: an old phone's chip
+//! has no room for more.
 use crate::{library::*, prepare, util::*, App};
 use serde_json::{json, Value};
 use std::{
@@ -27,6 +27,12 @@ const GONE: Duration = Duration::from_secs(75);
 static RUN: AtomicU64 = AtomicU64::new(1);
 const LOST: Duration = Duration::from_secs(30);
 
+/// Who makes the pieces
+enum Maker {
+    /// The phone app, which asks what is wanted: see `work` and `ended`
+    Phone,
+}
+
 pub struct Live {
     pub ticket: String,
     film: String,
@@ -34,10 +40,14 @@ pub struct Live {
     token: String,
     device: String,
     dir: PathBuf,
+    maker: Maker,
     job: Value,
-    piece: f64,
+    /// Where each piece starts, in seconds of the film, and how long the film is
+    starts: Vec<f64>,
     seconds: f64,
-    count: usize,
+    /// Whole seconds that no piece is longer than, for the playlist
+    target: u64,
+    /// Whether the sound comes in pieces of its own, beside the picture's
     sound: bool,
     /// The present run: its number, its first piece, and whether the phone is still at it
     run: u64,
@@ -73,6 +83,19 @@ fn piece_length(fps: f64) -> f64 {
     };
     (fps * 3.0).round().max(1.0) / fps
 }
+/// The playlist of one kind of piece, 'v' or 'a'
+fn playlist(kind: char, starts: &[f64], seconds: f64, target: u64) -> String {
+    let mut o = format!(
+        "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{target}\n\
+        #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+        #EXT-X-MAP:URI=\"{kind}-start.mp4\"\n"
+    );
+    for (n, start) in starts.iter().enumerate() {
+        let long = starts.get(n + 1).unwrap_or(&seconds) - start;
+        o += &format!("#EXTINF:{long:.6},\n{}\n", Live::name(kind, n))
+    }
+    o + "#EXT-X-ENDLIST\n"
+}
 impl Live {
     fn name(kind: char, n: usize) -> String {
         format!("{kind}-{n:05}.m4s")
@@ -80,15 +103,30 @@ impl Live {
     fn has(&self, kind: char, n: usize) -> bool {
         self.dir.join(Self::name(kind, n)).is_file()
     }
+    /// How many pieces the film has
+    fn count(&self) -> usize {
+        self.starts.len()
+    }
+    /// For the maker: what is wanted has changed
+    fn poke(&mut self) {
+        match self.maker {
+            Maker::Phone => ring(),
+        }
+    }
+    /// The place is given up: the maker stops, and the pieces go
+    fn over(mut self) {
+        self.poke();
+        clear(self.dir)
+    }
     /// Makes sure that piece `n` is on its way
     fn want(&mut self, kind: char, n: usize) {
         self.seen = Instant::now();
         self.at = n;
-        let until = (n + AHEAD).min(self.count - 1);
+        let until = (n + AHEAD).min(self.count() - 1);
         if self.has(kind, n) {
             // Go on early enough that the viewer does not notice, but not for every single piece
             if !self.busy {
-                if let Some(next) = (n..=(n + AHEAD / 2).min(self.count - 1))
+                if let Some(next) = (n..=(n + AHEAD / 2).min(self.count() - 1))
                     .find(|k| !self.has('v', *k) || self.sound && !self.has('a', *k))
                 {
                     self.begin(next, until);
@@ -100,9 +138,9 @@ impl Live {
             if self.busy && self.begun.elapsed() > LOST && !self.has('v', self.from) {
                 self.busy = false
             }
-            let head = (self.from..self.count)
+            let head = (self.from..self.count())
                 .find(|k| !self.has(kind, *k))
-                .unwrap_or(self.count);
+                .unwrap_or(self.count());
             // It is coming. The other kind may ask for the piece before the first one: that is a
             // new beginning too.
             if !(self.busy && self.from <= n && n <= head + 3) {
@@ -113,7 +151,7 @@ impl Live {
         if until != self.until {
             self.until = until;
             if self.busy {
-                ring()
+                self.poke()
             }
         }
     }
@@ -124,7 +162,7 @@ impl Live {
         self.until = until;
         self.busy = true;
         self.begun = Instant::now();
-        ring();
+        self.poke();
     }
     fn trim(&self) {
         let mut all: Vec<(usize, PathBuf)> = std::fs::read_dir(&self.dir)
@@ -153,21 +191,7 @@ impl Live {
         }
     }
     fn list(&self, kind: char) -> String {
-        let mut o = format!(
-            "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n\
-            #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n\
-            #EXT-X-MAP:URI=\"{kind}-start.mp4\"\n",
-            (self.piece + 1.0).ceil()
-        );
-        for n in 0..self.count {
-            let long = if n + 1 < self.count {
-                self.piece
-            } else {
-                self.seconds - n as f64 * self.piece
-            };
-            o += &format!("#EXTINF:{long:.6},\n{}\n", Self::name(kind, n))
-        }
-        o + "#EXT-X-ENDLIST\n"
+        playlist(kind, &self.starts, self.seconds, self.target)
     }
     fn main(&self) -> String {
         let (bits, w, h) = (
@@ -298,6 +322,7 @@ pub fn open(
     let piece = piece_length(v.fps);
     // A very short last piece could be empty, because lengths in files are not exact
     let count = ((seconds - 1.0) / piece).ceil().max(1.0) as usize;
+    let starts: Vec<f64> = (0..count).map(|n| n as f64 * piece).collect();
     let from = ((at.max(0) as f64 / TICKS as f64 / piece) as usize).min(count - 1);
     let d = dir(app).join(ticket);
     if d.to_str().is_none() {
@@ -315,9 +340,11 @@ pub fn open(
         token: token.into(),
         device: device.into(),
         dir: d.clone(),
-        piece,
+        maker: Maker::Phone,
+        starts,
         seconds,
-        count,
+        // The last piece may be up to a second longer than the others
+        target: (piece + 1.0).ceil() as u64,
         sound: sound.is_some(),
         run: 0,
         from,
@@ -348,8 +375,7 @@ pub fn open(
     });
     drop(place);
     if let Some(o) = old {
-        ring();
-        clear(o.dir)
+        o.over()
     }
     log(format!(
         "converting {} while it is watched, {width}x{height}",
@@ -402,9 +428,8 @@ pub fn close(app: &App, which: impl Fn(&Live) -> bool) {
     if place.as_ref().is_some_and(which) {
         let l = place.take();
         drop(place);
-        ring();
         if let Some(l) = l {
-            clear(l.dir)
+            l.over()
         }
     }
 }
@@ -464,7 +489,7 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                 }
                 _ => {
                     let Some((k, n)) = part.filter(|p| {
-                        p.1 < l.count && (p.0 == 'v' || l.sound) && name == Live::name(p.0, p.1)
+                        p.1 < l.count() && (p.0 == 'v' || l.sound) && name == Live::name(p.0, p.1)
                     }) else {
                         return Answer::Missing;
                     };
@@ -544,5 +569,34 @@ mod tests {
         assert!((piece_length(29.97) - 90.0 * 1001.0 / 30000.0).abs() < 1e-9);
         assert_eq!(piece_length(0.0), 3.0);
         assert!((piece_length(12.5) - 38.0 / 12.5).abs() < 1e-9);
+    }
+
+    /// The phone's playlists, letter for letter: pieces of one length, and the last one with what
+    /// is left of the film
+    #[test]
+    fn the_playlist_of_equal_pieces() {
+        for fps in [23.976, 25.0, 29.97, 59.94, 15.3, 12.5] {
+            let piece = piece_length(fps);
+            let seconds = 7200.4;
+            let count = ((seconds - 1.0) / piece).ceil() as usize;
+            let starts: Vec<f64> = (0..count).map(|n| n as f64 * piece).collect();
+            let mut want = format!(
+                "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:{}\n\
+                #EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n\
+                #EXT-X-MAP:URI=\"v-start.mp4\"\n",
+                (piece + 1.0).ceil()
+            );
+            for n in 0..count {
+                let long = if n + 1 < count {
+                    piece
+                } else {
+                    seconds - n as f64 * piece
+                };
+                want += &format!("#EXTINF:{long:.6},\nv-{n:05}.m4s\n");
+            }
+            want += "#EXT-X-ENDLIST\n";
+            let target = (piece + 1.0).ceil() as u64;
+            assert_eq!(playlist('v', &starts, seconds, target), want, "{fps}");
+        }
     }
 }
