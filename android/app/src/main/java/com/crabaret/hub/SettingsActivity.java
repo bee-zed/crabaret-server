@@ -19,6 +19,9 @@ public class SettingsActivity extends Activity {
     private WebView view;
     private String origin;
     private boolean entered;
+    /** Waits for the file that the visitor is choosing, for example a profile picture */
+    private ValueCallback<Uri[]> choosing;
+    private static final int CHOOSE = 1;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle b) {
@@ -60,6 +63,16 @@ public class SettingsActivity extends Activity {
                 if (tapped && hit.getExtra() != null && hit.getExtra().startsWith("https://")) browse(Uri.parse(hit.getExtra()));
                 return false;
             }
+            // A page asks for a file, as with "Add Image": the phone's own chooser, as in a browser
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> answer, FileChooserParams asked) {
+                if (choosing != null) choosing.onReceiveValue(null);
+                choosing = answer;
+                try { startActivityForResult(asked.createIntent(), CHOOSE); } catch (android.content.ActivityNotFoundException e) {
+                    choosing = null; answer.onReceiveValue(null);
+                    android.widget.Toast.makeText(SettingsActivity.this, "This phone has no app to choose a file with.", android.widget.Toast.LENGTH_LONG).show();
+                }
+                return true;
+            }
         });
         view.setOnApplyWindowInsetsListener((v, in) -> {
             int keys = Build.VERSION.SDK_INT >= 30 ? in.getInsets(WindowInsets.Type.ime()).bottom : 0;
@@ -93,6 +106,11 @@ public class SettingsActivity extends Activity {
     /** As text in a script inside a page: a name with a tag in it stays text */
     private static String text(String s) { return JSONObject.quote(s).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
     private void browse(Uri u) { try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, u)); } catch (android.content.ActivityNotFoundException e) { /* no browser */ } }
+    /** The chooser closed: the page gets the chosen file, or nothing */
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        if (request != CHOOSE || choosing == null) return;
+        choosing.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); choosing = null;
+    }
     @Override public void onBackPressed() { if (view != null && view.canGoBack()) view.goBack(); else finish(); }
-    @Override protected void onDestroy() { if (view != null) { ((android.view.ViewGroup) view.getParent()).removeView(view); view.destroy(); } super.onDestroy(); }
+    @Override protected void onDestroy() { if (choosing != null) { choosing.onReceiveValue(null); choosing = null; } if (view != null) { ((android.view.ViewGroup) view.getParent()).removeView(view); view.destroy(); } super.onDestroy(); }
 }
