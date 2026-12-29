@@ -23,6 +23,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 - The audio and subtitles a person chose for each film and episode, also in the next episode
 - Films that are already cut into pieces: HLS (`.m3u8`) and DASH (`.mpd`, MP4 pieces). Nothing is converted. For DASH the server writes matching HLS lists, so apps made for Jellyfin play both. Put each film in its own folder, for example `Film (2020)/master.m3u8` or `Film (2020)/hls/master.m3u8`.
 - Converting a film while it is watched, with the phone's own video chip, when the player cannot play it as it is: 720p at most, for one viewer at a time. It starts at the point where the viewer is and stays a little ahead. It can be turned off.
+- On a computer or in a container, an optional add-on with FFmpeg that converts a film's sound only, for up to three viewers. See `docs/modules.md`.
 - One set of settings: folders, users, posters and prepared films are changed in the web app's Settings, from any device. The phone app opens the same Settings, and keeps only what belongs to the phone.
 - Playing in another app (such as MX Player or VLC) from the Jellyfin app: the link opens that one film without a sign-in, for twelve hours or until the device that made it signs out
 - Finding the server on the home network, and live updates in open apps
@@ -35,11 +36,11 @@ This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 ## What does not, yet
 - DASH with WebM pieces, in several parts (periods), copy-protected or live; subtitles listed inside HLS or DASH lists (`.srt` and `.vtt` files beside them work)
-- Converting in 10-bit or HDR, or while more than one person watches a film that needs it. Converting works in the phone app only, not when the server runs on a computer.
+- Converting in 10-bit or HDR. Converting the picture works in the phone app only, for one viewer at a time.
 - Subtitles made of pictures (PGS from Blu-ray, VobSub from DVD), except in players that read them from the film itself; the look of styled subtitles (ASS) in the web app
 - Music, photos, books, live TV, collections, playlists, watching together, plugins
 - Limits per user (libraries, age ratings, disabling). The server refuses them instead of pretending.
-- Choosing another audio track in browsers that can only play the first one, when the server runs on a computer (on a phone the film is converted for it)
+- Choosing another audio track in browsers that can only play the first one, when the server runs on a computer without the converter (on a phone, or with the converter, the film is converted for it)
 - HTTPS and access from outside the home network. See "Limits, and a reverse proxy" in `docs/running.md`
 
 ## Layout
