@@ -62,13 +62,16 @@ fn unseal(secret: &[u8; 32], sealed: &str) -> Option<String> {
     String::from_utf8(t.to_vec()).ok()
 }
 
+/// The kinds of library, by Jellyfin's names
+pub const KINDS: [&str; 5] = ["movies", "tvshows", "homevideos", "musicvideos", "mixed"];
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(try_from = "Written", into = "Written")]
 pub struct LibraryConfig {
     /// What users' limits and apps know the library by. Stays when folders come and go.
     pub id: String,
     pub name: String,
-    /// "movies" or "tvshows"
+    /// One of `KINDS`; a file written by hand may say something else
     pub kind: String,
     /// The folders, never none. What is added later goes to the end.
     pub paths: Vec<PathBuf>,

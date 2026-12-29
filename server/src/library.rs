@@ -1344,6 +1344,24 @@ impl<'a> Scan<'a> {
             "{name}: the kind of library \"{kind}\" is not known, so nothing in it was read"
         ));
     }
+    /// Which folders of a library cannot be read, where nothing else is read from them yet
+    fn folders_only(&mut self, folders: &[PathBuf]) {
+        for folder in folders {
+            self.there(folder);
+        }
+    }
+    /// Reads nothing yet
+    fn home_video_library(&mut self, folders: &[PathBuf], _view: &str) {
+        self.folders_only(folders)
+    }
+    /// Reads nothing yet
+    fn music_video_library(&mut self, folders: &[PathBuf], _view: &str) {
+        self.folders_only(folders)
+    }
+    /// Reads nothing yet
+    fn mixed_library(&mut self, folders: &[PathBuf], _view: &str) {
+        self.folders_only(folders)
+    }
     fn film_library(&mut self, folders: &[PathBuf], view: &str) {
         for folder in folders {
             if self.there(folder) {
@@ -1735,6 +1753,9 @@ pub fn scan(
         match l.kind.as_str() {
             "movies" => s.film_library(&l.paths, &id),
             "tvshows" => s.series_library(&l.paths, &mut v),
+            "homevideos" => s.home_video_library(&l.paths, &id),
+            "musicvideos" => s.music_video_library(&l.paths, &id),
+            "mixed" => s.mixed_library(&l.paths, &id),
             other => s.unknown_library(&l.name, other),
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);

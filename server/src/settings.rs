@@ -169,8 +169,9 @@ impl Sent {
         if name.is_empty() || name.chars().count() > 60 {
             return Err("Give each library a name of up to 60 characters.".into());
         }
-        if kind != "movies" && kind != "tvshows" {
-            return Err("A library holds films or series.".into());
+        if !config::KINDS.contains(&kind.as_str()) {
+            let all = config::KINDS.join(", ");
+            return Err(format!("The kind of a library is one of these: {all}."));
         }
         // The full list counts where there is one, also when `path` says something else
         let (folders, one) = match &x["paths"] {
@@ -395,6 +396,21 @@ mod tests {
         // Series instead of films is another library
         let kind = json!([{ "id": id, "name": "Films", "kind": "tvshows", "paths": ["/b"] }]);
         assert_ne!(change(&moved, kind).unwrap()[0].id, id);
+    }
+
+    #[test]
+    fn the_five_kinds_are_taken_and_no_other() {
+        let of = |kind: &str| change(&[], json!([{ "name": "A", "kind": kind, "path": "/a" }]));
+        for kind in ["movies", "tvshows", "homevideos", "musicvideos", "mixed"] {
+            assert_eq!(of(kind).unwrap()[0].kind, kind);
+        }
+        for kind in ["books", "", "Movies"] {
+            assert_eq!(
+                of(kind).unwrap_err(),
+                "The kind of a library is one of these: movies, tvshows, homevideos, \
+                 musicvideos, mixed."
+            );
+        }
     }
 
     #[test]
