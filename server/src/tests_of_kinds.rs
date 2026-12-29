@@ -188,3 +188,17 @@ async fn a_folder_tells_what_is_in_it() {
         (&json!(0), &json!(0))
     );
 }
+
+#[tokio::test]
+async fn folders_and_videos_say_which_folder_holds_them() {
+    let h = home().await;
+    let all = h.server.get("/Items?recursive=true").await;
+    let parent = |name: &str| {
+        let mut items = all["Items"].as_array().unwrap().iter();
+        items.find(|i| i["Name"] == name).unwrap()["ParentId"].clone()
+    };
+    assert_eq!(parent("Trip"), h.view.as_str());
+    assert_eq!(parent("Day"), h.trip.as_str());
+    assert_eq!(parent("a"), h.day.as_str());
+    assert_eq!(parent("c"), h.view.as_str());
+}

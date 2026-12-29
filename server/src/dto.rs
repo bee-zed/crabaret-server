@@ -590,6 +590,12 @@ pub fn item(
         }
     }
     put(&mut m, "ImageBlurHashes", Some(blurs.into()));
+    // The new kinds always say which folder holds them; the others in full, or where it is asked
+    // for, as in Jellyfin
+    let new = matches!(i.kind, Kind::Folder | Kind::Video | Kind::MusicVideo);
+    if w.full || new || i.kind != Kind::View && w.has("parentid") {
+        put(&mut m, "ParentId", Some(i.parent.clone().into()))
+    }
     if i.kind == Kind::Episode {
         if let Some(s) = i.season.as_deref().and_then(|s| l.get(s)) {
             put(&mut m, "SeasonId", Some(s.id.clone().into()));
@@ -679,7 +685,6 @@ pub fn item(
         put(&mut m, "Height", v.map(|v| v.height.into()));
         for (k, x) in [
             ("Etag", json!(md5_hex(&format!("{}{}", i.id, i.created)))),
-            ("ParentId", json!(i.parent)),
             ("EnableMediaSourceDisplay", json!(true)),
             ("PlayAccess", json!("Full")),
             ("ExternalUrls", json!([])),
