@@ -88,7 +88,7 @@ pub(super) fn install_converter(r: &Signed) -> Out {
     let a = r.c.app.clone();
     let claim = claim_converter(&a, addon::Job::Downloading)?;
     if !a.converter.can_install() {
-        return no(refused(addon::NO_BUILD));
+        return no(refused(addon::sentence(addon::NO_BUILD)));
     }
     std::thread::spawn(move || addon::add_one(&a, claim));
     Ok(ok(converter_status(r.c.app)))
@@ -115,7 +115,7 @@ pub(super) async fn remove_converter(r: &Signed<'_>) -> Out {
 /// Takes the converter's work, or says why that cannot be had
 fn claim_converter(app: &App, job: addon::Job) -> Result<addon::Claim, Option<Response>> {
     if cfg!(target_os = "android") {
-        return no(refused(addon::PHONE));
+        return no(refused(addon::sentence(addon::PHONE)));
     }
     app.converter.claim(job).or_else(|why| no(refused(why)))
 }

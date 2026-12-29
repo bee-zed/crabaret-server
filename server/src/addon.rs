@@ -98,9 +98,27 @@ impl Found {
     }
 }
 
+// A reason, as `Why` of the status gives it, goes into a sentence of the reader's: it begins with
+// a small letter, unless it begins with a name or a path, and has no full stop at its end.
+
 /// Why there is no converter in the phone app
-pub const PHONE: &str = "The phone app already converts with the phone's own video chip.";
-pub const NO_BUILD: &str = "A download is not available for this system yet.";
+pub const PHONE: &str = "the phone app already converts with the phone's own video chip";
+pub const NO_BUILD: &str = "a download is not available for this system yet";
+
+/// A reason as a sentence of its own, for a refusal
+pub fn sentence(reason: &str) -> String {
+    let mut letters = reason.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.chain(letters).chain(Some('.')).collect()
+}
+
+#[cfg(test)]
+pub fn assert_reason(why: &str) {
+    let first = why.chars().next().expect("there is a reason");
+    let name = why.starts_with("FFmpeg");
+    assert!(first.is_lowercase() || first == '/' || name, "{why}");
+    assert!(!why.ends_with('.') && !why.contains(".;"), "{why}");
+}
 /// Without anything for this long, a download is given up
 const STALL: Duration = Duration::from_secs(60);
 
@@ -271,7 +289,7 @@ impl Converter {
         let program = install::fetch(&from, &folder, &self.done)?;
         claim.now(Job::Testing);
         check(&program.0, Source::Added, &self.addons, LIMIT)
-            .map_err(|why| format!("The downloaded FFmpeg does not work here: {why}."))?;
+            .map_err(|why| format!("the downloaded FFmpeg does not work here: {why}"))?;
         // An added one that is there already goes: nobody new starts with it, and Windows cannot
         // replace a program that runs
         if self.found().is_some_and(|f| f.source == Source::Added) {
@@ -280,7 +298,7 @@ impl Converter {
         close(&folder);
         let kept = install::keep(&folder, &build, &program.0);
         self.detect(configured, path);
-        kept.map_err(|e| format!("It cannot be put in its place: {e}."))
+        kept.map_err(|e| format!("it cannot be put in its place: {e}"))
     }
     /// Removes what this server added, and looks what is left. `close` stops those who watch with
     /// an FFmpeg from the folder it is given.
@@ -601,12 +619,19 @@ fn run(program: &Path, args: &[OsString], limit: Duration) -> Result<Vec<u8>, St
     if !status.success() {
         let said = errors.recv_timeout(rest()).unwrap_or_default();
         let said = String::from_utf8_lossy(&said);
-        let last = said.lines().rev().find(|line| !line.trim().is_empty());
+        let last = said
+            .lines()
+            .rev()
+            .map(|line| line.trim_end_matches(['.', ' ']))
+            .find(|line| !line.is_empty());
         return Err(format!(
             "it failed: {}",
             last.map_or_else(
                 || status.to_string(),
-                |line| line.chars().take(200).collect()
+                |line| {
+                    let cut: String = line.chars().take(200).collect();
+                    cut.trim_end_matches(['.', ' ']).into()
+                }
             )
         ));
     }
@@ -676,6 +701,11 @@ mod tests {
         assert_eq!(v["State"], "unavailable");
         assert_eq!(v["CanInstall"], false);
         assert_eq!(v["Why"], PHONE);
+        assert_reason(PHONE);
+        assert_eq!(
+            sentence(NO_BUILD),
+            "A download is not available for this system yet."
+        );
     }
 
     #[test]
@@ -764,7 +794,9 @@ mod tests {
         fn refusal(instead: Option<(&str, &str)>, then: &str, limit: Duration) -> String {
             let folder = Folder::new();
             let program = stand_in(&folder, instead, then);
-            check(&program, Source::System, &folder.0, limit).unwrap_err()
+            let said = check(&program, Source::System, &folder.0, limit).unwrap_err();
+            assert_reason(&said);
+            said
         }
 
         #[test]
@@ -786,6 +818,7 @@ mod tests {
                     "Input:\n  file\nOutput:\n  file",
                     "cannot write to a pipe",
                 ),
+                ("-protocols", "nothing", "which protocols"),
             ] {
                 let said = refusal(Some((question, answer)), "true", LIMIT);
                 assert!(said.contains(why), "{why}: {said}");
@@ -798,6 +831,8 @@ mod tests {
             assert!(said.contains("did not give what was expected"), "{said}");
             let said = refusal(None, "echo 'broken: no luck' >&2; exit 3", LIMIT);
             assert_eq!(said, "it failed: broken: no luck");
+            let said = refusal(None, "echo 'No luck. ' >&2; exit 3", LIMIT);
+            assert_eq!(said, "it failed: No luck");
             let began = Instant::now();
             let said = refusal(None, "exec sleep 30", Duration::from_secs(1));
             assert_eq!(said, "it did not answer in time");
@@ -809,13 +844,22 @@ mod tests {
             let folder = Folder::new();
             let garbage = folder.0.join("ffmpeg");
             std::fs::write(&garbage, [0, 159, 146, 150]).unwrap();
-            assert!(check(&garbage, Source::System, &folder.0, LIMIT).is_err());
+            assert_reason(&check(&garbage, Source::System, &folder.0, LIMIT).unwrap_err());
+            // No room for the test film: the place for it is a file
+            let program = stand_in(&folder, None, "true");
+            let said = check(&program, Source::System, &garbage, LIMIT).unwrap_err();
+            assert!(said.contains("test file cannot be written"), "{said}");
+            assert_reason(&said);
             let none = |path: &str| look("", None, Some(OsStr::new(path)), &folder.0, LIMIT).0;
             assert!(matches!(none("/nowhere"), State::Absent));
             // A folder that is not written out in full is passed over
             assert!(matches!(none("."), State::Absent));
             let named = look("ffmpeg", None, None, &folder.0, LIMIT).0;
-            assert!(matches!(named, State::Failed(why) if why.contains("full path")));
+            let State::Failed(why) = named else {
+                panic!("{named:?}");
+            };
+            assert!(why.contains("full path"), "{why}");
+            assert_reason(&why);
         }
     }
 

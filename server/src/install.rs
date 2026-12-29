@@ -118,14 +118,14 @@ pub struct From<'a> {
 /// size and SHA-256, and only its owner may run it. `done`: counts the bytes that have arrived.
 pub fn fetch(from: &From, folder: &Path, done: &AtomicU64) -> Result<Part, String> {
     let build = from.build;
-    let written = |e: std::io::Error| format!("It cannot be written here: {e}.");
+    let written = |e: std::io::Error| format!("it cannot be written here: {e}");
     fs::create_dir_all(folder).map_err(written)?;
     let needed = build
         .packed
         .saturating_add(build.unpacked)
         .saturating_add(SPARE);
     if platform::space(folder).map_or(0, |space| space.0) < needed {
-        return Err("The server has too little free space for it.".into());
+        return Err("the server has too little free space for it".into());
     }
     let packed = Part(folder.join(format!("download-{}.part", random_hex(4))));
     download(from, &packed.0, done)?;
@@ -138,7 +138,7 @@ pub fn fetch(from: &From, folder: &Path, done: &AtomicU64) -> Result<Part, Strin
 }
 
 fn download(from: &From, to: &Path, done: &AtomicU64) -> Result<(), String> {
-    const BROKE: &str = "The download broke off.";
+    const BROKE: &str = "the download broke off";
     let build = from.build;
     let http = update::agent();
     let answer = update::follow(build.url.into(), from.local, |url| {
@@ -156,10 +156,10 @@ fn download(from: &From, to: &Path, done: &AtomicU64) -> Result<(), String> {
             .map_err(|_| update::Problem::Offline)
     });
     let mut answer = answer.map_err(|problem| match problem {
-        update::Problem::Offline => "The download could not be reached.",
-        update::Problem::Nothing => "The download was not found.",
-        update::Problem::Refused => "The download was refused. Try again later.",
-        update::Problem::Strange => "The download led to an address that is not allowed.",
+        update::Problem::Offline => "the download could not be reached",
+        update::Problem::Nothing => "the download was not found",
+        update::Problem::Refused => "the download was refused; try again later",
+        update::Problem::Strange => "the download led to an address that is not allowed",
     })?;
     let mut body = answer.body_mut().as_reader();
     copy(&mut body, to, build.packed, build.packed_sha256, |n| {
@@ -168,18 +168,18 @@ fn download(from: &From, to: &Path, done: &AtomicU64) -> Result<(), String> {
     .map_err(|wrong| match wrong {
         Wrong::Reading => BROKE.into(),
         Wrong::Short => BROKE.into(),
-        Wrong::Long => "The download is larger than it should be.".into(),
-        Wrong::Other => "The download is not what it should be.".into(),
-        Wrong::Writing(e) => format!("It cannot be written here: {e}."),
+        Wrong::Long => "the download is larger than it should be".into(),
+        Wrong::Other => "the download is not what it should be".into(),
+        Wrong::Writing(e) => format!("it cannot be written here: {e}"),
     })
 }
 
 fn unpack(build: &Build, from: &Path, to: &Path) -> Result<(), String> {
-    let file = fs::File::open(from).map_err(|e| format!("It cannot be read again: {e}."))?;
+    let file = fs::File::open(from).map_err(|e| format!("it cannot be read again: {e}"))?;
     let mut program = flate2::read::GzDecoder::new(file);
     copy(&mut program, to, build.unpacked, build.sha256, |_| {}).map_err(|wrong| match wrong {
-        Wrong::Writing(e) => format!("It cannot be written here: {e}."),
-        _ => "The downloaded file does not unpack into what it should.".into(),
+        Wrong::Writing(e) => format!("it cannot be written here: {e}"),
+        _ => "the downloaded file does not unpack into what it should".into(),
     })
 }
 
@@ -266,7 +266,7 @@ fn is(file: &Path, size: u64, sha256: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::addon::{Converter, Job};
+    use crate::addon::{assert_reason, Converter, Job};
     use serde_json::Value;
     use std::{
         ffi::OsString,
@@ -416,6 +416,7 @@ mod tests {
         let told = install(&converter);
         assert_eq!(told["State"], "failed", "{told}");
         assert!(told["Why"].as_str().unwrap().contains(why), "{why}: {told}");
+        assert_reason(told["Why"].as_str().unwrap());
         assert!(converter.found().is_none());
         assert_eq!(case.files(), Vec::<OsString>::new(), "{why}");
     }
@@ -460,6 +461,7 @@ mod tests {
         eprintln!("changed: {told}");
         assert_eq!(told["State"], "failed");
         assert!(told["Why"].as_str().unwrap().contains("has been changed"));
+        assert_reason(told["Why"].as_str().unwrap());
         assert!(after.found().is_none());
     }
 
@@ -487,6 +489,7 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("not what it should be"));
+        assert_reason(told["Why"].as_str().unwrap());
         assert_eq!(case.files(), Vec::<OsString>::new());
     }
 
@@ -537,6 +540,10 @@ mod tests {
             let _ = write!(one, "HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n");
         });
         refused(&case, case.build(Case::url(&gone)), "not found");
+        let shut = site(|_, one| {
+            let _ = write!(one, "HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n");
+        });
+        refused(&case, case.build(Case::url(&shut)), "was refused");
     }
 
     #[test]
@@ -583,6 +590,39 @@ mod tests {
         };
         refused(&case, build, "too little free space");
         assert!(site.asked.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_reasons_for_not_installing_read_well() {
+        let told = |converter: &Converter, why: &str| {
+            let told = install(converter);
+            let said = told["Why"].as_str().unwrap_or_default();
+            assert!(said.contains(why), "{why}: {told}");
+            assert_reason(said);
+        };
+        // No build for this computer
+        let case = Case::of(b"abc".into());
+        let none = Converter::new(&case.data);
+        none.detect_for_test(None);
+        if !none.can_install() {
+            told(&none, "not available");
+        }
+        // A data folder that is a file
+        let site = case.honest();
+        fs::write(&case.data, "x").unwrap();
+        told(
+            &case.converter(case.build(Case::url(&site))),
+            "cannot be written here",
+        );
+        fs::remove_file(&case.data).unwrap();
+        // A folder where the program is to go
+        let Some(case) = Case::new() else { return };
+        let site = case.honest();
+        let build = case.build(Case::url(&site));
+        let converter = case.converter(build);
+        let taken = place(&converter.folder(), &build).join("taken");
+        fs::create_dir_all(taken).unwrap();
+        told(&converter, "cannot be put in its place");
     }
 
     #[test]
@@ -634,7 +674,11 @@ mod tests {
         assert!(added(&folder, Some(&build)).is_none());
         let program = place(&folder, &build);
         fs::create_dir_all(program.parent().unwrap()).unwrap();
-        let why = |b| added(&folder, b).unwrap().unwrap_err();
+        let why = |b| {
+            let why = added(&folder, b).unwrap().unwrap_err();
+            assert_reason(&why);
+            why
+        };
         assert!(why(Some(&build)).contains("another version"));
         fs::write(&program, "abc").unwrap();
         assert_eq!(added(&folder, Some(&build)).unwrap().unwrap(), program);
