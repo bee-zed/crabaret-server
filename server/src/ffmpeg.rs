@@ -254,6 +254,81 @@ fn first_offset(traf: &[u8]) -> Option<i64> {
     Some(i64::from(offset as i32))
 }
 
+/// How far a fragment's time may be from the keyframe list's and still be that keyframe: MKV keeps
+/// times to the thousandth of a second
+const NEAR: f64 = 0.002;
+
+/// Puts the fragments of one run together into the pieces of the playlist. Every piece from the
+/// wanted one to the last is given out once, in order; one that the film turns out to have nothing
+/// for is empty.
+pub struct Pieces {
+    /// Where each piece starts, in seconds of the film, rising. The first starts at 0 and takes
+    /// everything before the second.
+    cuts: Vec<f64>,
+    /// The first piece this run is for. What comes before it is dropped.
+    first: usize,
+    /// The piece being gathered, and what there is of it
+    number: usize,
+    gathered: Vec<u8>,
+    /// Whether a picture from before the first piece has been seen, and one from it or later
+    early: bool,
+    reached: bool,
+}
+
+impl Pieces {
+    pub fn new(cuts: Vec<f64>, first: usize) -> Pieces {
+        Pieces {
+            cuts,
+            first,
+            number: first,
+            gathered: vec![],
+            early: false,
+            reached: false,
+        }
+    }
+
+    /// Takes the next fragment and gives the pieces that are complete with it, with their numbers.
+    /// An error when the run began too late to make its first piece.
+    pub fn add(&mut self, fragment: Fragment) -> io::Result<Vec<(usize, Vec<u8>)>> {
+        let mut done = vec![];
+        if let Some(at) = fragment.at {
+            let number = self
+                .cuts
+                .partition_point(|cut| *cut <= at + NEAR)
+                .saturating_sub(1);
+            if number < self.first {
+                self.early = true;
+                return Ok(done);
+            }
+            // With nothing dropped, nothing shows that the piece's own beginning was not missed
+            let late = self.cuts.get(self.first).is_some_and(|cut| at > cut + NEAR);
+            if self.first > 0 && !self.early && !self.reached && late {
+                return Err(broken("the run began after the piece it is for"));
+            }
+            self.reached = true;
+            while self.number < number {
+                done.push((self.number, std::mem::take(&mut self.gathered)));
+                self.number += 1;
+            }
+        } else if self.first > 0 && !self.reached {
+            return Ok(done);
+        }
+        if self.gathered.len() as u64 + fragment.bytes.len() as u64 > DATA {
+            return Err(broken("a piece of an impossible size"));
+        }
+        self.gathered.extend(fragment.bytes);
+        Ok(done)
+    }
+
+    /// The rest, once FFmpeg has reached the end of the film. Not for a run that was stopped: its
+    /// last piece is not whole.
+    pub fn finish(mut self) -> Vec<(usize, Vec<u8>)> {
+        (self.number..self.cuts.len())
+            .map(|number| (number, std::mem::take(&mut self.gathered)))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +475,66 @@ mod tests {
         }
     }
 
+    fn piece(at: Option<f64>, mark: u8) -> Fragment {
+        Fragment {
+            bytes: vec![mark],
+            at,
+        }
+    }
+    /// Feeds fragments to `Pieces` and collects everything it gives out
+    fn gathered(first: usize, all: &[(Option<f64>, u8)], whole: bool) -> Vec<(usize, Vec<u8>)> {
+        let mut pieces = Pieces::new(vec![0.0, 6.0, 12.0, 18.0], first);
+        let mut done = vec![];
+        for (at, mark) in all {
+            done.extend(pieces.add(piece(*at, *mark)).unwrap());
+        }
+        if whole {
+            done.extend(pieces.finish());
+        }
+        done
+    }
+
+    #[test]
+    fn fragments_become_pieces() {
+        let film = [
+            (None, 1),
+            (Some(1.5), 2),
+            (Some(4.0), 3),
+            // A keyframe written a little early is still the cut's
+            (Some(5.999), 4),
+            (None, 5),
+            (Some(8.0), 6),
+            (Some(18.0), 7),
+            (None, 8),
+        ];
+        let all = vec![
+            (0, vec![1, 2, 3]),
+            (1, vec![4, 5, 6]),
+            (2, vec![]),
+            (3, vec![7, 8]),
+        ];
+        assert_eq!(gathered(0, &film, true), all);
+        // A stopped run has not finished its last piece
+        assert_eq!(gathered(0, &film, false), all[..3]);
+        // A run for a later piece drops what comes before it
+        assert_eq!(gathered(1, &film, true), all[1..]);
+        assert_eq!(gathered(3, &film, true), all[3..]);
+        // A film that ends before the list says it will
+        assert_eq!(
+            gathered(1, &film[..4], true),
+            [(1, vec![4]), (2, vec![]), (3, vec![])]
+        );
+    }
+
+    #[test]
+    fn a_run_that_began_too_late() {
+        let mut pieces = Pieces::new(vec![0.0, 6.0, 12.0], 1);
+        assert!(pieces.add(piece(Some(7.0), 1)).is_err());
+        // From the start of the film there is nothing to miss
+        let mut pieces = Pieces::new(vec![0.0, 6.0], 0);
+        assert!(pieces.add(piece(Some(1.5), 1)).is_ok());
+    }
+
     #[test]
     fn what_ffmpeg_is_asked() {
         let film = std::env::temp_dir().join("-odd name; $(x) 'y'.mkv");
@@ -466,6 +601,39 @@ mod tests {
             }
         }
         assert_eq!(whole.iter().filter(|f| f.at.is_some()).count(), keys.len());
+        pieces_agree(film, video, &keys);
+    }
+
+    /// A run from the start and one from the middle make the same pieces of picture
+    fn pieces_agree(film: &Path, video: &str, keys: &[f64]) {
+        // A cut at every second keyframe
+        let mut cuts = vec![0.0];
+        cuts.extend(keys.iter().skip(2).step_by(2));
+        let made = |first: usize| {
+            let previous = keys.iter().rev().find(|k| **k < cuts[first] - NEAR);
+            let (start, fragments) =
+                converted(film, start_for(previous.copied(), cuts[first]), video);
+            let mut pieces = Pieces::new(cuts.clone(), first);
+            let mut done = vec![];
+            for fragment in fragments {
+                done.extend(pieces.add(fragment).unwrap());
+            }
+            done.extend(pieces.finish());
+            done.into_iter()
+                .map(|(number, bytes)| {
+                    let (_, inside) = taken_apart(&[start.clone(), bytes].concat()).unwrap();
+                    let times: Vec<f64> = inside.iter().filter_map(|f| f.at).collect();
+                    (number, times)
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = made(0);
+        assert_eq!(all.len(), cuts.len(), "{film:?}");
+        for (number, times) in &all[1..] {
+            assert!((times[0] - cuts[*number]).abs() < NEAR, "{film:?}: {all:?}");
+        }
+        let middle = cuts.len() / 2;
+        assert_eq!(made(middle), all[middle..], "{film:?}");
     }
 
     #[test]
