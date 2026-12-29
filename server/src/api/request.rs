@@ -14,10 +14,15 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, Method, StatusCode};
 use axum::response::Response;
+use bytes::Bytes;
 use serde_json::Value;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Semaphore;
+
+/// The most that is read of a picture sent as base64 text: enough for `portraits::MOST`
+const MOST_UPLOAD: usize = 7 << 20;
 
 pub async fn handle(
     State(app): State<Arc<App>>,
@@ -124,6 +129,8 @@ pub(super) async fn route(
             ("items", _) => Some(&["items"]),
             ("playeditems", _) => Some(&["userplayeditems"]),
             ("favoriteitems", _) => Some(&["userfavoriteitems"]),
+            // /Users/{id}/Images/{type} is the picture of that user
+            ("images", Some(_)) => Some(&["userimage"]),
             _ => None,
         };
         if let Some(to) = to {
@@ -202,14 +209,31 @@ pub(super) async fn route(
             .map(|m| (m.user.id.clone(), token.clone()))
             .unwrap_or_default(),
     };
+    // A picture for a user comes as base64 text: larger than other bodies, and not JSON
+    let upload = method == "POST" && seg[0] == "userimage";
+    if upload && me.is_none() {
+        return unauthorized();
+    }
     // The turn comes before the body, so that those who wait hold no memory
     if let Some(v) = visit.filter(|_| !who.is_empty()) {
         if !v.known(&who).await {
             return too_many("Too many requests at once.", 1);
         }
     }
+    // Only a few pictures are taken in at once: each is large
+    let _room = if upload {
+        static FEW: Semaphore = Semaphore::const_new(2);
+        match tokio::time::timeout(Duration::from_secs(10), FEW.acquire()).await {
+            Ok(Ok(place)) => Some(place),
+            _ => return too_many("Too many pictures are being sent at once.", 5),
+        }
+    } else {
+        None
+    };
     // What strangers may send is small, and it has to arrive in time
-    let most = if me.is_some() || !app.config().media_sign_in && low[0] == "videos" {
+    let most = if upload {
+        MOST_UPLOAD
+    } else if me.is_some() || !app.config().media_sign_in && low[0] == "videos" {
         2 << 20
     } else {
         64 << 10
@@ -221,6 +245,11 @@ pub(super) async fn route(
             Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
             Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
         };
+    let (bytes, sent) = if upload {
+        (Bytes::new(), bytes)
+    } else {
+        (bytes, Bytes::new())
+    };
     let body = if bytes.is_empty() {
         Value::Null
     } else {
@@ -253,6 +282,7 @@ pub(super) async fn route(
         parts,
         q,
         body,
+        sent,
         addr,
         me,
         token,

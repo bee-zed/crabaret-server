@@ -810,6 +810,9 @@ pub fn user(app: &App, u: &User) -> Value {
         "Configuration": c,
         "Policy": p,
     });
+    if let Some(p) = app.store.portrait(&u.id) {
+        m["PrimaryImageTag"] = p.tag.into();
+    }
     if u.last_login > 0 {
         m["LastLoginDate"] = iso(u.last_login).into();
         m["LastActivityDate"] = iso(app

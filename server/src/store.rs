@@ -95,6 +95,10 @@ pub struct Store {
     /// goes up when somebody chooses a title by hand
     pub choices: AtomicU64,
     pub pictures: std::path::PathBuf,
+    /// the pictures people give themselves (`portraits.rs`)
+    pub portraits: std::path::PathBuf,
+    /// one change of such a picture at a time
+    pub portrait_change: Mutex<()>,
     pub reading: crate::guard::Reading,
     users: RwLock<HashMap<String, User>>,
     sessions: RwLock<HashMap<String, Session>>,
@@ -314,6 +318,8 @@ impl Store {
             ended: tokio::sync::watch::channel(()).0,
             choices: AtomicU64::new(1),
             pictures: dir.join("pictures"),
+            portraits: dir.join("people"),
+            portrait_change: Mutex::new(()),
             reading: crate::guard::Reading::new(dir),
             users: RwLock::new(users),
             sessions: RwLock::new(sessions),
@@ -561,6 +567,11 @@ impl Store {
         self.run("delete from users where id=?1", [id]);
         m.remove(id);
         drop(m);
+        if let Err(x) = self.remove_portrait(id) {
+            log(format!(
+                "could not delete the picture of a removed user: {x}"
+            ));
+        }
         self.end_sessions(id, None);
         self.data.write().unwrap().remove(id);
         self.rights_changed();

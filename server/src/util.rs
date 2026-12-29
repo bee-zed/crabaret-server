@@ -21,6 +21,38 @@ pub fn random_hex(bytes: usize) -> String {
     getrandom::getrandom(&mut b).expect("the system has no random numbers");
     hex(&b)
 }
+/// Reads base64 text, line breaks and all. None for anything that is not base64.
+pub fn from_base64(text: &[u8]) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    // Six bits come in with each character, and a byte goes out as soon as eight are there
+    let (mut bits, mut count, mut length, mut padding) = (0u32, 0, 0, 0);
+    for &c in text.iter().filter(|c| !c.is_ascii_whitespace()) {
+        length += 1;
+        if c == b'=' {
+            padding += 1;
+            continue;
+        }
+        let six = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        // Nothing may follow the padding
+        if padding > 0 {
+            return None;
+        }
+        bits = (bits << 6 | u32::from(six)) & 0x3fff;
+        count += 6;
+        if count >= 8 {
+            count -= 8;
+            out.push((bits >> count) as u8);
+        }
+    }
+    (length % 4 == 0 && padding <= 2).then_some(out)
+}
 /// Accepts an id with or without dashes; anything else is None.
 pub fn norm_id(s: &str) -> Option<String> {
     let t: String = s
@@ -178,6 +210,29 @@ mod tests {
         }
         assert_eq!(parse_date("2017-13-01"), None);
         assert_eq!(parse_date("né"), None);
+    }
+    #[test]
+    fn base64() {
+        for (text, bytes) in [
+            ("", &b""[..]),
+            ("Zg==", b"f"),
+            ("Zm8=", b"fo"),
+            ("Zm9v", b"foo"),
+            ("Zm9v\r\nYmFy", b"foobar"),
+            ("/+8A", &[0xff, 0xef, 0]),
+        ] {
+            assert_eq!(from_base64(text.as_bytes()).as_deref(), Some(bytes));
+        }
+        for bad in [
+            "Zg",
+            "Zg=",
+            "Zg==Zg==",
+            "Z===",
+            "Zm9*",
+            "data:image/png;base64,Zg==",
+        ] {
+            assert_eq!(from_base64(bad.as_bytes()), None, "{bad}");
+        }
     }
     #[test]
     fn ids() {

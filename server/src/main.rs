@@ -29,6 +29,7 @@ mod pack;
 mod picture;
 mod platform;
 mod playback;
+mod portraits;
 mod prepare;
 mod probe;
 mod query;

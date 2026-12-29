@@ -7,6 +7,7 @@ mod home;
 mod items;
 mod module;
 mod playback_info;
+mod portraits;
 mod public;
 mod request;
 mod sessions;
@@ -46,6 +47,8 @@ struct Ctx<'a> {
     parts: &'a Parts,
     q: Query,
     body: Value,
+    /// the body of a picture upload, as it came; `body` is then empty
+    sent: bytes::Bytes,
     addr: SocketAddr,
     me: Option<Caller>,
     token: String,
@@ -82,6 +85,10 @@ async fn open(
         ("GET", ["items", id, "images", kind]) | ("GET", ["items", id, "images", kind, _]) => {
             files::picture(c, id, kind).await
         }
+        // A user's picture. The older address, /Users/{id}/Images/{type}, arrives here as well.
+        ("GET", ["userimage"]) | ("GET", ["userimage", _]) | ("GET", ["userimage", _, _]) => {
+            portraits::picture(c).await
+        }
         _ => return None,
     })
 }
@@ -117,6 +124,9 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("POST", ["users", "configuration"]) => accounts::configuration(&r, None)?,
         ("POST", ["users", id, "configuration"]) => accounts::configuration(&r, Some(id))?,
         ("POST", ["users", id, "policy"]) => accounts::policy(&r, id)?,
+        ("POST", ["userimage"]) | ("POST", ["userimage", _]) | ("POST", ["userimage", _, _]) => {
+            portraits::upload(&r)?
+        }
         // people who wait for an administrator
         ("GET", ["crabaret", "waiting"]) => accounts::waiting(&r)?,
         ("POST" | "DELETE", ["crabaret", "waiting", id]) => {
