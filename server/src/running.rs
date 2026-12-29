@@ -355,12 +355,15 @@ fn put(shared: &Shared, film: &Film, number: u64, name: &str, bytes: &[u8]) -> i
 
 /// Writes one piece, notes that the next one is being made, and makes room
 fn keep(shared: &Shared, film: &Film, number: u64, n: usize, bytes: &[u8]) -> io::Result<bool> {
+    // Nothing is read while the disk is written to: a slow one is not FFmpeg's stall
+    shared.lock().reading = None;
     if !put(shared, film, number, &name(n), bytes)? {
         return Ok(false);
     }
     let at = {
         let mut state = shared.lock();
         state.next = n + 1;
+        state.reading = Some(Instant::now());
         state.at
     };
     for old in too_many(&sizes(&film.dir), at, n, KEPT) {
