@@ -103,6 +103,15 @@ try {
     is('stopped: no FFmpeg', await gone(), ffmpegs());
     is('and no pieces', await until(() => onDisk() === 0), onDisk());
 
+    // Opened in the middle of the film, as when somebody goes on where they were
+    v = await open(me, { StartTimeTicks: 600000000 });
+    const later = await ask('GET', v.url), starts = [...later.text.matchAll(/#EXTINF:([\d.]+),/g)].reduce((a, m) => [...a, a.at(-1) + Number(m[1])], [0]);
+    const middle = starts.findIndex(s => s > 60) - 1;
+    const begin = await ask('GET', `${v.base}/v-start.mp4`), there = await ask('GET', `${v.base}/${piece(middle)}`);
+    is('opened at 60 s: the start piece and the piece of that moment', middle > 0 && begin.status === 200 && there.status === 200 && there.bytes.includes('moof'), [middle, begin.status, there.status]);
+    is('made by a run that began there, not at the start', ffmpegs().length <= 1 && !fs.existsSync(`${D}/watching/${v.ticket}/${piece(0)}`), ffmpegs());
+    await ask('DELETE', `/Videos/ActiveEncodings?playSessionId=${v.ticket}`, null, me); await gone();
+
     // An FFmpeg that dies: the player is told, and it is not started again and again
     v = await open(me); await ask('GET', v.url); await ask('GET', `${v.base}/${piece(0)}`); await rest(1500);
     was = ffmpegs()[0]; process.kill(was, 'SIGKILL');
