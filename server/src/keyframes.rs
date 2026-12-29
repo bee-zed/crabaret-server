@@ -16,6 +16,11 @@ use std::path::Path;
 /// Above any real film: three hours of pictures that are all keyframes, at 60 a second
 const LIMIT: usize = 1_000_000;
 const TRACKS: usize = 200;
+/// A piece of the playlist is at least this long, in seconds, unless it is the last one
+const PIECE: f64 = 6.0;
+/// A film with keyframes further apart than this is not cut: a player would have to wait for such
+/// a piece, and the server has to hold the whole of it in memory
+const GAP: f64 = 32.0;
 
 pub fn keyframes(path: &Path) -> Option<Vec<f64>> {
     let mut times = if probe::is_mkv(path) {
@@ -26,6 +31,34 @@ pub fn keyframes(path: &Path) -> Option<Vec<f64>> {
     times.sort_by(f64::total_cmp);
     times.dedup();
     (!times.is_empty()).then_some(times)
+}
+
+/// Where the pieces of the playlist start, in seconds on the film's time line: the first at 0, and
+/// each next one at the first keyframe that lies at least `PIECE` after the start before it.
+/// `keyframes`: rising, as `keyframes` gives them; `seconds`: how long the film is. The reason when
+/// the film cannot be cut.
+pub fn cuts(keyframes: &[f64], seconds: f64) -> Result<Vec<f64>, &'static str> {
+    if keyframes.is_empty() || !seconds.is_finite() || seconds <= 0.0 {
+        return Err("its index of keyframes cannot be used");
+    }
+    // Stretches without a keyframe, the beginning and the end of the film among them
+    let mut before = 0.0;
+    for next in keyframes.iter().copied().chain([seconds]) {
+        if next - before > GAP {
+            return Err("its keyframes are too far apart to cut it into pieces");
+        }
+        before = next.max(before);
+    }
+    let mut cuts = vec![0.0];
+    // Never at the first keyframe: there is no picture before it that a piece could hold. The film
+    // may start before its picture does.
+    for key in &keyframes[1..] {
+        // Lengths written in files are not exact: no piece for the last moment of a film
+        if *key >= cuts[cuts.len() - 1] + PIECE && *key < seconds - 0.5 {
+            cuts.push(*key);
+        }
+    }
+    Ok(cuts)
 }
 
 fn mkv(path: &Path) -> Option<Vec<f64>> {
@@ -399,6 +432,38 @@ mod tests {
     }
 
     /// Cut short anywhere, or with any byte changed, nothing panics
+    #[test]
+    fn films_are_cut_at_keyframes() {
+        let every = |seconds: f64, count: u32| -> Vec<f64> {
+            (0..count).map(|n| f64::from(n) * seconds).collect()
+        };
+        // A keyframe every 2 s: every third one. Every 10 s: each one.
+        assert_eq!(cuts(&every(2.0, 10), 20.0), Ok(vec![0.0, 6.0, 12.0, 18.0]));
+        assert_eq!(cuts(&every(10.0, 3), 30.0), Ok(vec![0.0, 10.0, 20.0]));
+        // Uneven ones: the first that is far enough, however far
+        let uneven = [0.0, 5.9, 6.1, 9.0, 12.0, 30.0];
+        assert_eq!(cuts(&uneven, 40.0), Ok(vec![0.0, 6.1, 30.0]));
+        // The picture starts after the sound: the first piece still begins at 0
+        assert_eq!(cuts(&[1.5, 3.5, 7.5], 10.0), Ok(vec![0.0, 7.5]));
+        assert_eq!(cuts(&[8.0, 14.0], 20.0), Ok(vec![0.0, 14.0]));
+        // A keyframe at the very end, or past it, is no start of a piece
+        assert_eq!(cuts(&[0.0, 6.0, 12.0], 12.2), Ok(vec![0.0, 6.0]));
+        assert_eq!(cuts(&[0.0, 6.0, 12.0], 9.0), Ok(vec![0.0, 6.0]));
+    }
+
+    #[test]
+    fn films_that_cannot_be_cut() {
+        let far = "its keyframes are too far apart to cut it into pieces";
+        assert_eq!(cuts(&[0.0, 40.0], 50.0), Err(far));
+        // At the beginning and at the end too
+        assert_eq!(cuts(&[40.0, 41.0], 50.0), Err(far));
+        assert_eq!(cuts(&[0.0, 2.0], 50.0), Err(far));
+        let unusable = "its index of keyframes cannot be used";
+        assert_eq!(cuts(&[], 50.0), Err(unusable));
+        assert_eq!(cuts(&[0.0], 0.0), Err(unusable));
+        assert_eq!(cuts(&[0.0], f64::NAN), Err(unusable));
+    }
+
     #[test]
     fn damaged_files_do_not_panic() {
         let ctts = atom(b"ctts", list(0, &[&[8, 200]]));
