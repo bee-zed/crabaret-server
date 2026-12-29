@@ -752,33 +752,52 @@ impl Store {
             }
         }
     }
-    /// An app that was updated keeps its sign-in and names its new version with each request.
-    /// Written only when it differs, letter case aside. Not for a cast receiver, which borrows the
-    /// sign-in of another app, nor for the phone app's own sign-in, which the web app uses under
-    /// names of its own.
+    /// An app that was updated keeps its sign-in and names its new version with each request, and
+    /// a device may be given another name. Written only when one differs, letter case aside. The
+    /// name of the app stays as at sign-in. Not for a cast receiver, which borrows the sign-in of
+    /// another app, nor for the phone app's own sign-in, which the web app uses under names of its
+    /// own.
     pub fn refresh(&self, token: &str, auth: &HashMap<String, String>) {
-        let differs = |new: &str, old: &str| {
-            !new.trim().is_empty() && new != old && new.to_lowercase() != old.to_lowercase()
-        };
-        let Some(version) = auth_part(auth, "version") else {
-            return;
-        };
-        let wanted = |s: &Session| {
+        let version = auth_part(auth, "version");
+        let device = auth_part(auth, "device");
+        // What differs from the sign-in, of the version and the device's name
+        let changes = |s: &Session| {
             let client = auth_part(auth, "client").unwrap_or_else(|| s.client.clone());
-            s.device_id != OWN_APP
-                && !client.to_lowercase().contains("chromecast")
-                && differs(&version, &s.version)
+            if s.device_id == OWN_APP || client.to_lowercase().contains("chromecast") {
+                return (None, None);
+            }
+            let differs = |new: &&String, old: &str| {
+                !new.trim().is_empty()
+                    && new.as_str() != old
+                    && new.to_lowercase() != old.to_lowercase()
+            };
+            (
+                version.as_ref().filter(|v| differs(v, &s.version)),
+                device.as_ref().filter(|v| differs(v, &s.device)),
+            )
         };
         // Nearly every request ends here, having only read
-        if !self.sessions.read().unwrap().get(token).is_some_and(wanted) {
+        let same = |s: &Session| changes(s) == (None, None);
+        if self.sessions.read().unwrap().get(token).is_none_or(same) {
             return;
         }
-        if let Some(s) = self.sessions.write().unwrap().get_mut(token) {
-            s.version = version.clone();
-        }
+        let (version, device) = {
+            let mut m = self.sessions.write().unwrap();
+            let Some(s) = m.get_mut(token) else {
+                return;
+            };
+            let (version, device) = changes(s);
+            if let Some(v) = version {
+                s.version.clone_from(v)
+            }
+            if let Some(d) = device {
+                s.device.clone_from(d)
+            }
+            (s.version.clone(), s.device.clone())
+        };
         self.run(
-            "update sessions set version=?2 where token=?1",
-            params![token, version],
+            "update sessions set version=?2, device=?3 where token=?1",
+            params![token, version, device],
         );
     }
 
@@ -1307,6 +1326,40 @@ mod tests {
         let own = s.sign_in(&mut u, "This phone", OWN_APP, "web", "1").token;
         s.refresh(&own, &named("Version=\"2\""));
         assert_eq!(s.session(&own).unwrap().version, "1");
+        drop(s);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    #[test]
+    fn a_sign_in_takes_the_new_name_of_a_device() {
+        let d = std::env::temp_dir().join(format!("store-{}", random_hex(4)));
+        let s = Store::open(&d).unwrap();
+        let mut u = s.add_user("ana", "", "", "secret", true).unwrap();
+        let t = s.sign_in(&mut u, "Old phone", "1", "web", "1").token;
+        let held = |s: &Store| {
+            let x = s.session(&t).unwrap();
+            (x.device, x.client, x.version)
+        };
+        let is = |a: &str, b: &str, c: &str| (a.to_string(), b.to_string(), c.to_string());
+        for v in ["Device=\"\"", "Device=\"%20\"", "Device=\"OLD%20PHONE\""] {
+            s.refresh(&t, &named(v));
+            assert_eq!(held(&s), is("Old phone", "web", "1"), "{v}");
+        }
+        s.refresh(&t, &named("Client=\"Chromecast\", Device=\"TV\""));
+        assert_eq!(held(&s), is("Old phone", "web", "1"));
+        // The name of the app is not taken
+        s.refresh(&t, &named("Client=\"other\", Device=\"New%20phone\""));
+        assert_eq!(held(&s), is("New phone", "web", "1"));
+        drop(s);
+        let s = Store::open(&d).unwrap();
+        assert_eq!(held(&s), is("New phone", "web", "1"));
+        let long = named(&format!("Device=\"{}\"", "n".repeat(500)));
+        s.refresh(&t, &long);
+        assert_eq!(held(&s), is(&"n".repeat(200), "web", "1"));
+        s.run("update sessions set device='by hand'", []);
+        s.refresh(&t, &long);
+        drop(s);
+        let s = Store::open(&d).unwrap();
+        assert_eq!(held(&s), is("by hand", "web", "1"));
         drop(s);
         std::fs::remove_dir_all(d).unwrap();
     }
