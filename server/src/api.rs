@@ -240,6 +240,7 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         // this server's own settings
         ("GET", ["crabaret", what @ ("settings" | "folders")]) => admin::settings(&r, what).await?,
         ("POST", ["crabaret", "settings"]) => admin::change_settings(&r).await?,
+        ("GET", ["crabaret", "converter"]) => admin::converter(&r)?,
         ("GET", ["crabaret", "update"]) => admin::update(&r)?,
         ("POST", ["crabaret", "update"]) => admin::check_update(&r).await?,
         ("DELETE", ["crabaret", "prepared"]) => admin::delete_prepared(&r).await?,

@@ -6,6 +6,7 @@ use crate::http::{done, empty, missing, ok, reply};
 use crate::library::Kind;
 use crate::prepare;
 use crate::util::norm_id;
+use crate::App;
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -64,6 +65,16 @@ pub(super) async fn change_settings(r: &Signed<'_>) -> Out {
     let (a, b) = (r.c.app.clone(), r.c.body.clone());
     let changed = tokio::task::spawn_blocking(move || crate::settings::change(&a, &b));
     Ok(answer(changed.await))
+}
+
+/// How the converter is doing
+pub(super) fn converter(r: &Signed) -> Out {
+    r.admin()?;
+    Ok(ok(converter_status(r.c.app)))
+}
+
+fn converter_status(app: &App) -> Value {
+    app.converter.status(cfg!(target_os = "android"))
 }
 
 pub(super) fn update(r: &Signed) -> Out {

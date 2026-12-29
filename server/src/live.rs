@@ -298,9 +298,7 @@ pub fn able(app: &App) -> bool {
 /// Whether FFmpeg may convert films' sound here now: there is one that passed, the owner allows
 /// converting, and no phone is there to do the converting
 pub fn sound_able(app: &App) -> bool {
-    app.control.is_none()
-        && app.config().convert_live
-        && app.converter.lock().unwrap().found().is_some()
+    app.control.is_none() && app.config().convert_live && app.converter.found().is_some()
 }
 /// Why a film that needs more than FFmpeg's help, or more than is there, is not converted: the end
 /// of the sentence "the server cannot convert it: ..."
@@ -312,7 +310,7 @@ fn why_not_here(app: &App) -> &'static str {
     if cfg!(target_os = "android") {
         return "it only converts in the Crabaret Server app for Android";
     }
-    match &*app.converter.lock().unwrap() {
+    match &*app.converter.state() {
         addon::State::Ready(_) if !app.config().convert_live => turned_off,
         addon::State::Ready(_) => {
             "it can only convert the sound here, not the picture, its size or this kind of file"
@@ -485,8 +483,6 @@ fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<run
     let never = |why: &'static str| No::Never(why.into());
     let found = app
         .converter
-        .lock()
-        .unwrap()
         .found()
         .ok_or(never("the converter is not there"))?;
     let track = i

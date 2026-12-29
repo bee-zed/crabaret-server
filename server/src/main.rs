@@ -112,7 +112,7 @@ pub struct App {
     /// the film that is converted while somebody watches it
     pub watching: Mutex<Option<live::Live>>,
     /// the FFmpeg that converts films' sound, if there is one
-    pub converter: Mutex<addon::State>,
+    pub converter: addon::Converter,
     /// films the phone has turned out not to manage
     pub unfit: Mutex<std::collections::HashMap<String, String>>,
     pub changing: Mutex<()>,
@@ -487,6 +487,7 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(dir.join("watching"));
     let control = std::env::var("MODULE_TOKEN").ok().filter(|t| t.len() >= 16);
+    let converter = addon::Converter::new(&dir);
     let app = Arc::new(App {
         store,
         dir,
@@ -511,7 +512,7 @@ fn main() {
         roots: settings::roots(),
         converting: Mutex::new(Value::Null),
         watching: Mutex::new(None),
-        converter: Default::default(),
+        converter,
         unfit: Default::default(),
         changing: Mutex::new(()),
         made: Default::default(),
@@ -582,7 +583,9 @@ async fn run(app: Arc<App>, parent: bool) {
     tokio::spawn(update::run(app.clone()));
     // It runs other programs and waits for them, so it has a thread of its own
     let a = app.clone();
-    std::thread::spawn(move || addon::look_for_one(&a));
+    if let Ok(claim) = app.converter.claim(addon::Job::Testing) {
+        std::thread::spawn(move || addon::look_for_one(&a, claim));
+    }
     if parent {
         let a = app.clone();
         std::thread::spawn(move || {

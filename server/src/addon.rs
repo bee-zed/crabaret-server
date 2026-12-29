@@ -2,13 +2,14 @@
 //! do the job. FFmpeg is not part of this program, and no film is handed to one that has not passed
 //! these checks.
 use crate::{ffmpeg, platform, probe, util::*, App};
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     ffi::{OsStr, OsString},
     io::Read,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::{mpsc, Arc},
+    sync::{mpsc, Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -24,7 +25,7 @@ const MAY_LACK: [(&str, &str); 3] = [
 ];
 
 /// What is known about the converter
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub enum State {
     /// Still looking, just after the start
     #[default]
@@ -51,6 +52,13 @@ impl State {
 pub enum Source {
     /// Named in config.json, or found on the computer
     System,
+}
+impl Source {
+    fn name(self) -> &'static str {
+        match self {
+            Source::System => "system",
+        }
+    }
 }
 
 /// An FFmpeg that passed
@@ -82,18 +90,122 @@ impl Found {
     }
 }
 
-/// Looks for the converter and writes down what it found. It runs other programs and waits for
-/// them: not for a thread that answers requests.
-pub fn look_for_one(app: &App) {
-    let state = if cfg!(target_os = "android") {
+/// Why there is no converter in the phone app
+const PHONE: &str = "The phone app already converts with the phone's own video chip.";
+
+/// Work on the converter. There is one piece of it at a time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Job {
+    Testing,
+    Removing,
+}
+
+/// The work is its holder's until this is gone, also when that ends in a panic
+pub struct Claim(Arc<Mutex<Option<Job>>>);
+impl Drop for Claim {
+    fn drop(&mut self) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// The server's converter: what was found, and what is being done about it
+#[derive(Default)]
+pub struct Converter {
+    /// The server's folder for add-ons, `<data>/addons`
+    addons: PathBuf,
+    state: Mutex<State>,
+    job: Arc<Mutex<Option<Job>>>,
+    /// What was wrong with those passed over, when another one is used
+    passed_over: Mutex<String>,
+}
+impl Converter {
+    pub fn new(data: &Path) -> Converter {
+        Converter {
+            addons: data.join("addons"),
+            ..Default::default()
+        }
+    }
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// The FFmpeg to convert with, if there is one
+    pub fn found(&self) -> Option<Arc<Found>> {
+        self.state().found()
+    }
+    /// Where the added FFmpeg lives
+    pub fn folder(&self) -> PathBuf {
+        self.addons.join("ffmpeg")
+    }
+    /// Takes the work, unless somebody has it
+    pub fn claim(&self, job: Job) -> Result<Claim, String> {
+        let mut held = self.job.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_some() {
+            return Err("The converter is busy. Try again in a moment.".into());
+        }
+        *held = Some(job);
+        Ok(Claim(self.job.clone()))
+    }
+    fn job(&self) -> Option<Job> {
+        *self.job.lock().unwrap_or_else(|e| e.into_inner())
+    }
+    /// What an administrator is told. `phone`: this is the server inside the phone app.
+    pub fn status(&self, phone: bool) -> Value {
+        let job = self.job();
+        let found = self.found().filter(|_| !phone);
+        let passed_over = self.passed_over.lock().unwrap().clone();
+        let why_not = match &*self.state() {
+            State::Failed(why) => Some(why.clone()),
+            _ => None,
+        };
+        let (state, why) = if phone {
+            ("unavailable", Some(PHONE.to_string()))
+        } else if job.is_some() {
+            ("testing", None)
+        } else {
+            match &*self.state() {
+                State::Ready(_) => ("ready", Some(passed_over).filter(|w| !w.is_empty())),
+                State::Looking => ("testing", None),
+                State::Unavailable => ("unavailable", Some(PHONE.to_string())),
+                State::Absent => ("absent", None),
+                State::Failed(_) => ("failed", why_not),
+            }
+        };
+        json!({
+            "State": state,
+            "Source": found.as_ref().map(|f| f.source.name()),
+            "Version": found.as_ref().map(|f| &f.version),
+            "DownloadBytes": null,
+            "InstalledBytes": null,
+            "Done": 0,
+            "CanInstall": false,
+            "Why": why,
+        })
+    }
+    /// Looks for an FFmpeg and writes down what it found. It runs other programs and waits for
+    /// them: not for a thread that answers requests.
+    fn detect(&self, configured: &str, path: Option<&OsStr>) {
+        let (state, passed_over) = look(configured, path, &self.addons, LIMIT);
+        *self.passed_over.lock().unwrap() = passed_over.join("; ");
+        *self.state() = state;
+        for why in passed_over {
+            log(why)
+        }
+    }
+}
+
+/// Looks for the converter, as at the start and when an administrator asks for a test
+pub fn look_for_one(app: &App, _claim: Claim) {
+    if cfg!(target_os = "android") {
         // The phone app converts with the phone's own video chip
-        State::Unavailable
+        *app.converter.state() = State::Unavailable;
     } else {
         let configured = app.config().ffmpeg_path.clone();
         let path = std::env::var_os("PATH");
-        look(&configured, path.as_deref(), &app.dir.join("addons"), LIMIT)
-    };
-    match &state {
+        app.converter.detect(&configured, path.as_deref());
+    }
+    // What could not be converted before may be now
+    app.unfit.lock().unwrap().clear();
+    match &*app.converter.state() {
         State::Ready(found) => {
             let lacks = found.lacks();
             log(format!(
@@ -110,7 +222,6 @@ pub fn look_for_one(app: &App) {
         State::Failed(why) => log(format!("the converter cannot be used: {why}")),
         _ => {}
     }
-    *app.converter.lock().unwrap() = state;
 }
 
 /// The FFmpegs to try, the best first
@@ -133,7 +244,13 @@ fn candidates(configured: &str, path: Option<&OsStr>) -> Vec<(PathBuf, Source)> 
     all
 }
 
-fn look(configured: &str, path: Option<&OsStr>, scratch: &Path, limit: Duration) -> State {
+/// The first FFmpeg that passes, and why those before it did not
+fn look(
+    configured: &str,
+    path: Option<&OsStr>,
+    scratch: &Path,
+    limit: Duration,
+) -> (State, Vec<String>) {
     let mut wrong = vec![];
     for (program, source) in candidates(configured, path) {
         let checked = if program.is_absolute() {
@@ -142,19 +259,14 @@ fn look(configured: &str, path: Option<&OsStr>, scratch: &Path, limit: Duration)
             Err("it is not written as a full path".into())
         };
         match checked {
-            Ok(found) => {
-                for why in wrong {
-                    log(why)
-                }
-                return State::Ready(Arc::new(found));
-            }
+            Ok(found) => return (State::Ready(Arc::new(found)), wrong),
             Err(why) => wrong.push(format!("{}: {why}", program.display())),
         }
     }
     if wrong.is_empty() {
-        State::Absent
+        (State::Absent, wrong)
     } else {
-        State::Failed(wrong.join("; "))
+        (State::Failed(wrong.join("; ")), vec![])
     }
 }
 
@@ -358,6 +470,33 @@ mod tests {
     }
 
     #[test]
+    fn what_an_administrator_is_told() {
+        let folder = Folder::new();
+        let converter = Converter::new(&folder.0);
+        let told = |c: &Converter| {
+            let v = c.status(false);
+            (
+                v["State"].as_str().unwrap().to_string(),
+                v["Why"].as_str().map(String::from),
+            )
+        };
+        assert_eq!(told(&converter), ("testing".into(), None));
+        *converter.state() = State::Absent;
+        assert_eq!(told(&converter), ("absent".into(), None));
+        *converter.state() = State::Failed("no luck".into());
+        assert_eq!(told(&converter), ("failed".into(), Some("no luck".into())));
+        let held = converter.claim(Job::Testing).unwrap();
+        assert!(converter.claim(Job::Removing).is_err());
+        assert_eq!(told(&converter), ("testing".into(), None));
+        drop(held);
+        assert!(converter.claim(Job::Removing).is_ok());
+        let v = converter.status(true);
+        assert_eq!(v["State"], "unavailable");
+        assert_eq!(v["CanInstall"], false);
+        assert_eq!(v["Why"], PHONE);
+    }
+
+    #[test]
     fn which_sounds_it_reads() {
         let found = Found {
             program: "/x".into(),
@@ -465,11 +604,11 @@ mod tests {
             let garbage = folder.0.join("ffmpeg");
             std::fs::write(&garbage, [0, 159, 146, 150]).unwrap();
             assert!(check(&garbage, Source::System, &folder.0, LIMIT).is_err());
-            let none = |path: &str| look("", Some(OsStr::new(path)), &folder.0, LIMIT);
+            let none = |path: &str| look("", Some(OsStr::new(path)), &folder.0, LIMIT).0;
             assert!(matches!(none("/nowhere"), State::Absent));
             // A folder that is not written out in full is passed over
             assert!(matches!(none("."), State::Absent));
-            let named = look("ffmpeg", None, &folder.0, LIMIT);
+            let named = look("ffmpeg", None, &folder.0, LIMIT).0;
             assert!(matches!(named, State::Failed(why) if why.contains("full path")));
         }
     }
