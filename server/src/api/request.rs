@@ -179,7 +179,8 @@ pub(super) async fn route(
     };
     let me = caller();
     if me.is_some() {
-        app.store.touch(&token)
+        app.store.touch(&token);
+        app.store.refresh(&token, &auth)
     }
     if low[0] == "socket" {
         let Some(me) = me else { return unauthorized() };

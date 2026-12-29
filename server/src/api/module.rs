@@ -7,7 +7,7 @@ use super::Ctx;
 use crate::http::{done, empty, missing, ok, reply};
 use crate::library::Kind;
 use crate::platform::memory;
-use crate::store::{good_password, hash};
+use crate::store::{good_password, hash, OWN_APP};
 use crate::util::{norm_id, now, TICKS};
 use crate::{brand, dto, prepare};
 use axum::http::StatusCode;
@@ -193,7 +193,7 @@ pub(super) fn sign_in(c: &Ctx) -> Response {
     let s = store.sign_in(
         &mut u,
         "This phone",
-        "crabaret-app",
+        OWN_APP,
         brand::NAME,
         env!("CARGO_PKG_VERSION"),
     );

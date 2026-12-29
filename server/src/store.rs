@@ -1,6 +1,7 @@
 //! What must survive a restart: people, sign-ins, progress, preferences, and what the last scan
 //! learned about each file.
 use crate::{
+    http::auth_part,
     probe::Probe,
     tracks::{Choice, SOUND, WORDS},
     util::*,
@@ -48,6 +49,9 @@ impl User {
         }
     }
 }
+/// The device id of the phone app's own sign-in
+pub const OWN_APP: &str = "crabaret-app";
+
 #[derive(Clone, Debug)]
 pub struct Session {
     pub token: String,
@@ -748,6 +752,35 @@ impl Store {
             }
         }
     }
+    /// An app that was updated keeps its sign-in and names its new version with each request.
+    /// Written only when it differs, letter case aside. Not for a cast receiver, which borrows the
+    /// sign-in of another app, nor for the phone app's own sign-in, which the web app uses under
+    /// names of its own.
+    pub fn refresh(&self, token: &str, auth: &HashMap<String, String>) {
+        let differs = |new: &str, old: &str| {
+            !new.trim().is_empty() && new != old && new.to_lowercase() != old.to_lowercase()
+        };
+        let Some(version) = auth_part(auth, "version") else {
+            return;
+        };
+        let wanted = |s: &Session| {
+            let client = auth_part(auth, "client").unwrap_or_else(|| s.client.clone());
+            s.device_id != OWN_APP
+                && !client.to_lowercase().contains("chromecast")
+                && differs(&version, &s.version)
+        };
+        // Nearly every request ends here, having only read
+        if !self.sessions.read().unwrap().get(token).is_some_and(wanted) {
+            return;
+        }
+        if let Some(s) = self.sessions.write().unwrap().get_mut(token) {
+            s.version = version.clone();
+        }
+        self.run(
+            "update sessions set version=?2 where token=?1",
+            params![token, version],
+        );
+    }
 
     // progress and favourites
     pub fn data(&self, user: &str, item: &str) -> UserData {
@@ -1219,6 +1252,61 @@ mod tests {
         let s = Store::open(&d).unwrap();
         assert_eq!(s.session(&token).unwrap().user, id);
         assert_eq!(s.data(&id, "x").position, 5);
+        drop(s);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// What a request with these values in its Authorization header brings
+    fn named(values: &str) -> HashMap<String, String> {
+        let mut h = axum::http::HeaderMap::new();
+        h.insert(
+            "authorization",
+            format!("MediaBrowser {values}").parse().unwrap(),
+        );
+        crate::http::auth_parts(&h)
+    }
+    #[test]
+    fn a_sign_in_takes_the_version_of_an_updated_app() {
+        let d = std::env::temp_dir().join(format!("store-{}", random_hex(4)));
+        let s = Store::open(&d).unwrap();
+        let mut u = s.add_user("ana", "", "", "secret", true).unwrap();
+        let t = s.sign_in(&mut u, "tv", "1", "web", "0.5.3-rc").token;
+        let held = |s: &Store| s.session(&t).unwrap().version;
+        // Nothing, nothing but space, or other letter case only
+        for v in [
+            "",
+            "Version=\"\"",
+            "Version=\"%20\"",
+            "Version=\"0.5.3-RC\"",
+        ] {
+            s.refresh(&t, &named(v));
+            assert_eq!(held(&s), "0.5.3-rc", "{v}");
+        }
+        s.refresh(&t, &named("Client=\"Chromecast\", Version=\"9\""));
+        assert_eq!(held(&s), "0.5.3-rc");
+        s.refresh(&t, &named("Client=\"web\", Version=\"0.5.4\""));
+        assert_eq!(held(&s), "0.5.4");
+        drop(s);
+        let s = Store::open(&d).unwrap();
+        assert_eq!(held(&s), "0.5.4");
+        // The same version again writes nothing: what was put there by hand stays
+        s.run("update sessions set version='by hand'", []);
+        s.refresh(&t, &named("Version=\"0.5.4\""));
+        drop(s);
+        let s = Store::open(&d).unwrap();
+        assert_eq!(held(&s), "by hand");
+        // A long one is kept at the length that sign-in keeps, and is not written twice
+        let long = named(&format!("Version=\"{}\"", "9".repeat(500)));
+        s.refresh(&t, &long);
+        assert_eq!(held(&s), "9".repeat(200));
+        s.run("update sessions set version='by hand'", []);
+        s.refresh(&t, &long);
+        drop(s);
+        let s = Store::open(&d).unwrap();
+        assert_eq!(held(&s), "by hand");
+        // The phone app's own sign-in keeps what it was given
+        let own = s.sign_in(&mut u, "This phone", OWN_APP, "web", "1").token;
+        s.refresh(&own, &named("Version=\"2\""));
+        assert_eq!(s.session(&own).unwrap().version, "1");
         drop(s);
         std::fs::remove_dir_all(d).unwrap();
     }
