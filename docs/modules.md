@@ -82,6 +82,79 @@ A new number in `run` means: leave the present work and begin at piece `from`. T
 
 Piece `n` holds the film from `n * pieceSeconds` on. The files are `v-start.mp4`, `v-00000.m4s` and so on for the picture, and `a-...` for the sound. Each file appears complete or not at all. The module deletes them.
 
+Where no phone app is there to convert (a computer or a container), FFmpeg can make the pieces instead, of the sound only: see below.
+
+## Converting with FFmpeg (the converter)
+
+An optional add-on, not a module: the server itself runs FFmpeg. It converts a film's sound to stereo AAC and copies the picture, into MP4 pieces. It is used only where the server is not run by the phone app (`sound_able` in `live.rs`: no `MODULE_TOKEN`), converting while watching is on, and an FFmpeg passed the checks. On Android there is none.
+
+### Where the code is
+
+All in `server/src/`.
+
+| File | What is in it |
+| --- | --- |
+| `addon.rs` | Finding an FFmpeg and checking it (what it can read and write, and a test on `assets/converter-selftest.mkv`), the state, and the jobs behind the API |
+| `install.rs` | The table `BUILDS`, download, size and SHA-256 checks, where the program is kept |
+| `ffmpeg.rs` | The command line, and taking FFmpeg's output apart into the start piece and timed fragments |
+| `keyframes.rs` | Keyframe times from the index of an MKV or MP4, where the pieces start, and which sound is which |
+| `running.rs` | One FFmpeg run over a film: writing pieces, waiting while far enough ahead, stopping |
+| `live.rs` | The places for viewers, the playlist, and what a film needs to be converted |
+| `playback.rs` | Whether a player could take the film if only its sound were converted (`sound_only`), and which other sound to take (`other_sound`) |
+
+`api/playback_info.rs` chooses the way to play, and `api/admin.rs` answers the API below.
+
+The server looks for FFmpeg in this order: `ffmpegPath` in `config.json`, the added one, the first on the `PATH`. The first that passes is used. It does so at the start and when asked to test. `ffmpegPath` is read from the file only: the settings pages do not take it, or a stolen administrator sign-in could run any program. An added FFmpeg is run only if its size and SHA-256 are those in `BUILDS`. It is kept in `addons/ffmpeg/<version>/` in the data folder.
+
+The pieces go into `watching/` in the data folder. Three viewers at once (`WITH_FFMPEG`). One viewer needs 600 MB of free space, and each further one 400 MB more. A film is refused when its longest piece, at the film's average bitrate, would be over 128 MB. Only MKV, MP4 and MOV.
+
+### The API
+
+For administrators. Every address answers with the status below. `POST` returns at once, so ask with `GET` until `State` is no longer `downloading` or `testing`. `DELETE` waits until it is done. A refusal is 400 with `{"error": "..."}`. There is one job at a time, so a second one is refused as busy. On Android, `POST` and `DELETE` are refused.
+
+| Address | What it does |
+| --- | --- |
+| `GET /Crabaret/Converter` | The status |
+| `POST /Crabaret/Converter/Install` | Downloads this computer's build, tries it, and only then keeps it |
+| `POST /Crabaret/Converter/Test` | Looks for an FFmpeg again and tries it |
+| `DELETE /Crabaret/Converter` | Removes what the server added. It stops those who watch with it |
+
+| Field | Meaning |
+| --- | --- |
+| `State` | `unavailable` (the phone app), `absent`, `downloading`, `testing` (also the look at the start, and removing), `ready`, `failed` |
+| `Source` | `system`, `added`, or `null` when not `ready` |
+| `Version` | What the FFmpeg in use says of itself, or `null` |
+| `Configured` | The one in use is the one that `ffmpegPath` names |
+| `DownloadBytes`, `InstalledBytes` | Of the build for this computer, or `null` without one |
+| `Done` | Bytes downloaded, 0 unless `downloading` |
+| `CanInstall` | There is a build for this computer |
+| `Added` | There is something in the add-on's folder, working or not |
+| `About` | The release page with the source and licences, or `null` |
+| `Why` | Why it failed, or `null`. It can be set while `State` is `ready` |
+
+`GET /Crabaret/Settings` has `canConvertLive`: a phone app is there, or an FFmpeg was found. A media source that is converted this way has `SoundOnly: true`.
+
+### A new FFmpeg
+
+It is built by `scripts/ffmpeg` in the [main repository](https://github.com/bee-zed/crabaret/tree/main/scripts/ffmpeg), and published as a release of its own there. The release holds `server-table.txt`, with a `Build { ... }` line for each system. Copy those lines into `BUILDS` in `install.rs`. Take them from the very files that were published: another build can give other bytes. Each published build needs a `version` of its own, because it names the folder. `url` must be an address that `update::may_ask` allows. After an update of the server with new lines, an added copy of the old build is not used until it is installed again. After publishing, try **Install** against the real release once. Then check the settings page, the docs and the web app's text for the old version number and address.
+
+### Differences from Jellyfin
+
+- FFmpeg is an optional add-on with its own `/Crabaret/Converter` addresses. Jellyfin ships with its own FFmpeg.
+- Only the sound is converted, always to stereo AAC. Jellyfin also converts the picture, and keeps more channels when the player takes them.
+- The address is `/Videos/{id}/live/{ticket}/main.m3u8`, which is itself the list of pieces. Its only query parameter is `PlaySessionId`.
+- Fields of our own: `ErrorText`, `CanConvert`, `SoundOnly`. There is no `TranscodeReasons` or `TranscodingInfo`, so apps may show "Transcoding" where Jellyfin would show a remux.
+- A player must take HLS with MP4 pieces and AAC. One that takes only TS pieces is refused. So is a request for a smaller version.
+- A film without usable keyframe times is refused. Jellyfin cuts pieces of equal length.
+- FFmpeg is held back by not reading what it writes, without Jellyfin's throttler and segment cleaner.
+- There is a limit on viewers.
+- When the usual sound can be converted, another language is never played in its place. Only a sound of the same language that plays as it is may be taken.
+- The user policy still reports audio transcoding and remuxing as not allowed, and nothing enforces it.
+
+### Known limits
+
+In early experiments, starting in the middle of a film moved the player's clock by about 60 to 220 ms. Picture and sound move together, but subtitles from separate files would be that far off. It has not been measured again since.
+
 ## Accounts without anybody signed in
 
 A setting with `"people": "first"` in `module.json` is a switch under Phone options, Users, as long as there is no administrator (`administrator` in `status`). After that the page Users has the people, those who wait, and the switches for sign-up. `status` has what it needs: `waiting` (a number), `signUp` (`open`, `approval`, `allFolders`, `folders`) and in `libraries` each library's `id`, `name`, `kind`, `path` (its first folder), `paths` (all of them) and `items`.
