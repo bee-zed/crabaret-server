@@ -58,6 +58,13 @@ impl Films {
         path
     }
 }
+pub fn has_encoder(name: &str) -> bool {
+    let asked = format!("encoder={name}");
+    Command::new("ffmpeg")
+        .args(["-hide_banner", "-h", &asked])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).starts_with("Encoder "))
+}
 fn run(command: &mut Command) -> Vec<u8> {
     let done = command.output().unwrap();
     let said = String::from_utf8_lossy(&done.stderr);
