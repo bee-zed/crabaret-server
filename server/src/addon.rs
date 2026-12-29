@@ -232,6 +232,8 @@ impl Converter {
             "CanInstall": build.is_some(),
             // Whether there is something to remove, in use or not, working or not
             "Added": !phone && install::holds_one(&self.folder()),
+            // Where the source code and licence of what would be downloaded are
+            "About": build.as_ref().and_then(install::about),
             "Why": why,
         })
     }

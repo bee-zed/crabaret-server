@@ -45,6 +45,14 @@ pub fn ours() -> Option<Build> {
         .copied()
 }
 
+/// The page of the release that the build is published in, where its source code and licence are.
+/// None for an address that is not a release's download.
+pub fn about(build: &Build) -> Option<String> {
+    let (repository, rest) = build.url.split_once("/releases/download/")?;
+    let (tag, _file) = rest.split_once('/')?;
+    Some(format!("{repository}/releases/tag/{tag}"))
+}
+
 /// Where the build's program is kept, in the add-on's folder
 pub fn place(folder: &Path, build: &Build) -> PathBuf {
     let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
@@ -639,6 +647,29 @@ mod tests {
     }
 
     #[test]
+    fn where_the_source_and_licence_are() {
+        let at = |url| {
+            about(&Build {
+                os: "linux",
+                arch: "x86_64",
+                version: "8.1-1",
+                url,
+                packed: 1,
+                packed_sha256: ABC,
+                unpacked: 1,
+                sha256: ABC,
+            })
+        };
+        let release = "https://github.com/bee-zed/crabaret/releases";
+        assert_eq!(
+            at("https://github.com/bee-zed/crabaret/releases/download/ffmpeg-8.1-1/ffmpeg.gz"),
+            Some(format!("{release}/tag/ffmpeg-8.1-1"))
+        );
+        assert_eq!(at("http://127.0.0.1:9/ffmpeg.gz"), None);
+        assert_eq!(at(""), None);
+    }
+
+    #[test]
     fn the_table_is_sound() {
         for b in BUILDS {
             assert!(b
@@ -653,6 +684,7 @@ mod tests {
                 assert!(hash.len() == 64 && hash.bytes().all(|c| c.is_ascii_hexdigit()));
             }
             assert!(b.packed > 0 && b.unpacked > 0 && b.unpacked < 1 << 30);
+            assert!(about(b).is_some());
         }
     }
 }

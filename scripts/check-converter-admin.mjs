@@ -31,7 +31,7 @@ const signIn = async name => ({ name, token: (await (await fetch(U + '/Users/Aut
 
 const C = '/Crabaret/Converter';
 const ROUTES = [['GET', C], ['POST', C + '/Test'], ['POST', C + '/Install'], ['DELETE', C]];
-const KEYS = 'Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
+const KEYS = 'About,Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
 let boss;
 /** The status, once nothing is being done any more */
 async function settled() { for (let i = 0; i < 200; i++) { const r = await ask('GET', C, boss); if (r.j?.State !== 'testing') return r.j; await rest(100); } throw new Error('it stays testing'); }
@@ -51,7 +51,7 @@ try {
     console.log('     system:', JSON.stringify(c));
     is('the shape of the answer', Object.keys(c).sort().join() === KEYS, c);
     is('the FFmpeg of this computer', c.State === 'ready' && c.Source === 'system' && /\d/.test(c.Version) && c.Why === null && c.Added === false && c.Configured === false, c);
-    is('no build yet, so nothing to download', c.CanInstall === false && c.DownloadBytes === null && c.InstalledBytes === null && c.Done === 0, c);
+    is('no build yet, so nothing to download', c.CanInstall === false && c.DownloadBytes === null && c.InstalledBytes === null && c.Done === 0 && c.About === null, c);
     const settings = async () => (await ask('GET', '/Crabaret/Settings', boss)).j;
     is('the settings say that films can be converted while watched', (await settings()).canConvertLive === true && (await settings()).canPrepare === false, await settings());
     await ask('POST', '/Crabaret/Settings', boss, { convertLive: false });
