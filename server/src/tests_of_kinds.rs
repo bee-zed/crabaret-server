@@ -114,3 +114,14 @@ async fn a_mixed_library_has_a_view_without_a_collection_type() {
     assert_eq!(s.get("/Items?recursive=true").await["TotalRecordCount"], 0);
     assert!(s.app.library().problems[0].starts_with("Odd: "));
 }
+
+#[tokio::test]
+async fn home_videos_and_folders_count_in_all_only() {
+    let h = home().await;
+    let n = h.server.get("/Items/Counts").await;
+    assert_eq!(n["ItemCount"], 6);
+    assert_eq!(
+        (&n["MovieCount"], &n["MusicVideoCount"]),
+        (&json!(0), &json!(0))
+    );
+}

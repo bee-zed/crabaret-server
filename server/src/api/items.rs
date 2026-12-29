@@ -90,6 +90,9 @@ pub(super) fn items(r: &Signed) -> Out {
 pub(super) fn counts(r: &Signed) -> Out {
     let n = |k| r.l.items().filter(|i| i.kind == k).count();
     let (a, b, e) = (n(Kind::Movie), n(Kind::Series), n(Kind::Episode));
+    let music = n(Kind::MusicVideo);
+    // As in Jellyfin, home videos and folders have no number of their own, but count in all
+    let other = n(Kind::Video) + n(Kind::Folder);
     Ok(ok(json!({
         "MovieCount": a,
         "SeriesCount": b,
@@ -99,11 +102,11 @@ pub(super) fn counts(r: &Signed) -> Out {
         "TrailerCount": 0,
         "SongCount": 0,
         "AlbumCount": 0,
-        "MusicVideoCount": 0,
+        "MusicVideoCount": music,
         "BoxSetCount": 0,
         "BookCount": 0,
         "AudioBookCount": 0,
-        "ItemCount": a + b + e,
+        "ItemCount": a + b + e + music + other,
     })))
 }
 
