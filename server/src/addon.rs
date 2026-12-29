@@ -1,7 +1,7 @@
 //! The "Converter (FFmpeg)" add-on: finding an FFmpeg on this computer and making sure that it can
 //! do the job. FFmpeg is not part of this program, and no film is handed to one that has not passed
 //! these checks.
-use crate::{ffmpeg, platform, probe, util::*, App};
+use crate::{ffmpeg, install, platform, probe, util::*, App};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -52,11 +52,14 @@ impl State {
 pub enum Source {
     /// Named in config.json, or found on the computer
     System,
+    /// Downloaded by this server: see install.rs
+    Added,
 }
 impl Source {
     fn name(self) -> &'static str {
         match self {
             Source::System => "system",
+            Source::Added => "added",
         }
     }
 }
@@ -117,11 +120,14 @@ pub struct Converter {
     job: Arc<Mutex<Option<Job>>>,
     /// What was wrong with those passed over, when another one is used
     passed_over: Mutex<String>,
+    /// What this server may add on this computer, if there is such a thing
+    build: Option<install::Build>,
 }
 impl Converter {
     pub fn new(data: &Path) -> Converter {
         Converter {
             addons: data.join("addons"),
+            build: install::ours(),
             ..Default::default()
         }
     }
@@ -181,10 +187,6 @@ impl Converter {
             "Why": why,
         })
     }
-    /// Whether there is anything here that this server added
-    fn has_added(&self) -> bool {
-        std::fs::read_dir(self.folder()).is_ok_and(|all| all.flatten().any(|x| x.path().is_dir()))
-    }
     /// Removes what this server added, and looks what is left. `close` stops those who watch with
     /// an FFmpeg from the folder it is given.
     pub fn remove(
@@ -193,7 +195,7 @@ impl Converter {
         path: Option<&OsStr>,
         close: impl FnOnce(&Path),
     ) -> Result<(), String> {
-        if !self.has_added() {
+        if !install::holds_one(&self.folder()) {
             return Err(match self.found() {
                 Some(_) => {
                     "It is not ours to remove: this FFmpeg was on the computer already.".into()
@@ -212,7 +214,8 @@ impl Converter {
     /// Looks for an FFmpeg and writes down what it found. It runs other programs and waits for
     /// them: not for a thread that answers requests.
     fn detect(&self, configured: &str, path: Option<&OsStr>) {
-        let (state, passed_over) = look(configured, path, &self.addons, LIMIT);
+        let added = install::added(&self.folder(), self.build.as_ref());
+        let (state, passed_over) = look(configured, added, path, &self.addons, LIMIT);
         *self.passed_over.lock().unwrap() = passed_over.join("; ");
         *self.state() = state;
         for why in passed_over {
@@ -252,13 +255,25 @@ pub fn look_for_one(app: &App, _claim: Claim) {
     }
 }
 
-/// The FFmpegs to try, the best first
-fn candidates(configured: &str, path: Option<&OsStr>) -> Vec<(PathBuf, Source)> {
+/// An FFmpeg to try, or what is said of one that is not to be run
+type Candidate = Result<(PathBuf, Source), String>;
+
+/// The FFmpegs to try, the best first: the one named in config.json, the added one, the one on the
+/// PATH
+fn candidates(
+    configured: &str,
+    added: Option<Result<PathBuf, String>>,
+    path: Option<&OsStr>,
+) -> Vec<Candidate> {
     let mut all = vec![];
     if !configured.is_empty() {
-        all.push((PathBuf::from(configured), Source::System));
+        all.push(Ok((PathBuf::from(configured), Source::System)));
     }
-    // The FFmpeg that this server downloads for itself will be tried here
+    all.extend(added.map(|added| {
+        added
+            .map(|program| (program, Source::Added))
+            .map_err(|why| format!("the added FFmpeg: {why}"))
+    }));
     let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
     // The first on the PATH, as a shell would take it. A folder that is not written out in full
     // depends on where the server happens to be, and is passed over.
@@ -268,19 +283,27 @@ fn candidates(configured: &str, path: Option<&OsStr>) -> Vec<(PathBuf, Source)> 
         .filter(|folder| folder.is_absolute())
         .map(|folder| folder.join(&name))
         .find(|program| program.is_file());
-    all.extend(on_path.map(|program| (program, Source::System)));
+    all.extend(on_path.map(|program| Ok((program, Source::System))));
     all
 }
 
 /// The first FFmpeg that passes, and why those before it did not
 fn look(
     configured: &str,
+    added: Option<Result<PathBuf, String>>,
     path: Option<&OsStr>,
     scratch: &Path,
     limit: Duration,
 ) -> (State, Vec<String>) {
     let mut wrong = vec![];
-    for (program, source) in candidates(configured, path) {
+    for candidate in candidates(configured, added, path) {
+        let (program, source) = match candidate {
+            Ok(candidate) => candidate,
+            Err(why) => {
+                wrong.push(why);
+                continue;
+            }
+        };
         let checked = if program.is_absolute() {
             check(&program, source, scratch, limit)
         } else {
@@ -655,11 +678,11 @@ mod tests {
             let garbage = folder.0.join("ffmpeg");
             std::fs::write(&garbage, [0, 159, 146, 150]).unwrap();
             assert!(check(&garbage, Source::System, &folder.0, LIMIT).is_err());
-            let none = |path: &str| look("", Some(OsStr::new(path)), &folder.0, LIMIT).0;
+            let none = |path: &str| look("", None, Some(OsStr::new(path)), &folder.0, LIMIT).0;
             assert!(matches!(none("/nowhere"), State::Absent));
             // A folder that is not written out in full is passed over
             assert!(matches!(none("."), State::Absent));
-            let named = look("ffmpeg", None, &folder.0, LIMIT).0;
+            let named = look("ffmpeg", None, None, &folder.0, LIMIT).0;
             assert!(matches!(named, State::Failed(why) if why.contains("full path")));
         }
     }
@@ -668,11 +691,16 @@ mod tests {
     fn the_computers_own_ffmpeg_passes() {
         let folder = Folder::new();
         let path = std::env::var_os("PATH");
-        let Some((program, source)) = candidates("", path.as_deref()).pop() else {
+        let Some(Ok((program, source))) = candidates("", None, path.as_deref()).pop() else {
             eprintln!("note: skipped, there is no ffmpeg here");
             return;
         };
         let found = check(&program, source, &folder.0, LIMIT).unwrap();
         assert!(found.reads("ac3") && found.reads("aac"));
+        // An added one that was changed is passed over for it, and that is said
+        let added = Some(Err("it has been changed".to_string()));
+        let (state, passed_over) = look("", added, path.as_deref(), &folder.0, LIMIT);
+        assert!(matches!(state, State::Ready(f) if f.source == Source::System));
+        assert_eq!(passed_over, ["the added FFmpeg: it has been changed"]);
     }
 }

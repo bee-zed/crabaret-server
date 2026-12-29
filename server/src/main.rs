@@ -20,6 +20,7 @@ mod ffmpeg;
 mod guard;
 mod headers;
 mod http;
+mod install;
 mod joining;
 mod keyframes;
 mod length;
