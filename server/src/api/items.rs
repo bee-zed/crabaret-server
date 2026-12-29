@@ -80,12 +80,8 @@ pub(super) fn items(r: &Signed) -> Out {
     let q = &r.c.q;
     let inc = q.list("includeitemtypes");
     // Asking only for kinds this server does not have
-    let kinds = ["movie", "series", "season", "episode", "collectionfolder"];
-    if !inc.is_empty()
-        && !inc
-            .iter()
-            .any(|t| kinds.contains(&t.to_lowercase().as_str()))
-    {
+    let known = |t: &String| Kind::ALL.iter().any(|k| k.name().eq_ignore_ascii_case(t));
+    if !inc.is_empty() && !inc.iter().any(known) {
         return Ok(none());
     }
     Ok(r.list(query::select(&r.l, &r.data, q)))

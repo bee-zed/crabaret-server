@@ -29,6 +29,14 @@ pub enum Kind {
     Episode,
 }
 impl Kind {
+    /// Every kind there is
+    pub const ALL: [Kind; 5] = [
+        Kind::View,
+        Kind::Movie,
+        Kind::Series,
+        Kind::Season,
+        Kind::Episode,
+    ];
     pub fn name(self) -> &'static str {
         match self {
             Kind::View => "CollectionFolder",
