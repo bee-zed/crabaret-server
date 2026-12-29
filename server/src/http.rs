@@ -113,6 +113,14 @@ pub fn auth_parts(h: &HeaderMap) -> HashMap<String, String> {
     out
 }
 
+/// One of the values an app names itself with, cut to the length that is kept. None when it is
+/// absent or empty.
+pub fn auth_part(auth: &HashMap<String, String>, k: &str) -> Option<String> {
+    auth.get(k)
+        .filter(|v| !v.is_empty())
+        .map(|v| v.chars().take(200).collect())
+}
+
 pub fn reply(status: StatusCode, kind: &str, body: impl Into<Body>) -> Response {
     let mut r = Response::new(body.into());
     *r.status_mut() = status;

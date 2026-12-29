@@ -3,7 +3,7 @@
 use super::signed::Signed;
 use super::work::{heavy, turn, wait, work};
 use super::{no, Ctx, Out, NOBODY};
-use crate::http::{done, empty, invalid, missing, ok, reply, unauthorized};
+use crate::http::{auth_part, done, empty, invalid, missing, ok, reply, unauthorized};
 use crate::joining::{Door, Form, No, What};
 use crate::store::{good_password, hash, PREF};
 use crate::util::{iso, norm_id, tick};
@@ -369,11 +369,7 @@ pub(super) async fn sign_in(
 ) -> Response {
     let text = |k: &str| c.body[k].as_str().unwrap_or("").to_string();
     let (name, pw) = (text("Username"), text("Pw"));
-    let part = |k: &str| {
-        auth.get(k)
-            .filter(|v| !v.is_empty())
-            .map(|v| v.chars().take(200).collect::<String>())
-    };
+    let part = |k: &str| auth_part(auth, k);
     let Some(((device, id), (client, version))) = part("device")
         .zip(part("deviceid"))
         .zip(part("client").zip(part("version")))
