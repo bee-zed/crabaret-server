@@ -472,17 +472,16 @@ pub fn open(
     ));
     Ok(url)
 }
-/// Takes the place for a film whose sound FFmpeg converts while its picture is copied. `sound`: the
-/// track's place among all the film's tracks; `at`: where the film starts, in ticks.
-pub fn open_for_sound(
-    app: &Arc<App>,
-    i: &Item,
-    token: &str,
-    device: &str,
-    ticket: &str,
-    sound: usize,
-    at: i64,
-) -> Result<String, No> {
+/// Whether FFmpeg would convert this sound of the film for this player, as far as can be said
+/// without taking the place
+pub fn can_convert_sound(app: &App, i: &Item, profile: &Value, sound: usize) -> bool {
+    sound_able(app)
+        && playback::sound_only(i, profile, Some(sound))
+        && film_for_sound(app, i, sound, PathBuf::new()).is_ok()
+}
+/// What FFmpeg needs to convert this sound of the film, with its pieces going to `dir`; or why it
+/// cannot. `sound`: the track's place among all the film's tracks.
+fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<running::Film, No> {
     let never = |why: &'static str| No::Never(why.into());
     let found = app
         .converter
@@ -531,13 +530,7 @@ pub fn open_for_sound(
     let ordinal = ordinal.ok_or(never("the chosen sound cannot be found in the file"))?;
     let seconds = i.probe.seconds;
     let cuts = keyframes::cuts(&keyframes, seconds).map_err(never)?;
-    let ends = cuts.iter().skip(1).chain([&seconds]);
-    let longest = cuts
-        .iter()
-        .zip(ends)
-        .map(|(a, b)| b - a)
-        .fold(0.0, f64::max);
-    if i.size as f64 / seconds * longest > LARGEST_PIECE {
+    if i.size as f64 / seconds * longest_piece(&cuts, seconds) > LARGEST_PIECE {
         return Err(never(
             "its keyframes are too far apart for its size: a piece would take too much memory",
         ));
@@ -546,20 +539,44 @@ pub fn open_for_sound(
         log("no space to convert a film while it is watched");
         return Err(never("the server has too little free space"));
     }
-    let d = dir(app).join(ticket);
-    let at = at.max(0) as f64 / TICKS as f64;
-    let from = cuts.partition_point(|cut| *cut <= at).saturating_sub(1);
-    let film = Arc::new(running::Film {
+    Ok(running::Film {
         program: found.program.clone(),
         input: i.path.clone(),
         container,
         sound: ordinal,
         video: video.codec.clone(),
         keyframes,
-        cuts: cuts.clone(),
-        dir: d.clone(),
+        cuts,
+        dir,
         stall: running::STALL,
-    });
+    })
+}
+/// The longest piece of a film cut at these places, in seconds
+fn longest_piece(cuts: &[f64], seconds: f64) -> f64 {
+    let ends = cuts.iter().skip(1).chain([&seconds]);
+    cuts.iter()
+        .zip(ends)
+        .map(|(a, b)| b - a)
+        .fold(0.0, f64::max)
+}
+/// Takes the place for a film whose sound FFmpeg converts while its picture is copied. `sound`: the
+/// track's place among all the film's tracks; `at`: where the film starts, in ticks.
+pub fn open_for_sound(
+    app: &Arc<App>,
+    i: &Item,
+    token: &str,
+    device: &str,
+    ticket: &str,
+    sound: usize,
+    at: i64,
+) -> Result<String, No> {
+    let d = dir(app).join(ticket);
+    let film = film_for_sound(app, i, sound, d.clone())?;
+    let (seconds, cuts) = (i.probe.seconds, film.cuts.clone());
+    let at = at.max(0) as f64 / TICKS as f64;
+    let from = cuts.partition_point(|cut| *cut <= at).saturating_sub(1);
+    let target = longest_piece(&cuts, seconds).ceil() as u64;
+    let film = Arc::new(film);
     let url = take_place(
         app,
         Live {
@@ -572,7 +589,7 @@ pub fn open_for_sound(
             job: Value::Null,
             starts: cuts,
             seconds,
-            target: longest.ceil() as u64,
+            target,
             // Picture and sound come together, in one row of pieces
             sound: false,
             run: 0,

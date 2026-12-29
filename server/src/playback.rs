@@ -260,6 +260,36 @@ pub fn sound_only(i: &Item, profile: &Value, sound: Option<usize>) -> bool {
     });
     takes_pieces && can_play(&sent, profile, Some(1))
 }
+/// The sound to play, without asking anybody, in place of `wanted`, which the player cannot have:
+/// the usual one of the film, or else its first. When `wanted` can be converted instead, only a
+/// sound of the same language will do, wherever it is in the film.
+pub fn other_sound(
+    i: &Item,
+    profile: &Value,
+    wanted: Option<usize>,
+    converted_otherwise: bool,
+) -> Option<usize> {
+    let sounds = || {
+        i.probe
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.kind == "Audio")
+    };
+    let usual = sounds().find(|(_, t)| t.default).into_iter();
+    let usual = usual.chain(sounds().next());
+    let plays = |(n, _): &(usize, &Track)| can_play(i, profile, Some(*n as i64));
+    let found = if converted_otherwise {
+        let language = &i.probe.tracks.get(wanted?)?.lang;
+        usual
+            .chain(sounds())
+            .filter(|(_, t)| t.lang == *language)
+            .find(plays)
+    } else {
+        usual.into_iter().find(plays)
+    };
+    found.map(|(n, _)| n)
+}
 /// What a position means: where to resume from, and whether the item counts as watched.
 pub fn progress(position: i64, length: i64) -> (i64, bool) {
     if length <= 0 {
@@ -284,6 +314,55 @@ mod tests {
         assert_eq!(progress(50 * m, 100 * m), (50 * m, false));
         assert_eq!(progress(95 * m, 100 * m), (0, true));
     }
+    #[test]
+    fn another_sound_of_the_same_language() {
+        let sound = |codec: &str, language: &str, default| Track {
+            kind: "Audio".into(),
+            codec: codec.into(),
+            lang: (!language.is_empty()).then(|| language.to_string()),
+            default,
+            ..Default::default()
+        };
+        let film = |sounds: &[Track]| {
+            let mut i = Item::new(
+                crate::library::Kind::Movie,
+                std::path::Path::new("/a.mkv"),
+                "a".into(),
+                "",
+                "",
+            );
+            i.probe.container = "mkv".into();
+            i.probe.tracks = sounds.to_vec();
+            i
+        };
+        let player = serde_json::json!({
+            "DirectPlayProfiles": [{ "Type": "Video", "Container": "mkv", "AudioCodec": "aac" }]
+        });
+        let take = |sounds: &[Track], wanted, converts| {
+            other_sound(&film(sounds), &player, Some(wanted), converts)
+        };
+        // Without a converter any language is better than silence: the usual sound or the first
+        let two = [sound("aac", "fra", false), sound("eac3", "eng", true)];
+        assert_eq!(take(&two, 1, false), Some(0));
+        // With one, the film stays in its language
+        assert_eq!(take(&two, 1, true), None);
+        let same = [sound("aac", "eng", false), sound("eac3", "eng", true)];
+        assert_eq!(take(&same, 1, true), Some(0));
+        // Also one further on, past a sound of another language, which without a converter is
+        // never looked for
+        let third = [
+            sound("dts", "eng", true),
+            sound("aac", "fra", false),
+            sound("aac", "eng", false),
+        ];
+        assert_eq!(take(&third, 0, true), Some(2));
+        assert_eq!(take(&third, 0, false), None);
+        // Where neither sound says its language, they count as the same
+        let unnamed = [sound("aac", "", false), sound("ac3", "", true)];
+        assert_eq!(take(&unnamed, 1, true), Some(0));
+        assert_eq!(take(&[sound("dts", "eng", true)], 0, true), None);
+    }
+
     #[test]
     fn what_is_in_the_way() {
         let track = |kind: &str, codec: &str| Track {

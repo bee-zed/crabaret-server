@@ -87,7 +87,7 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let mut direct = playback::can_play(i, profile, sound);
     // Nobody chose, and this player cannot have the sound it would get, but another: the usual one
     // or else the first. A prepared version goes before that, and so does converting for one
-    // carried over.
+    // carried over. Where FFmpeg can convert the sound, another language is never taken instead.
     let ready = prepare::ready(&c.app.dir, i);
     let prepared = || {
         ready.as_ref().is_some_and(|m| {
@@ -99,12 +99,12 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
     let convert =
         || carried.is_some() && crate::live::can(c.app, i) && playback::can_stream("h264", profile);
     if chosen.is_none() && !direct && !pack::is_list(&i.path) && !prepared() && !convert() {
-        if let Some(n) = [place(&|t| t.default), first]
-            .into_iter()
-            .flatten()
-            .find(|n| playback::can_play(i, profile, Some(*n)))
-        {
-            (sound, direct) = (Some(n), true)
+        let wanted = sound
+            .or(src["DefaultAudioStreamIndex"].as_i64())
+            .and_then(|n| usize::try_from(n).ok());
+        let converts = wanted.is_some_and(|n| crate::live::can_convert_sound(c.app, i, profile, n));
+        if let Some(n) = playback::other_sound(i, profile, wanted, converts) {
+            (sound, direct) = (Some(n as i64), true)
         }
     }
     // The prepared version is for players that do not manage the film itself: its kind, its size,
