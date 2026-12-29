@@ -6,7 +6,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 
 **Licence:** GNU General Public License, version 2 or (at your option) any later version, see `LICENSE`. The finished programs also contain parts under the Apache License 2.0, which fits with version 3 but not with version 2, so they are shared under version 3 (`LICENSE-GPL-3`). The files in `source/` were made from Jellyfin's own server and keep its licence; they are for reference and are not part of the program.
 
-**State: early version, 0.3.2.** Tested on a Linux laptop, and on a phone for basic use. It keeps sending in the phone's deep sleep. Long runs, battery use over a day and starting with the phone are not tested yet.
+**State: early version.** Tested on a Linux laptop, and on a phone for basic use. It keeps sending in the phone's deep sleep. Long runs, battery use over a day and starting with the phone are not tested yet.
 
 ## What works
 - Sign-in, users, administrators, changing passwords
