@@ -125,7 +125,7 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("POST", ["users", id, "configuration"]) => accounts::configuration(&r, Some(id))?,
         ("POST", ["users", id, "policy"]) => accounts::policy(&r, id)?,
         ("POST", ["userimage"]) | ("POST", ["userimage", _]) | ("POST", ["userimage", _, _]) => {
-            portraits::upload(&r)?
+            portraits::upload(&r).await?
         }
         ("DELETE", ["userimage"])
         | ("DELETE", ["userimage", _])

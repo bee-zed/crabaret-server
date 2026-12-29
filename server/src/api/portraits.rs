@@ -1,16 +1,20 @@
 //! The pictures people give themselves: sending one, removing it and fetching it.
 use super::signed::Signed;
 use super::{no, Ctx, Out};
-use crate::http::{done, invalid, missing, reply, send_file, Send};
+use crate::http::{done, empty, invalid, missing, reply, send_file, Send};
 use crate::portraits::{kind, MOST};
 use crate::util::{from_base64, log, norm_id};
+use crate::App;
 use axum::http::{header, StatusCode};
 use axum::response::Response;
 
+fn refused(why: &'static str) -> Response {
+    reply(StatusCode::BAD_REQUEST, "text/plain", why)
+}
+
 /// Keeps the picture that was sent for `r.user`: the sender, or whoever an administrator named.
 /// Only those two get this far (see `Signed::new`).
-pub(super) fn upload(r: &Signed) -> Out {
-    let refused = |why: &'static str| reply(StatusCode::BAD_REQUEST, "text/plain", why);
+pub(super) async fn upload(r: &Signed<'_>) -> Out {
     let declared = r.c.parts.headers.get(header::CONTENT_TYPE);
     if !declared
         .and_then(|v| v.to_str().ok())
@@ -18,7 +22,16 @@ pub(super) fn upload(r: &Signed) -> Out {
     {
         return no(refused("Incorrect ContentType."));
     }
-    let Some(picture) = from_base64(&r.c.sent) else {
+    // Decoding and writing take a while, so they happen outside the threads that answer requests
+    let (app, user, sent) = (r.c.app.clone(), r.user.id.clone(), r.c.sent.clone());
+    tokio::task::spawn_blocking(move || keep(&app, &user, &sent))
+        .await
+        .map_err(|_| Some(empty(StatusCode::INTERNAL_SERVER_ERROR)))?
+}
+
+/// Reads the base64 text of a picture and, if it is a picture, keeps it as that of `user`
+fn keep(app: &App, user: &str, sent: &[u8]) -> Out {
+    let Some(picture) = from_base64(sent) else {
         return no(refused("The picture is not base64 text."));
     };
     if picture.len() > MOST {
@@ -33,7 +46,7 @@ pub(super) fn upload(r: &Signed) -> Out {
             "Only JPEG, PNG, WebP and GIF pictures can be used.",
         ));
     };
-    match r.c.app.store.set_portrait(&r.user.id, ending, &picture) {
+    match app.store.set_portrait(user, ending, &picture) {
         Ok(true) => Ok(done()),
         Ok(false) => no(missing()),
         Err(x) => {
