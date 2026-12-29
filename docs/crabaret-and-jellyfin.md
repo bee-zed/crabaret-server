@@ -167,6 +167,8 @@ AV1 films work too on phones that have no chip for AV1, if Android on them can r
 
 It can also prepare smaller versions in advance, while the phone is charging.
 
+On a computer or in a container it is different (from 0.5.4). Jellyfin ships its own FFmpeg and converts picture and sound. Crabaret leaves it out. An administrator can add a small FFmpeg, about 2 MB to download, that converts the **sound** only, to stereo AAC, for up to three viewers. It was tried in Chromium and Firefox on one Linux laptop, with test films of our own.
+
 ### 5. It looks after the phone
 - It pauses when the phone gets too hot (45 °C, unless you choose another limit or none) or the battery is nearly empty (8%), and goes on when it is safe again.
 - Preparing films in advance happens only while charging and 5 °C below the heat limit you chose (40 °C as installed), one film at a time, within a space limit you choose.
@@ -236,7 +238,8 @@ The Wi-Fi was the limit. The phone alone could send about 550 Mbit/s.
 Say this in the video. It is fair, and commenters will ask.
 - Music, photos, books, live TV, collections and playlists
 - Plugins, and watching together
-- Converting several films at once, higher than 720p, and 10-bit or HDR films
+- Converting the picture, also on a computer: higher than 720p, 10-bit or HDR films, and several films at once
+- Keeping more than two sound channels when it converts
 - Picture subtitles (from Blu-ray and DVD) and styled subtitles
 - Other limits per user, such as age ratings and hours of the day
 - HTTPS and access from outside your home
