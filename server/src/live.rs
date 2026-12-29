@@ -1,8 +1,8 @@
 //! Converting a film while somebody watches it, for players that cannot play it as it is. This side
 //! promises the whole film as a row of pieces, and asks for them as the player does. Who makes them
 //! is one of two: the phone app, which converts picture and sound with the phone's chip (see
-//! docs/modules.md, "live"), or FFmpeg, which converts only the sound (see running.rs). One viewer
-//! at a time: an old phone's chip has no room for more.
+//! docs/modules.md, "live"), or FFmpeg, which converts only the sound (see running.rs). The phone
+//! takes one viewer at a time: an old phone's chip has no room for more. FFmpeg takes a few.
 use crate::{
     addon, ffmpeg, keyframes, library::*, playback, prepare, probe, running, util::*, App,
 };
@@ -27,6 +27,8 @@ const PATIENCE: Duration = Duration::from_millis(9_000);
 /// Without a request for this long the viewer has gone, unless their app still says that the film
 /// is open
 const GONE: Duration = Duration::from_secs(75);
+/// How many watch at once with FFmpeg. Copying a picture and converting a sound is little work.
+const WITH_FFMPEG: usize = 3;
 /// Free space wanted before FFmpeg begins: its pieces are the film's own size
 const SPARE_FOR_FFMPEG: u64 = 600 << 20;
 /// A piece is held in memory while it is made. A film whose pieces would take more than this, going
@@ -604,22 +606,39 @@ pub fn open_for_sound(
     ));
     Ok(url)
 }
-/// Puts this viewer's film in the one place there is, unless somebody else has it, and says where
-/// the player finds it
+/// Puts this viewer's film in a place, unless others have them all, and says where the player finds
+/// it
 fn take_place(app: &Arc<App>, new: Live) -> Result<String, No> {
     let (ticket, film) = (new.ticket.clone(), new.film.clone());
-    let mut place = app.watching.lock().unwrap();
-    if place
-        .as_ref()
-        .is_some_and(|l| taken(app, l, &new.token, &new.device))
-    {
+    let places = match new.maker {
+        Maker::Phone => 1,
+        Maker::Ffmpeg { .. } => WITH_FFMPEG,
+    };
+    let mut all = app.watching.lock().unwrap();
+    // Somebody else, who is still there, keeps their place. This viewer's own earlier one, and one
+    // that was left without a word, are given up.
+    let keeps: Vec<bool> = all
+        .iter()
+        .map(|l| taken(app, l, &new.token, &new.device))
+        .collect();
+    let others = keeps.iter().filter(|k| **k).count();
+    if others >= places {
         return Err(No::Busy);
     }
-    let old = place.replace(new);
-    drop(place);
-    if let Some(o) = old {
-        o.over()
+    // The others' pieces may still grow to all that they may take
+    let wanted = SPARE_FOR_FFMPEG + others as u64 * running::KEPT;
+    if others > 0 && prepare::free(&app.dir) < wanted {
+        log("no space to convert one more film while it is watched");
+        return Err(No::Never("the server has too little free space".into()));
     }
+    let mut keeps = keeps.into_iter();
+    let (stay, go): (Vec<Live>, Vec<Live>) = std::mem::take(&mut *all)
+        .into_iter()
+        .partition(|_| keeps.next() == Some(true));
+    *all = stay;
+    all.push(new);
+    drop(all);
+    go.into_iter().for_each(Live::over);
     // Frees the place when the viewer is gone without a word, and at once when their sign-in
     // ends: signed out, signed in again on the same device, or signed out by an administrator
     let (a, t) = (app.clone(), ticket.clone());
@@ -634,8 +653,8 @@ fn take_place(app: &Arc<App>, new: Live) -> Result<String, No> {
                 .watching
                 .lock()
                 .unwrap()
-                .as_ref()
-                .filter(|l| l.ticket == t)
+                .iter()
+                .find(|l| l.ticket == t)
                 .map(|l| a.store.session(&l.token).is_none() || !taken(&a, l, "", ""))
             else {
                 break;
@@ -661,16 +680,15 @@ fn clear(d: PathBuf) {
         }
     });
 }
-/// Gives the place back if `which` says so
+/// Gives back every place that `which` says
 pub fn close(app: &App, which: impl Fn(&Live) -> bool) {
-    let mut place = app.watching.lock().unwrap();
-    if place.as_ref().is_some_and(which) {
-        let l = place.take();
-        drop(place);
-        if let Some(l) = l {
-            l.over()
-        }
-    }
+    let mut all = app.watching.lock().unwrap();
+    let (gone, stay) = std::mem::take(&mut *all)
+        .into_iter()
+        .partition(|l| which(l));
+    *all = stay;
+    drop(all);
+    Vec::into_iter(gone).for_each(Live::over);
 }
 /// Stops whoever is watching with an FFmpeg from this folder, which is about to change
 pub fn close_using(app: &App, folder: &Path) {
@@ -706,8 +724,8 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
     let mut first = true;
     loop {
         {
-            let mut place = app.watching.lock().unwrap();
-            let Some(l) = place.as_mut().filter(|l| l.ticket == ticket) else {
+            let mut all = app.watching.lock().unwrap();
+            let Some(l) = all.iter_mut().find(|l| l.ticket == ticket) else {
                 return Answer::Missing;
             };
             l.look_for_failure();
@@ -769,8 +787,8 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
 
 /// What the phone should be doing now, or null when nobody is watching
 pub fn work(app: &App) -> Value {
-    let place = app.watching.lock().unwrap();
-    let Some(l) = place.as_ref().filter(|l| matches!(l.maker, Maker::Phone)) else {
+    let all = app.watching.lock().unwrap();
+    let Some(l) = all.iter().find(|l| matches!(l.maker, Maker::Phone)) else {
         return Value::Null;
     };
     let mut j = l.job.clone();
@@ -786,10 +804,10 @@ pub fn work(app: &App) -> Value {
 }
 /// A run is over: finished, resting, or failed
 pub fn ended(app: &App, run: u64, b: &Value) {
-    let mut place = app.watching.lock().unwrap();
-    let Some(l) = place
-        .as_mut()
-        .filter(|l| l.run == run && matches!(l.maker, Maker::Phone))
+    let mut all = app.watching.lock().unwrap();
+    let Some(l) = all
+        .iter_mut()
+        .find(|l| l.run == run && matches!(l.maker, Maker::Phone))
     else {
         return;
     };

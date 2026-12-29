@@ -20,7 +20,7 @@ const AHEAD_SECONDS: f64 = 60.0;
 const AHEAD_BYTES: u64 = 200 << 20;
 const AHEAD_LEAST: usize = 2;
 /// The most the pieces of one film take on the disk. What the viewer is furthest from goes first.
-const KEPT: u64 = 400 << 20;
+pub const KEPT: u64 = 400 << 20;
 /// An FFmpeg that gives nothing for this long, while somebody reads it, is stuck
 pub const STALL: Duration = Duration::from_secs(30);
 /// Tells the parts that different runs write apart

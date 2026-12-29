@@ -94,10 +94,23 @@ try {
     const again = await ask('GET', `${v.base}/${piece(0)}`);
     is('and is made again when it is asked for', again.status === 200 && again.bytes.length === first.bytes.length, [again.status, again.bytes.length, first.bytes.length]);
 
-    // Somebody else, while the place is taken
-    const other = await signIn('second', 'other');
-    const no = await open(other);
-    is('a second viewer is told that it is busy', !no.url && no.j.ErrorCode === 'RateLimitExceeded', no.j);
+    // Three can watch at once. The fourth is told that it is busy.
+    const watches = async (who) => { const o = await open(who); if (!o.url) return o; await ask('GET', o.url); o.got = (await ask('GET', `${o.base}/${piece(0)}`)).status; return o; };
+    const two = await signIn('second', 'two'), three = await signIn('second', 'three'), four = await signIn('boss', 'four');
+    const b = await watches(two), c = await watches(three);
+    is('a second and a third viewer watch too', b.got === 200 && c.got === 200, [b.got ?? b.j, c.got ?? c.j]);
+    is('each with an FFmpeg of its own', await until(() => ffmpegs().length === 3), ffmpegs());
+    const no = await open(four);
+    is('a fourth viewer is told that it is busy', !no.url && no.j.ErrorCode === 'RateLimitExceeded', no.j);
+    is('and the three go on', (await ask('GET', `${v.base}/${piece(1)}`)).status === 200 && (await ask('GET', `${b.base}/${piece(1)}`)).status === 200 && (await ask('GET', `${c.base}/${piece(1)}`)).status === 200);
+    const b2 = await watches(two);
+    is('a viewer who opens a film again keeps to their own place', b2.got === 200 && (await ask('GET', `${b.base}/v-start.mp4`)).status === 404 && (await ask('GET', `${v.base}/v-start.mp4`)).status === 200 && (await ask('GET', `${c.base}/v-start.mp4`)).status === 200, b2.got ?? b2.j);
+    await ask('DELETE', `/Videos/ActiveEncodings?playSessionId=${b2.ticket}`, null, two);
+    is('one stops: two go on', await until(() => ffmpegs().length === 2) && (await ask('GET', `${v.base}/${piece(2)}`)).status === 200 && (await ask('GET', `${c.base}/${piece(2)}`)).status === 200, ffmpegs());
+    const d = await watches(four);
+    is('and the fourth has a place now', d.got === 200, d.got ?? d.j);
+    for (const [o, who] of [[c, three], [d, four]]) await ask('DELETE', `/Videos/ActiveEncodings?playSessionId=${o.ticket}`, null, who);
+    is('the others stop: one FFmpeg again at most', await until(() => ffmpegs().length <= 1), ffmpegs());
 
     await ask('DELETE', `/Videos/ActiveEncodings?playSessionId=${v.ticket}`, null, me);
     is('stopped: no FFmpeg', await gone(), ffmpegs());
@@ -132,6 +145,7 @@ try {
     await ask('POST', '/System/Restart', {}, me);
     is('a restart leaves no FFmpeg', await until(() => code !== null) && code === 10 && await gone(), [code, ffmpegs()]);
     await start(); is('watching after it', await watching());
+    { const more = await watches(await signIn('second', 'two')); is('and somebody beside them', more.got === 200 && await until(() => ffmpegs().length === 2), [more.got, ffmpegs()]); }
     await stop();
     is('a stop leaves no FFmpeg', await gone(), ffmpegs());
     await start(); is('watching once more', await watching());

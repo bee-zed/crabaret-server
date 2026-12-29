@@ -110,8 +110,8 @@ pub struct App {
     pub roots: Vec<PathBuf>,
     /// what the phone is converting: name, percent, why not
     pub converting: Mutex<Value>,
-    /// the film that is converted while somebody watches it
-    pub watching: Mutex<Option<live::Live>>,
+    /// the films that are converted while somebody watches them
+    pub watching: Mutex<Vec<live::Live>>,
     /// the FFmpeg that converts films' sound, if there is one
     pub converter: addon::Converter,
     /// films the phone has turned out not to manage
@@ -512,7 +512,7 @@ fn main() {
         started: now(),
         roots: settings::roots(),
         converting: Mutex::new(Value::Null),
-        watching: Mutex::new(None),
+        watching: Default::default(),
         converter,
         unfit: Default::default(),
         changing: Mutex::new(()),
