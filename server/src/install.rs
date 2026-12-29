@@ -456,6 +456,33 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_installation_leaves_a_working_ffmpeg_at_work() {
+        let Some(case) = Case::new() else { return };
+        let site = case.honest();
+        let build = Build {
+            packed_sha256: ABC,
+            ..case.build(Case::url(&site))
+        };
+        let converter = case.converter(build);
+        let path = std::env::var_os("PATH");
+        converter.detect_for_test(path.as_deref());
+        let claim = converter.claim(Job::Downloading).unwrap();
+        converter.install(&claim, "", path.as_deref(), |_| panic!("nobody is stopped"));
+        drop(claim);
+        let told = converter.status(false);
+        assert_eq!(
+            (told["State"].as_str(), told["Source"].as_str()),
+            (Some("ready"), Some("system")),
+            "{told}"
+        );
+        assert!(told["Why"]
+            .as_str()
+            .unwrap()
+            .contains("not what it should be"));
+        assert_eq!(case.files(), Vec::<OsString>::new());
+    }
+
+    #[test]
     fn what_is_not_the_pinned_file_is_not_taken() {
         let case = Case::of(b"abc".repeat(1000));
         let site = case.honest();
