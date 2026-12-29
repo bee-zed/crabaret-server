@@ -122,8 +122,8 @@ For administrators. Every address answers with the status below. `POST` returns 
 | Field | Meaning |
 | --- | --- |
 | `State` | `unavailable` (the phone app), `absent`, `downloading`, `testing` (also the look at the start, and removing), `ready`, `failed` |
-| `Source` | `system`, `added`, or `null` when not `ready` |
-| `Version` | What the FFmpeg in use says of itself, or `null` |
+| `Source` | `system`, `added`, or `null` when no usable FFmpeg is known. It and `Version` can be set during a job, beside a working FFmpeg |
+| `Version` | What that FFmpeg says of itself, or `null` |
 | `Configured` | The one in use is the one that `ffmpegPath` names |
 | `DownloadBytes`, `InstalledBytes` | Of the build for this computer, or `null` without one |
 | `Done` | Bytes downloaded, 0 unless `downloading` |
