@@ -1337,6 +1337,13 @@ impl<'a> Scan<'a> {
             }
         }
     }
+    /// A kind that was written into the settings file by hand, or by a newer version: nothing in it
+    /// is read, as taking it for films would show it wrongly
+    fn unknown_library(&mut self, name: &str, kind: &str) {
+        self.problems.push(format!(
+            "{name}: the kind of library \"{kind}\" is not known, so nothing in it was read"
+        ));
+    }
     fn film_library(&mut self, folders: &[PathBuf], view: &str) {
         for folder in folders {
             if self.there(folder) {
@@ -1726,8 +1733,9 @@ pub fn scan(
         let id = v.id.clone();
         let from = s.items.len();
         match l.kind.as_str() {
+            "movies" => s.film_library(&l.paths, &id),
             "tvshows" => s.series_library(&l.paths, &mut v),
-            _ => s.film_library(&l.paths, &id),
+            other => s.unknown_library(&l.name, other),
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
         s.items.push(v);
@@ -2530,6 +2538,21 @@ mod tests {
         let mut v: Vec<_> = l.items().filter(|i| i.kind == kind).collect();
         v.sort_by(|a, b| (&a.name, &a.sort).cmp(&(&b.name, &b.sort)));
         v.iter().map(|i| i.name.clone()).collect()
+    }
+
+    #[test]
+    fn a_library_of_an_unknown_kind_stays_empty() {
+        let (d, store) = made(&["a/One (2001).mp4", "b/Two (2002).mp4"]);
+        let libs = [
+            library_of("Films", "movies", &[d.join("a")]),
+            library_of("Odd", "books", &[d.join("b")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One"]);
+        assert_eq!((l.views().count(), l.children(&libs[1].id).count()), (2, 0));
+        assert!(l.problems.len() == 1 && l.problems[0].contains("Odd: ") && l.told().len() == 1);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
