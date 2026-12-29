@@ -16,7 +16,6 @@ mod disc;
 mod discovery;
 mod dto;
 mod embedded;
-#[allow(dead_code)] // nothing runs FFmpeg yet
 mod ffmpeg;
 mod guard;
 mod headers;
@@ -39,6 +38,8 @@ mod prepare;
 mod probe;
 mod query;
 mod rows;
+#[allow(dead_code)] // nothing starts a run yet
+mod running;
 mod seasons;
 mod settings;
 mod skipped;

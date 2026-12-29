@@ -16,6 +16,7 @@ pub const SHIFT: f64 = 10.0;
 
 /// The kinds of file that can be converted
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(dead_code)] // nothing converts an MP4 film yet
 pub enum Container {
     Matroska,
     Mp4,
@@ -115,10 +116,11 @@ pub fn arguments(job: &Job) -> Vec<OsString> {
     all
 }
 
-/// Far above any real start piece, description of a fragment, and fragment: thirty seconds of the
-/// largest films between two keyframes
+/// Far above any real start piece and description of a fragment
 const DESCRIPTION: u64 = 16 << 20;
-const DATA: u64 = 512 << 20;
+/// The most that one fragment, or one piece gathered from several, may take in memory. A film whose
+/// pieces would come near it is not converted in the first place.
+pub const DATA: u64 = 256 << 20;
 
 /// A stretch of the output that starts with a keyframe: `moof` and `mdat`
 pub struct Fragment {
@@ -341,6 +343,11 @@ impl Pieces {
         }
         self.gathered.extend(fragment.bytes);
         Ok(done)
+    }
+
+    /// Whether a picture of the first piece or a later one has arrived
+    pub fn reached(&self) -> bool {
+        self.reached
     }
 
     /// The rest, once FFmpeg has reached the end of the film. Not for a run that was stopped: its
