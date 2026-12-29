@@ -1335,6 +1335,32 @@ impl<'a> Scan<'a> {
             }
         }
     }
+    fn film_library(&mut self, folders: &[PathBuf], view: &str) {
+        for folder in folders {
+            if self.there(folder) {
+                self.movies(folder, view, 0);
+            }
+        }
+    }
+    fn series_library(&mut self, folders: &[PathBuf], view: &mut Item) {
+        // The pictures of all folders together, so that the first folder that has one wins
+        let mut files = vec![];
+        let mut shows: Vec<Show> = vec![];
+        for (folder, path) in folders.iter().enumerate() {
+            if !self.there(path) {
+                continue;
+            }
+            let d = self.list(path);
+            for x in d.dirs {
+                self.gather(&mut shows, folder, x)
+            }
+            files.extend(d.files);
+        }
+        for x in shows {
+            self.series(&x.dirs, &view.id)
+        }
+        art(view, &files, None, true);
+    }
     /// The ids that the folder's own tvshow.nfo gives
     fn own_ids(&self, dir: &Path) -> BTreeMap<String, String> {
         let mut i = Item::new(Kind::Series, dir, String::new(), "", "");
@@ -1697,30 +1723,9 @@ pub fn scan(
         v.collection = l.kind.clone();
         let id = v.id.clone();
         let from = s.items.len();
-        if l.kind == "tvshows" {
-            // The pictures of all folders together, so that the first folder that has one wins
-            let mut files = vec![];
-            let mut shows: Vec<Show> = vec![];
-            for (folder, path) in l.paths.iter().enumerate() {
-                if !s.there(path) {
-                    continue;
-                }
-                let d = s.list(path);
-                for x in d.dirs {
-                    s.gather(&mut shows, folder, x)
-                }
-                files.extend(d.files);
-            }
-            for x in shows {
-                s.series(&x.dirs, &id)
-            }
-            art(&mut v, &files, None, true);
-        } else {
-            for folder in &l.paths {
-                if s.there(folder) {
-                    s.movies(folder, &id, 0);
-                }
-            }
+        match l.kind.as_str() {
+            "tvshows" => s.series_library(&l.paths, &mut v),
+            _ => s.film_library(&l.paths, &id),
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
         s.items.push(v);
