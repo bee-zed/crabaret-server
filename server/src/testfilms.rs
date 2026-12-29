@@ -48,6 +48,50 @@ impl Films {
             .arg(&path));
         path
     }
+    /// Two sounds of different pitch with other tracks around and between them
+    pub fn with_two_sounds(&self, name: &str) -> PathBuf {
+        let path = self.dir.join(name);
+        let words = self.dir.join("words.srt");
+        std::fs::write(&words, "1\n00:00:00,100 --> 00:00:01,000\nwords\n").unwrap();
+        let mkv = name.ends_with(".mkv");
+        let mut command = Command::new("ffmpeg");
+        command
+            .args(["-v", "error", "-y"])
+            .args(["-f", "lavfi", "-i", "testsrc2=s=64x64:r=25:d=3"])
+            .args(["-f", "lavfi", "-i", "sine=f=440:r=48000:d=3"])
+            .args(["-f", "lavfi", "-i", "sine=f=1760:r=48000:d=3"])
+            .arg("-i")
+            .arg(&words)
+            .args(["-map", "0:v", "-map", "1:a", "-map", "3:s", "-map", "2:a"])
+            .args(["-c:v", "mpeg4", "-g", "12", "-c:a", "ac3"]);
+        if mkv {
+            command
+                .args(["-c:s", "srt", "-attach"])
+                .arg(&words)
+                .args(["-metadata:s:t", "mimetype=text/plain"]);
+        } else {
+            command.args(["-c:s", "mov_text", "-timecode", "00:00:00:00"]);
+        }
+        run(command.arg(&path));
+        path
+    }
+    /// How many times a second the sound goes up and down, after it was converted as `-map 0:a:N`
+    /// takes it
+    pub fn pitch_of_converted(&self, film: &Path, ordinal: usize) -> f64 {
+        let samples = run(Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(film)
+            .args(["-map", &format!("0:a:{ordinal}"), "-ac", "1", "-ar", "8000"])
+            .args(["-t", "2", "-f", "s16le", "-"]));
+        let samples: Vec<i16> = samples
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|two| i16::from_le_bytes(*two))
+            .collect();
+        let rises = samples.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count();
+        rises as f64 * 8000.0 / samples.len() as f64
+    }
     pub fn copy_without_picture(&self, name: &str, film: &Path) -> PathBuf {
         let path = self.dir.join(name);
         run(Command::new("ffmpeg")

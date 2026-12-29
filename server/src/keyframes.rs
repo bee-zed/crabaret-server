@@ -61,6 +61,30 @@ pub fn cuts(keyframes: &[f64], seconds: f64) -> Result<Vec<f64>, &'static str> {
     Ok(cuts)
 }
 
+/// Which sound of the file the track with this number is, counting the sound tracks only, from 0,
+/// as FFmpeg counts them. Read from the file itself: the list made when the film was scanned passes
+/// over a track that it cannot read, and FFmpeg counts that one too.
+pub fn sound_ordinal(path: &Path, number: u64) -> Option<usize> {
+    if probe::is_mkv(path) {
+        let film = Mkv::open(path)?;
+        let sounds = film.entries.iter().filter(|e| e.codec.starts_with("A_"));
+        sounds.map(|e| e.number).position(|n| n == number)
+    } else {
+        mp4_sound_ordinal(&probe::moov(&mut File::open(path).ok()?)?, number)
+    }
+}
+
+fn mp4_sound_ordinal(moov: &[u8], number: u64) -> Option<usize> {
+    boxes(moov)
+        .into_iter()
+        .filter(|(name, trak)| {
+            let kind = find(trak, &[b"mdia", b"hdlr"]).and_then(|h| h.get(8..12));
+            *name == b"trak" && kind == Some(b"soun")
+        })
+        .take(TRACKS)
+        .position(|(_, trak)| probe::mp4_number(trak) == number)
+}
+
 fn mkv(path: &Path) -> Option<Vec<f64>> {
     let mut film = Mkv::open(path)?;
     let picture = film.entries.iter().find(|e| e.codec.starts_with("V_"))?;
@@ -432,6 +456,36 @@ mod tests {
     }
 
     /// Cut short anywhere, or with any byte changed, nothing panics
+    #[test]
+    fn sounds_are_counted_as_the_file_has_them() {
+        let trak = |number: u8, kind: &[u8; 4]| {
+            let mut header = vec![0; 16];
+            header[15] = number;
+            let handler = [&[0; 8][..], kind].concat();
+            let mdia = atom(b"mdia", atom(b"hdlr", handler));
+            atom(b"trak", [atom(b"tkhd", header), mdia].concat())
+        };
+        // A picture, a sound, a data track between them, and two more sounds: the first of those
+        // has nothing else in it, so a scan passes over it
+        let moov = [
+            trak(1, b"vide"),
+            trak(2, b"soun"),
+            trak(3, b"tmcd"),
+            trak(4, b"soun"),
+            trak(5, b"soun"),
+        ]
+        .concat();
+        for (number, place) in [
+            (2, Some(0)),
+            (4, Some(1)),
+            (5, Some(2)),
+            (3, None),
+            (9, None),
+        ] {
+            assert_eq!(mp4_sound_ordinal(&moov, number), place, "track {number}");
+        }
+    }
+
     #[test]
     fn films_are_cut_at_keyframes() {
         let every = |seconds: f64, count: u32| -> Vec<f64> {

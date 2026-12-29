@@ -711,6 +711,31 @@ mod tests {
         }
     }
 
+    /// Which sound FFmpeg's `-map 0:a:N` takes is the one counted from the file, also with other
+    /// things among the tracks: subtitles and an attached picture in MKV, a data track and text in
+    /// MP4
+    #[test]
+    fn the_sounds_are_counted_as_ffmpeg_counts_them() {
+        let Some(films) = Films::new("ffmpeg-sounds") else {
+            return;
+        };
+        for name in ["sounds.mkv", "sounds.mp4"] {
+            let film = films.with_two_sounds(name);
+            let tracks = crate::probe::probe(&film).tracks;
+            let sounds: Vec<_> = tracks.iter().filter(|t| t.kind == "Audio").collect();
+            assert_eq!(sounds.len(), 2, "{name}");
+            // The first beeps at 440 a second, the second at 1760
+            for (sound, hertz) in sounds.iter().zip([440.0, 1760.0]) {
+                let ordinal = crate::keyframes::sound_ordinal(&film, sound.number).unwrap();
+                let heard = films.pitch_of_converted(&film, ordinal);
+                assert!(
+                    (heard - hertz).abs() < hertz * 0.05,
+                    "{name}: {heard} {hertz}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_start_just_after_the_keyframe_before() {
         assert_eq!(start_for(None, 0.0), 0.0);
