@@ -135,6 +135,44 @@ pub struct App {
     lib: RwLock<Arc<library::Library>>,
 }
 impl App {
+    /// A server that has read nothing yet. What the start options say is set by the caller.
+    pub fn new(store: store::Store, dir: PathBuf, c: config::Config, conf_path: PathBuf) -> App {
+        let converter = addon::Converter::new(&dir);
+        App {
+            store,
+            dir,
+            web: None,
+            live: Default::default(),
+            news: tokio::sync::broadcast::channel(32).0,
+            scanning: AtomicBool::new(false),
+            unblurred: Default::default(),
+            details: Mutex::new(Value::Null),
+            looking: AtomicBool::new(false),
+            look_again: AtomicBool::new(false),
+            again: AtomicBool::new(false),
+            scanned: Mutex::new((0, 0)),
+            control: None,
+            stop: tokio::sync::Notify::new(),
+            started: now(),
+            roots: settings::roots(),
+            converting: Mutex::new(Value::Null),
+            watching: Default::default(),
+            converter,
+            unfit: Default::default(),
+            changing: Mutex::new(()),
+            made: Default::default(),
+            set_up: AtomicBool::new(false),
+            set_up_key: None,
+            restarts: false,
+            joins: Default::default(),
+            tries: Default::default(),
+            updates: Default::default(),
+            restart: AtomicBool::new(false),
+            conf: RwLock::new(c),
+            conf_path,
+            lib: Default::default(),
+        }
+    }
     pub fn config(&self) -> RwLockReadGuard<'_, config::Config> {
         self.conf.read().unwrap()
     }
@@ -488,44 +526,16 @@ fn main() {
     }
     let _ = std::fs::remove_dir_all(dir.join("watching"));
     let control = std::env::var("MODULE_TOKEN").ok().filter(|t| t.len() >= 16);
-    let converter = addon::Converter::new(&dir);
-    let app = Arc::new(App {
-        store,
-        dir,
-        web,
-        live: Default::default(),
-        news: tokio::sync::broadcast::channel(32).0,
-        scanning: AtomicBool::new(false),
-        unblurred: Default::default(),
-        details: Mutex::new(Value::Null),
-        looking: AtomicBool::new(false),
-        look_again: AtomicBool::new(false),
-        again: AtomicBool::new(false),
-        scanned: Mutex::new((0, 0)),
-        restarts: restarts || control.is_some(),
-        control,
-        set_up_key: std::env::var("SET_UP_KEY")
-            .ok()
-            .filter(|k| k.len() >= 32)
-            .map(|k| k.to_lowercase()),
-        stop: tokio::sync::Notify::new(),
-        started: now(),
-        roots: settings::roots(),
-        converting: Mutex::new(Value::Null),
-        watching: Default::default(),
-        converter,
-        unfit: Default::default(),
-        changing: Mutex::new(()),
-        made: Default::default(),
-        set_up: AtomicBool::new(set_up),
-        joins: Default::default(),
-        tries: Default::default(),
-        updates: Default::default(),
-        restart: AtomicBool::new(false),
-        conf: RwLock::new(c),
-        conf_path,
-        lib: Default::default(),
-    });
+    let mut app = App::new(store, dir, c, conf_path);
+    app.web = web;
+    app.restarts = restarts || control.is_some();
+    app.control = control;
+    app.set_up = AtomicBool::new(set_up);
+    app.set_up_key = std::env::var("SET_UP_KEY")
+        .ok()
+        .filter(|k| k.len() >= 32)
+        .map(|k| k.to_lowercase());
+    let app = Arc::new(app);
     // Two workers are enough: most of the time is spent waiting for the network
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
