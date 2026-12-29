@@ -3,10 +3,12 @@
 //!
 //! FFmpeg writes a fragmented MP4 to its standard output. Its times are those of the film, moved
 //! `SHIFT` seconds later, and do not start again at zero after a seek.
+use crate::platform;
 use crate::probe::{be, boxes, find, mp4_number, timing};
 use std::ffi::OsString;
 use std::io::{self, Read};
 use std::path::Path;
+use std::process::{Command, Stdio};
 
 /// Added to every time in the output. The first sound of a film starts a moment before 0 (the AAC
 /// encoder needs a run-up), and MP4 has no way to say "before 0".
@@ -40,6 +42,27 @@ pub fn start_for(previous: Option<f64>, cut: f64) -> f64 {
         Some(previous) if previous > 0.0 => previous + ((cut - previous) / 2.0).clamp(0.0, 0.5),
         _ => 0.0,
     }
+}
+
+/// How FFmpeg is started, whatever it is asked. It gets nothing to read on its standard input,
+/// which is the server's own, and nothing of the server's environment, which may hold keys.
+pub fn command(program: &Path) -> Command {
+    let mut command = Command::new(program);
+    command.env_clear().stdin(Stdio::null());
+    for name in [
+        "PATH",
+        "LD_LIBRARY_PATH",
+        "SystemRoot",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    platform::no_window(&mut command);
+    command
 }
 
 /// FFmpeg's arguments, without the program's name. No shell is involved, and the film is named so

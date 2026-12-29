@@ -186,6 +186,10 @@ pub struct Config {
     pub prepare_gb: u64,
     /// Convert a film while it is watched, when the player cannot play it as it is
     pub convert_live: bool,
+    /// Where the FFmpeg to convert with is, for an owner who does not want the one that would be
+    /// found by itself. Set by hand in this file only: the settings pages do not take it, or a
+    /// stolen administrator sign-in could run any program.
+    pub ffmpeg_path: String,
     /// The first administrator may be created from the web app or another device. Turns itself off
     /// once there is one.
     pub set_up_from_other_devices: bool,
@@ -219,6 +223,7 @@ impl Default for Config {
             prepare: false,
             prepare_gb: 10,
             convert_live: true,
+            ffmpeg_path: String::new(),
             set_up_from_other_devices: false,
             open_sign_up: false,
             sign_up_approval: true,

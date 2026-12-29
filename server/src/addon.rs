@@ -1,0 +1,488 @@
+//! The "Converter (FFmpeg)" add-on: finding an FFmpeg on this computer and making sure that it can
+//! do the job. FFmpeg is not part of this program, and no film is handed to one that has not passed
+//! these checks.
+use crate::{ffmpeg, platform, probe, util::*, App};
+use std::{
+    collections::HashSet,
+    ffi::{OsStr, OsString},
+    io::Read,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{mpsc, Arc},
+    time::{Duration, Instant},
+};
+
+/// Longer than any honest answer takes, also on an old computer
+const LIMIT: Duration = Duration::from_secs(20);
+/// A second of a tiny picture with AC3 sound
+const SAMPLE: &[u8] = include_bytes!("../assets/converter-selftest.mkv");
+/// Sounds worth converting that an FFmpeg may lack. It is used without them, for the other films.
+const MAY_LACK: [(&str, &str); 3] = [
+    ("eac3", "Dolby Digital Plus"),
+    ("dts", "DTS"),
+    ("truehd", "Dolby TrueHD"),
+];
+
+/// What is known about the converter
+#[derive(Default)]
+pub enum State {
+    /// Still looking, just after the start
+    #[default]
+    Looking,
+    /// Not on this kind of device
+    Unavailable,
+    /// There is no FFmpeg
+    Absent,
+    /// There is one, or more, and why none of them can be used
+    Failed(String),
+    Ready(Arc<Found>),
+}
+impl State {
+    pub fn found(&self) -> Option<Arc<Found>> {
+        match self {
+            State::Ready(found) => Some(found.clone()),
+            _ => None,
+        }
+    }
+}
+
+/// Where an FFmpeg came from
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Source {
+    /// Named in config.json, or found on the computer
+    System,
+}
+
+/// An FFmpeg that passed
+#[derive(Debug)]
+pub struct Found {
+    pub program: PathBuf,
+    pub source: Source,
+    pub version: String,
+    /// The kinds of sound it can read, by its own names
+    decoders: HashSet<String>,
+}
+impl Found {
+    /// Whether it can read a sound of this kind, as the probe names it
+    pub fn reads(&self, codec: &str) -> bool {
+        let has = |name: &str| self.decoders.contains(name);
+        match codec {
+            "dts" => has("dca"),
+            "pcm" => self.decoders.iter().any(|d| d.starts_with("pcm_")),
+            name => has(name) || has(&format!("lib{name}")),
+        }
+    }
+    /// What it cannot read of the sounds people would want converted
+    pub fn lacks(&self) -> Vec<&'static str> {
+        MAY_LACK
+            .iter()
+            .filter(|(codec, _)| !self.reads(codec))
+            .map(|(_, name)| *name)
+            .collect()
+    }
+}
+
+/// Looks for the converter and writes down what it found. It runs other programs and waits for
+/// them: not for a thread that answers requests.
+pub fn look_for_one(app: &App) {
+    let state = if cfg!(target_os = "android") {
+        // The phone app converts with the phone's own video chip
+        State::Unavailable
+    } else {
+        let configured = app.config().ffmpeg_path.clone();
+        let path = std::env::var_os("PATH");
+        look(&configured, path.as_deref(), &app.dir.join("addons"), LIMIT)
+    };
+    match &state {
+        State::Ready(found) => {
+            let lacks = found.lacks();
+            log(format!(
+                "the converter is ready: FFmpeg {} ({}){}",
+                found.version,
+                found.program.display(),
+                if lacks.is_empty() {
+                    String::new()
+                } else {
+                    format!("; it cannot read {} sound", lacks.join(" or "))
+                }
+            ))
+        }
+        State::Failed(why) => log(format!("the converter cannot be used: {why}")),
+        _ => {}
+    }
+    *app.converter.lock().unwrap() = state;
+}
+
+/// The FFmpegs to try, the best first
+fn candidates(configured: &str, path: Option<&OsStr>) -> Vec<(PathBuf, Source)> {
+    let mut all = vec![];
+    if !configured.is_empty() {
+        all.push((PathBuf::from(configured), Source::System));
+    }
+    // The FFmpeg that this server downloads for itself will be tried here
+    let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
+    // The first on the PATH, as a shell would take it. A folder that is not written out in full
+    // depends on where the server happens to be, and is passed over.
+    let on_path = path
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|folder| folder.is_absolute())
+        .map(|folder| folder.join(&name))
+        .find(|program| program.is_file());
+    all.extend(on_path.map(|program| (program, Source::System)));
+    all
+}
+
+fn look(configured: &str, path: Option<&OsStr>, scratch: &Path, limit: Duration) -> State {
+    let mut wrong = vec![];
+    for (program, source) in candidates(configured, path) {
+        let checked = if program.is_absolute() {
+            check(&program, source, scratch, limit)
+        } else {
+            Err("it is not written as a full path".into())
+        };
+        match checked {
+            Ok(found) => {
+                for why in wrong {
+                    log(why)
+                }
+                return State::Ready(Arc::new(found));
+            }
+            Err(why) => wrong.push(format!("{}: {why}", program.display())),
+        }
+    }
+    if wrong.is_empty() {
+        State::Absent
+    } else {
+        State::Failed(wrong.join("; "))
+    }
+}
+
+/// Whether this program has everything that is needed, and says which thing is missing
+fn check(program: &Path, source: Source, scratch: &Path, limit: Duration) -> Result<Found, String> {
+    let ask = |what: &str| -> Result<String, String> {
+        let args = ["-hide_banner".into(), what.into()];
+        Ok(String::from_utf8_lossy(&run(program, &args, limit)?).into_owned())
+    };
+    let version = ask("-version")?
+        .strip_prefix("ffmpeg version ")
+        .and_then(|rest| rest.split_whitespace().next())
+        .map(String::from)
+        .ok_or("it is not FFmpeg")?;
+    let decoders: HashSet<String> = listed(&ask("-decoders")?, Some('A'));
+    // What every FFmpeg has unless it was left out on purpose, and what the self-test needs
+    if !decoders.contains("ac3") {
+        return Err("it has no decoder for AC3 sound".into());
+    }
+    if !listed(&ask("-encoders")?, Some('A')).contains("aac") {
+        return Err("it has no AAC encoder".into());
+    }
+    if !listed(&ask("-muxers")?, None).contains("mp4") {
+        return Err("it cannot write MP4 files".into());
+    }
+    let demuxers = listed(&ask("-demuxers")?, None);
+    for (name, files) in [("matroska", "MKV"), ("mov", "MP4")] {
+        if !demuxers.contains(name) {
+            return Err(format!("it cannot read {files} files"));
+        }
+    }
+    let protocols = ask("-protocols")?;
+    let (reads, writes) = protocols
+        .split_once("Output:")
+        .ok_or("it does not say which protocols it has")?;
+    if !reads.split_whitespace().any(|p| p == "file") {
+        return Err("it cannot read files (no \"file\" protocol)".into());
+    }
+    if !writes.split_whitespace().any(|p| p == "pipe") {
+        return Err("it cannot write to a pipe (no \"pipe\" protocol)".into());
+    }
+    self_test(program, scratch, limit)?;
+    Ok(Found {
+        program: program.into(),
+        source,
+        version,
+        decoders,
+    })
+}
+
+/// The names in one of FFmpeg's lists. Each line after the line of dashes has its flags, then the
+/// name, or several names with commas between them. `kind`: only those whose flags begin with it.
+fn listed(list: &str, kind: Option<char>) -> HashSet<String> {
+    let dashes = |line: &&str| {
+        let line = line.trim();
+        !line.is_empty() && line.chars().all(|c| c == '-')
+    };
+    list.lines()
+        .skip_while(|line| !dashes(line))
+        .skip(1)
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let flags = words.next()?;
+            words
+                .next()
+                .filter(|_| kind.is_none_or(|k| flags.starts_with(k)))
+        })
+        .flat_map(|names| names.split(','))
+        .map(String::from)
+        .collect()
+}
+
+/// Converts the sample as a film would be converted, and looks at what comes out
+fn self_test(program: &Path, scratch: &Path, limit: Duration) -> Result<(), String> {
+    let film = scratch.join(format!("selftest-{}.mkv", random_hex(4)));
+    std::fs::create_dir_all(scratch)
+        .and_then(|()| std::fs::write(&film, SAMPLE))
+        .map_err(|e| format!("its test file cannot be written: {e}"))?;
+    let args = ffmpeg::arguments(&ffmpeg::Job {
+        input: &film,
+        container: ffmpeg::Container::Matroska,
+        start: 0.0,
+        sound: 0,
+        video: "h264",
+    });
+    let out = run(program, &args, limit);
+    let _ = std::fs::remove_file(&film);
+    if converted_well(&out?) {
+        Ok(())
+    } else {
+        Err("its test conversion did not give what was expected".into())
+    }
+}
+
+/// A start piece that describes an H.264 picture and AAC sound, and at least one fragment
+fn converted_well(out: &[u8]) -> bool {
+    let Ok((start, mut fragments)) = ffmpeg::Splitter::new(out) else {
+        return false;
+    };
+    let kinds: Vec<&[u8]> = probe::find(&start, &[b"moov"])
+        .map(probe::boxes)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(name, _)| *name == b"trak")
+        .filter_map(|(_, trak)| probe::find(trak, &[b"mdia", b"minf", b"stbl", b"stsd"]))
+        // The first entry's name, after version, count and its size
+        .filter_map(|list| list.get(12..16))
+        .collect();
+    kinds.contains(&&b"avc1"[..])
+        && kinds.contains(&&b"mp4a"[..])
+        && matches!(fragments.next(), Ok(Some(_)))
+}
+
+/// Reads a pipe to its end on a thread of its own, keeping what is not too much
+fn drain(mut pipe: impl Read + Send + 'static) -> mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut all = vec![];
+        let _ = pipe.by_ref().take(4 << 20).read_to_end(&mut all);
+        let _ = std::io::copy(&mut pipe, &mut std::io::sink());
+        let _ = send.send(all);
+    });
+    receive
+}
+
+/// Runs the program to its end and gives what it wrote, unless it takes too long or fails
+fn run(program: &Path, args: &[OsString], limit: Duration) -> Result<Vec<u8>, String> {
+    let mut child = ffmpeg::command(program)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("it cannot be started: {e}"))?;
+    platform::lower_priority(&child);
+    let out = drain(child.stdout.take().expect("asked for above"));
+    let errors = drain(child.stderr.take().expect("asked for above"));
+    let end = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(10)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("it did not answer in time".into());
+            }
+        }
+    };
+    // Something it started may still hold the pipes open: not waited for without end
+    let rest = || end.saturating_duration_since(Instant::now()) + Duration::from_secs(1);
+    let out = out
+        .recv_timeout(rest())
+        .map_err(|_| "it did not answer in time")?;
+    if !status.success() {
+        let said = errors.recv_timeout(rest()).unwrap_or_default();
+        let said = String::from_utf8_lossy(&said);
+        let last = said.lines().rev().find(|line| !line.trim().is_empty());
+        return Err(format!(
+            "it failed: {}",
+            last.map_or_else(
+                || status.to_string(),
+                |line| line.chars().take(200).collect()
+            )
+        ));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own, gone at the end
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new() -> Folder {
+            let folder = std::env::temp_dir().join(format!("addon-{}", random_hex(6)));
+            std::fs::create_dir_all(&folder).unwrap();
+            Folder(folder)
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn lists_are_read() {
+        let list =
+            "Decoders:\n V..... = Video\n ------\n V....D aasc x\n A....D ac3 x\n A....D dca x\n";
+        assert_eq!(
+            listed(list, Some('A')),
+            ["ac3", "dca"].map(String::from).into()
+        );
+        let list = "Formats:\n D.. = Demuxing\n ---\n D   matroska,webm   Matroska / WebM\n";
+        assert_eq!(
+            listed(list, None),
+            ["matroska", "webm"].map(String::from).into()
+        );
+    }
+
+    #[test]
+    fn which_sounds_it_reads() {
+        let found = Found {
+            program: "/x".into(),
+            source: Source::System,
+            version: "1".into(),
+            decoders: ["ac3", "dca", "libopus", "pcm_s16le"]
+                .map(String::from)
+                .into(),
+        };
+        for codec in ["ac3", "dts", "opus", "pcm"] {
+            assert!(found.reads(codec), "{codec}");
+        }
+        for codec in ["eac3", "truehd", "unknown"] {
+            assert!(!found.reads(codec), "{codec}");
+        }
+        assert_eq!(found.lacks(), ["Dolby Digital Plus", "Dolby TrueHD"]);
+    }
+
+    #[cfg(unix)]
+    mod with_stand_ins {
+        use super::*;
+
+        const ANSWERS: [(&str, &str); 6] = [
+            ("-version", "ffmpeg version 9.9 stand-in"),
+            ("-decoders", " ------\n A....D ac3 x"),
+            ("-encoders", " ------\n A....D aac x"),
+            ("-muxers", " ---\n  E  mp4 x"),
+            (
+                "-demuxers",
+                " ---\n D   matroska,webm x\n D   mov,mp4,m4a x",
+            ),
+            ("-protocols", "Input:\n  file\nOutput:\n  pipe"),
+        ];
+
+        /// A script that answers like FFmpeg, except for one question, and runs `then` when asked
+        /// to convert
+        fn stand_in(folder: &Folder, instead: Option<(&str, &str)>, then: &str) -> PathBuf {
+            let mut script = "#!/bin/sh\ncase \"$2\" in\n".to_string();
+            for (question, usual) in ANSWERS {
+                let answer = instead.filter(|i| i.0 == question).map_or(usual, |i| i.1);
+                script += &format!("{question}) printf '%s\\n' '{answer}';;\n");
+            }
+            script += &format!("*) {then};;\nesac\n");
+            let path = folder.0.join(format!("ffmpeg-{}", random_hex(4)));
+            // Written by another process: a file that this one still holds open for writing cannot
+            // be run, and tests that run beside this one pass such handles on for a moment
+            let mut writer = std::process::Command::new("/bin/sh")
+                .args(["-c", "cat > \"$0\" && chmod 700 \"$0\""])
+                .arg(&path)
+                .stdin(Stdio::piped())
+                .spawn()
+                .unwrap();
+            std::io::Write::write_all(&mut writer.stdin.take().unwrap(), script.as_bytes())
+                .unwrap();
+            assert!(writer.wait().unwrap().success());
+            path
+        }
+
+        fn refusal(instead: Option<(&str, &str)>, then: &str, limit: Duration) -> String {
+            let folder = Folder::new();
+            let program = stand_in(&folder, instead, then);
+            check(&program, Source::System, &folder.0, limit).unwrap_err()
+        }
+
+        #[test]
+        fn what_is_missing_is_named() {
+            for (question, answer, why) in [
+                ("-version", "something else", "it is not FFmpeg"),
+                ("-decoders", " ------\n A....D dca x", "no decoder for AC3"),
+                ("-encoders", " ------\n V....D aac x", "no AAC encoder"),
+                ("-muxers", " ---\n  E  mpegts x", "cannot write MP4"),
+                ("-demuxers", " ---\n D   mov,mp4 x", "cannot read MKV"),
+                ("-demuxers", " ---\n D   matroska x", "cannot read MP4"),
+                (
+                    "-protocols",
+                    "Input:\n  pipe\nOutput:\n  pipe",
+                    "cannot read files",
+                ),
+                (
+                    "-protocols",
+                    "Input:\n  file\nOutput:\n  file",
+                    "cannot write to a pipe",
+                ),
+            ] {
+                let said = refusal(Some((question, answer)), "true", LIMIT);
+                assert!(said.contains(why), "{why}: {said}");
+            }
+        }
+
+        #[test]
+        fn a_test_conversion_that_goes_wrong() {
+            let said = refusal(None, "echo not a film", LIMIT);
+            assert!(said.contains("did not give what was expected"), "{said}");
+            let said = refusal(None, "echo 'broken: no luck' >&2; exit 3", LIMIT);
+            assert_eq!(said, "it failed: broken: no luck");
+            let began = Instant::now();
+            let said = refusal(None, "exec sleep 30", Duration::from_secs(1));
+            assert_eq!(said, "it did not answer in time");
+            assert!(began.elapsed() < Duration::from_secs(10));
+        }
+
+        #[test]
+        fn garbage_and_nothing() {
+            let folder = Folder::new();
+            let garbage = folder.0.join("ffmpeg");
+            std::fs::write(&garbage, [0, 159, 146, 150]).unwrap();
+            assert!(check(&garbage, Source::System, &folder.0, LIMIT).is_err());
+            let none = |path: &str| look("", Some(OsStr::new(path)), &folder.0, LIMIT);
+            assert!(matches!(none("/nowhere"), State::Absent));
+            // A folder that is not written out in full is passed over
+            assert!(matches!(none("."), State::Absent));
+            let named = look("ffmpeg", None, &folder.0, LIMIT);
+            assert!(matches!(named, State::Failed(why) if why.contains("full path")));
+        }
+    }
+
+    #[test]
+    fn the_computers_own_ffmpeg_passes() {
+        let folder = Folder::new();
+        let path = std::env::var_os("PATH");
+        let Some((program, source)) = candidates("", path.as_deref()).pop() else {
+            eprintln!("note: skipped, there is no ffmpeg here");
+            return;
+        };
+        let found = check(&program, source, &folder.0, LIMIT).unwrap();
+        assert!(found.reads("ac3") && found.reads("aac"));
+    }
+}

@@ -2,6 +2,7 @@
 //! stopping.
 #![recursion_limit = "256"]
 mod access;
+mod addon;
 mod api;
 mod avi;
 mod blurhash;
@@ -111,6 +112,8 @@ pub struct App {
     pub converting: Mutex<Value>,
     /// the film that is converted while somebody watches it
     pub watching: Mutex<Option<live::Live>>,
+    /// the FFmpeg that converts films' sound, if there is one
+    pub converter: Mutex<addon::State>,
     /// films the phone has turned out not to manage
     pub unfit: Mutex<std::collections::HashMap<String, String>>,
     pub changing: Mutex<()>,
@@ -509,6 +512,7 @@ fn main() {
         roots: settings::roots(),
         converting: Mutex::new(Value::Null),
         watching: Mutex::new(None),
+        converter: Default::default(),
         unfit: Default::default(),
         changing: Mutex::new(()),
         made: Default::default(),
@@ -577,6 +581,9 @@ async fn run(app: Arc<App>, parent: bool) {
         tokio::spawn(discovery::run(app.clone()));
     }
     tokio::spawn(update::run(app.clone()));
+    // It runs other programs and waits for them, so it has a thread of its own
+    let a = app.clone();
+    std::thread::spawn(move || addon::look_for_one(&a));
     if parent {
         let a = app.clone();
         std::thread::spawn(move || {

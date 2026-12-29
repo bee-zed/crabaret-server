@@ -220,6 +220,13 @@ mod system {
     pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
         fs::rename(from, to)
     }
+    /// Lets a helper program give way to everything else
+    pub fn lower_priority(child: &std::process::Child) {
+        // SAFETY: The call takes three plain numbers and touches no memory of ours.
+        unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id(), 10) };
+    }
+    /// Only Windows gives a helper program a window of its own
+    pub fn no_window(_: &mut std::process::Command) {}
     /// Waits until the system asks this program to end
     pub async fn asked_to_stop() {
         tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -241,7 +248,9 @@ mod system {
         System::{
             ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS},
             SystemInformation::GetTickCount64,
-            Threading::{GetCurrentProcess, GetProcessTimes},
+            Threading::{
+                GetCurrentProcess, GetProcessTimes, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS,
+            },
         },
     };
 
@@ -369,6 +378,18 @@ mod system {
         fs::OpenOptions::new().write(true).create_new(true).open(p)
     }
     pub fn make_private(_: &Path) {}
+    /// Lets a helper program give way to everything else
+    pub fn lower_priority(child: &std::process::Child) {
+        use std::os::windows::io::AsRawHandle;
+        // SAFETY: The handle is the child's own and open as long as `child` is.
+        unsafe { SetPriorityClass(child.as_raw_handle(), BELOW_NORMAL_PRIORITY_CLASS) };
+    }
+    /// Without this a console program opens a window when the server has none
+    pub fn no_window(command: &mut std::process::Command) {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
     /// A virus scanner may hold a new file for a moment
     pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
         for _ in 0..10 {
