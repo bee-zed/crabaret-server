@@ -333,7 +333,9 @@ const EXTRAS: &[&str] = &[
     "shorts",
     "samples",
     "sample",
+    "extra",
     "other",
+    "clips",
     "theme-music",
     "backdrops",
 ];
@@ -2528,6 +2530,31 @@ mod tests {
         let mut v: Vec<_> = l.items().filter(|i| i.kind == kind).collect();
         v.sort_by(|a, b| (&a.name, &a.sort).cmp(&(&b.name, &b.sort)));
         v.iter().map(|i| i.name.clone()).collect()
+    }
+
+    #[test]
+    fn folders_of_extras_are_skipped() {
+        let (d, store) = made(&[
+            "films/One (2001)/One (2001).mp4",
+            "films/One (2001)/Extra/Cut.mp4",
+            "films/One (2001)/clips/Bit.mp4",
+            "films/One (2001)/Extras/More.mp4",
+            "tv/Show/Season 1/Show S01E01.mp4",
+            "tv/Show/Extra/Show S01E02.mp4",
+            "tv/Show/Clips/Show S01E03.mp4",
+            // A series may have such a name
+            "tv/Extra/Season 1/Extra S01E01.mp4",
+        ]);
+        let libs = [
+            library_of("Films", "movies", &[d.join("films")]),
+            library_of("Series", "tvshows", &[d.join("tv")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(of_kind(&l, Kind::Movie), ["One"]);
+        assert_eq!(of_kind(&l, Kind::Series), ["Extra", "Show"]);
+        assert_eq!(l.items().filter(|i| i.kind == Kind::Episode).count(), 2);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
