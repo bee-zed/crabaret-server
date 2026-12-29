@@ -27,15 +27,22 @@ pub enum Kind {
     Series,
     Season,
     Episode,
+    /// A folder of a library of home videos or music videos, shown as it is
+    Folder,
+    Video,
+    MusicVideo,
 }
 impl Kind {
     /// Every kind there is
-    pub const ALL: [Kind; 5] = [
+    pub const ALL: [Kind; 8] = [
         Kind::View,
         Kind::Movie,
         Kind::Series,
         Kind::Season,
         Kind::Episode,
+        Kind::Folder,
+        Kind::Video,
+        Kind::MusicVideo,
     ];
     pub fn name(self) -> &'static str {
         match self {
@@ -44,10 +51,16 @@ impl Kind {
             Kind::Series => "Series",
             Kind::Season => "Season",
             Kind::Episode => "Episode",
+            Kind::Folder => "Folder",
+            Kind::Video => "Video",
+            Kind::MusicVideo => "MusicVideo",
         }
     }
     pub fn folder(self) -> bool {
-        matches!(self, Kind::View | Kind::Series | Kind::Season)
+        matches!(
+            self,
+            Kind::View | Kind::Series | Kind::Season | Kind::Folder
+        )
     }
 }
 #[derive(Clone, Debug)]

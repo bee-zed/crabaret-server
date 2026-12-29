@@ -503,7 +503,7 @@ pub fn item(
     }
     if w.has("primaryimageaspectratio") {
         let r = match i.kind {
-            Kind::Episode | Kind::View => 16.0 / 9.0,
+            Kind::Episode | Kind::View | Kind::Video | Kind::MusicVideo => 16.0 / 9.0,
             _ => 2.0 / 3.0,
         };
         if i.primary.is_some() {

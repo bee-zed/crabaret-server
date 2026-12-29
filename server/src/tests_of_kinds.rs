@@ -1,6 +1,89 @@
 //! What apps are answered about the kinds of library beside films and series.
+use crate::library::{Image, Item, Kind, Library};
 use crate::testapi::Server;
 use serde_json::{json, Value};
+use std::{path::Path, sync::Arc};
+
+/// A library of home videos without files: `trip` holds `b` and the folder `day`, which holds
+/// `a`; beside `trip` lie the video `c` and the folder `none`, which holds nothing.
+#[allow(dead_code)] // all of it is used by the tests that follow
+struct Home {
+    server: Server,
+    view: String,
+    trip: String,
+    day: String,
+    none: String,
+    a: String,
+    b: String,
+    c: String,
+}
+async fn home() -> Home {
+    let server = Server::new(&[], &[]).await;
+    let mut view = Item::new(Kind::View, Path::new("/h"), "Home".into(), "root", "");
+    view.collection = "homevideos".into();
+    let v = view.id.clone();
+    let mut all = vec![view];
+    let mut add = |kind, path: &str, name: &str, parent: &str, created| {
+        let mut i = Item::new(kind, Path::new(path), name.into(), parent, &v);
+        i.created = created;
+        i.primary = Some(Image {
+            path: "/h/p.jpg".into(),
+            tag: "t".into(),
+        });
+        let id = i.id.clone();
+        all.push(i);
+        id
+    };
+    let trip = add(Kind::Folder, "/h/trip", "Trip", &v, 3);
+    let day = add(Kind::Folder, "/h/trip/day", "Day", &trip, 2);
+    let none = add(Kind::Folder, "/h/none", "None", &v, 1);
+    let a = add(Kind::Video, "/h/trip/day/a.mp4", "a", &day, 2);
+    let b = add(Kind::Video, "/h/trip/b.mp4", "b", &trip, 3);
+    let c = add(Kind::Video, "/h/c.mp4", "c", &v, 1);
+    *server.app.lib.write().unwrap() = Arc::new(Library::of(all));
+    Home {
+        server,
+        view: v,
+        trip,
+        day,
+        none,
+        a,
+        b,
+        c,
+    }
+}
+#[allow(dead_code)]
+impl Home {
+    /// The names in the list that `path` answers with
+    async fn names(&self, path: &str) -> Vec<String> {
+        let v = self.server.get(path).await;
+        let all = v.get("Items").unwrap_or(&v).as_array().unwrap();
+        all.iter()
+            .map(|i| i["Name"].as_str().unwrap().into())
+            .collect()
+    }
+    async fn one(&self, id: &str) -> Value {
+        self.server.get(&format!("/Items/{id}")).await
+    }
+}
+
+#[tokio::test]
+async fn folders_and_videos_are_answered_as_what_they_are() {
+    let h = home().await;
+    let (folder, video) = (h.one(&h.trip).await, h.one(&h.a).await);
+    assert_eq!(folder["Type"], "Folder");
+    assert_eq!(
+        (&folder["IsFolder"], &folder["MediaType"]),
+        (&json!(true), &json!("Unknown"))
+    );
+    assert_eq!(video["Type"], "Video");
+    assert_eq!(
+        (&video["IsFolder"], &video["MediaType"]),
+        (&json!(false), &json!("Video"))
+    );
+    assert_eq!(video["PrimaryImageAspectRatio"], 16.0 / 9.0);
+    assert_eq!(folder["PrimaryImageAspectRatio"], 2.0 / 3.0);
+}
 
 #[tokio::test]
 async fn a_mixed_library_has_a_view_without_a_collection_type() {
