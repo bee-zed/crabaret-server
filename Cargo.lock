@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "crabaret-desktop"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "getrandom 0.2.17",
  "libc",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "media-server"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "argon2",
  "axum",
