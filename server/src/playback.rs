@@ -216,6 +216,50 @@ pub fn can_stream(codec: &str, profile: &Value) -> bool {
             && holds(&p["VideoCodec"], codec)
     })
 }
+/// Whether the player could take this film if only its sound were converted to AAC: the picture
+/// goes as it is, in MP4 pieces. It does not say whether that is needed.
+#[allow(dead_code)] // nothing converts sound yet
+pub fn sound_only(i: &Item, profile: &Value, sound: Option<usize>) -> bool {
+    if i.probe.listed_only {
+        return false;
+    }
+    let of = |k: &'static str| i.probe.tracks.iter().filter(move |t| t.kind == k);
+    let heard = sound
+        .and_then(|n| i.probe.tracks.get(n))
+        .filter(|t| t.kind == "Audio")
+        .or_else(|| of("Audio").find(|t| t.default))
+        .or_else(|| of("Audio").next());
+    let (Some(picture), Some(heard)) = (of("Video").next(), heard) else {
+        return false;
+    };
+    // The film as it would arrive: the same picture, and one stereo AAC sound
+    let mut sent = i.clone();
+    sent.probe.container = "mp4".into();
+    sent.probe.tracks = vec![
+        picture.clone(),
+        Track {
+            kind: "Audio".into(),
+            codec: "aac".into(),
+            profile: Some("LC".into()),
+            channels: 2,
+            rate: heard.rate,
+            default: true,
+            ..Default::default()
+        },
+    ];
+    let takes_pieces = profile["TranscodingProfiles"].as_array().is_none_or(|all| {
+        all.iter().any(|p| {
+            p["Type"].as_str() == Some("Video")
+                && p["Protocol"]
+                    .as_str()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("hls"))
+                && holds(&p["Container"], "mp4")
+                && holds(&p["VideoCodec"], &picture.codec)
+                && holds(&p["AudioCodec"], "aac")
+        })
+    });
+    takes_pieces && can_play(&sent, profile, Some(1))
+}
 /// What a position means: where to resume from, and whether the item counts as watched.
 pub fn progress(position: i64, length: i64) -> (i64, bool) {
     if length <= 0 {
@@ -392,6 +436,116 @@ mod tests {
             in_the_way(&i, &serde_json::json!({ "DirectPlayProfiles": [] }), None).unwrap(),
             "AVI files"
         );
+    }
+    /// What a browser and the Android app tell the server, cut down to what matters here
+    fn players() -> [Value; 2] {
+        let pieces = |container: &str, video: &str| {
+            serde_json::json!({
+                "Type": "Video", "Protocol": "hls", "Container": container,
+                "VideoCodec": video, "AudioCodec": "aac,mp3",
+            })
+        };
+        let browser = serde_json::json!({
+            "DirectPlayProfiles": [
+                { "Type": "Video", "Container": "mp4,m4v", "VideoCodec": "h264,hevc,av1",
+                  "AudioCodec": "aac,mp3,opus" },
+            ],
+            "TranscodingProfiles": [pieces("mp4", "h264,hevc,av1"), pieces("ts", "h264")],
+            "CodecProfiles": [
+                { "Type": "Video", "Codec": "hevc", "Conditions": [
+                    { "Condition": "LessThanEqual", "Property": "VideoBitDepth", "Value": "8" },
+                ] },
+                { "Type": "VideoAudio", "Conditions": [
+                    { "Condition": "Equals", "Property": "IsSecondaryAudio", "Value": "false" },
+                ] },
+            ],
+        });
+        let android = serde_json::json!({
+            "DirectPlayProfiles": [
+                { "Type": "Video", "Container": "mp4,m4v,mov,mkv,webm,ts,avi",
+                  "VideoCodec": "h264,hevc", "AudioCodec": "aac,mp3,opus,pcm" },
+            ],
+            "TranscodingProfiles": [pieces("ts", "h264,hevc"), pieces("mp4", "h264,hevc")],
+            "CodecProfiles": [],
+        });
+        [browser, android]
+    }
+    fn film(container: &str, video: &str, depth: u32, sounds: &[&str]) -> Item {
+        let mut i = Item::new(
+            crate::library::Kind::Movie,
+            std::path::Path::new(&format!("/a.{container}")),
+            "a".into(),
+            "",
+            "",
+        );
+        i.probe.container = container.into();
+        i.probe.tracks = vec![Track {
+            kind: "Video".into(),
+            codec: video.into(),
+            bit_depth: depth,
+            ..Default::default()
+        }];
+        i.probe.tracks.extend(sounds.iter().map(|codec| Track {
+            kind: "Audio".into(),
+            codec: (*codec).into(),
+            rate: 48000,
+            channels: 6,
+            ..Default::default()
+        }));
+        i
+    }
+    #[test]
+    fn only_the_sound_to_convert() {
+        let [browser, android] = players();
+        for player in [&browser, &android] {
+            for container in ["mp4", "mkv"] {
+                let i = film(container, "h264", 8, &["eac3"]);
+                assert!(!can_play(&i, player, None));
+                assert!(sound_only(&i, player, None));
+            }
+        }
+        // The picture's own conditions still count
+        let deep = film("mkv", "hevc", 10, &["dts"]);
+        assert!(!sound_only(&deep, &browser, None));
+        assert!(sound_only(&deep, &android, None));
+        assert!(sound_only(
+            &film("mkv", "hevc", 8, &["dts"]),
+            &browser,
+            None
+        ));
+        // A picture the player does not know is not helped by converting the sound
+        assert!(!sound_only(
+            &film("mkv", "av1", 8, &["eac3"]),
+            &android,
+            None
+        ));
+        assert!(!sound_only(
+            &film("mkv", "mpeg2video", 8, &["ac3"]),
+            &browser,
+            None
+        ));
+        // The sound that was chosen need not be first: it is the only one once converted
+        let two = film("mkv", "h264", 8, &["aac", "truehd"]);
+        assert!(sound_only(&two, &browser, Some(2)));
+        // Nothing to convert, or a film that is never converted
+        assert!(!sound_only(&film("mp4", "h264", 8, &[]), &browser, None));
+        let mut avi = film("avi", "h264", 8, &["ac3"]);
+        avi.probe.listed_only = true;
+        assert!(!sound_only(&avi, &browser, None));
+    }
+    #[test]
+    fn sound_only_needs_mp4_pieces() {
+        let i = film("mkv", "h264", 8, &["ac3"]);
+        let [mut player, _] = players();
+        assert!(sound_only(&i, &player, None));
+        // A player that only takes transport stream pieces
+        player["TranscodingProfiles"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|p| p["Container"] == "ts");
+        assert!(!sound_only(&i, &player, None));
+        player["TranscodingProfiles"] = serde_json::json!([]);
+        assert!(!sound_only(&i, &player, None));
     }
     #[test]
     fn codec_lists() {
