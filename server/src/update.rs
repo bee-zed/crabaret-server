@@ -10,6 +10,7 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
+use ureq::{http::Response, Body};
 
 /// The one address. For tests, UPDATE_FILE names another.
 const FILE: &str = "https://github.com/bee-zed/crabaret/releases/latest/download/latest.json";
@@ -137,48 +138,34 @@ fn may_ask(url: &str, test: bool) -> bool {
         || h.ends_with(".githubusercontent.com") && !h.contains(['@', ':', '\\'])
         || test && host("http://").starts_with("127.0.0.1:")
 }
-fn ask() -> Result<Known, Problem> {
-    let other = std::env::var("UPDATE_FILE").ok();
-    let mut url = other.clone().unwrap_or_else(|| FILE.into());
-    let until = Instant::now() + Duration::from_secs(20);
+/// The way to ask GitHub, or a test's own computer. It follows nothing by itself: see `follow`.
+pub fn agent() -> ureq::Agent {
     #[allow(deprecated)] // see details.rs
     let _ = rustls::crypto::ring::default_provider().install_default();
-    let http = ureq::Agent::config_builder()
+    ureq::Agent::config_builder()
         .http_status_as_error(false)
         .max_redirects(0)
         .max_redirects_will_error(false)
         .max_idle_connections(0)
         .user_agent("media-server")
         .build()
-        .new_agent();
+        .new_agent()
+}
+/// Asks for an address, and where that sends on to, five times at most. Every address has to be one
+/// that may be asked: see `may_ask`; `test` also allows this computer itself. `get` sends the one
+/// request.
+pub fn follow(
+    mut url: String,
+    test: bool,
+    mut get: impl FnMut(&str) -> Result<Response<Body>, Problem>,
+) -> Result<Response<Body>, Problem> {
     for _ in 0..5 {
-        if !may_ask(&url, other.is_some()) {
+        if !may_ask(&url, test) {
             return Err(Problem::Strange);
         }
-        let left = until
-            .checked_duration_since(Instant::now())
-            .ok_or(Problem::Offline)?;
-        let mut r = http
-            .get(&url)
-            .config()
-            .timeout_global(Some(left))
-            .build()
-            .call()
-            .map_err(|_| Problem::Offline)?;
+        let r = get(&url)?;
         match r.status().as_u16() {
-            200 => {
-                let mut b = vec![];
-                r.body_mut()
-                    .as_reader()
-                    .take(MOST_BYTES + 1)
-                    .read_to_end(&mut b)
-                    .map_err(|_| Problem::Offline)?;
-                return if b.len() as u64 > MOST_BYTES {
-                    Err(Problem::Strange)
-                } else {
-                    read(&b).ok_or(Problem::Strange)
-                };
-            }
+            200 => return Ok(r),
             301 | 302 | 303 | 307 | 308 => {
                 url = r
                     .headers()
@@ -192,6 +179,34 @@ fn ask() -> Result<Known, Problem> {
         }
     }
     Err(Problem::Strange)
+}
+fn ask() -> Result<Known, Problem> {
+    let other = std::env::var("UPDATE_FILE").ok();
+    let url = other.clone().unwrap_or_else(|| FILE.into());
+    let until = Instant::now() + Duration::from_secs(20);
+    let http = agent();
+    let mut r = follow(url, other.is_some(), |url| {
+        let left = until
+            .checked_duration_since(Instant::now())
+            .ok_or(Problem::Offline)?;
+        http.get(url)
+            .config()
+            .timeout_global(Some(left))
+            .build()
+            .call()
+            .map_err(|_| Problem::Offline)
+    })?;
+    let mut b = vec![];
+    r.body_mut()
+        .as_reader()
+        .take(MOST_BYTES + 1)
+        .read_to_end(&mut b)
+        .map_err(|_| Problem::Offline)?;
+    if b.len() as u64 > MOST_BYTES {
+        Err(Problem::Strange)
+    } else {
+        read(&b).ok_or(Problem::Strange)
+    }
 }
 fn place(app: &App) -> PathBuf {
     app.dir.join("update.json")
