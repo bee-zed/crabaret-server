@@ -1,4 +1,4 @@
-//! The pictures people give themselves: sending one, and fetching it.
+//! The pictures people give themselves: sending one, removing it and fetching it.
 use super::signed::Signed;
 use super::{no, Ctx, Out};
 use crate::http::{done, invalid, missing, reply, send_file, Send};
@@ -42,6 +42,21 @@ pub(super) fn upload(r: &Signed) -> Out {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "text/plain",
                 "The picture could not be saved.",
+            ))
+        }
+    }
+}
+
+/// Removes the picture of `r.user`. Having none is no mistake.
+pub(super) fn remove(r: &Signed) -> Out {
+    match r.c.app.store.remove_portrait(&r.user.id) {
+        Ok(()) => Ok(done()),
+        Err(x) => {
+            log(format!("could not delete a user's picture: {x}"));
+            no(reply(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "text/plain",
+                "The picture could not be deleted.",
             ))
         }
     }

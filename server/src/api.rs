@@ -127,6 +127,9 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("POST", ["userimage"]) | ("POST", ["userimage", _]) | ("POST", ["userimage", _, _]) => {
             portraits::upload(&r)?
         }
+        ("DELETE", ["userimage"])
+        | ("DELETE", ["userimage", _])
+        | ("DELETE", ["userimage", _, _]) => portraits::remove(&r)?,
         // people who wait for an administrator
         ("GET", ["crabaret", "waiting"]) => accounts::waiting(&r)?,
         ("POST" | "DELETE", ["crabaret", "waiting", id]) => {
