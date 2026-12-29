@@ -1,12 +1,12 @@
 //! For administrators: this server's settings, updates, and finding the right title by hand.
 use super::signed::Signed;
 use super::work::work;
-use super::{Ctx, Out};
+use super::{no, Ctx, Out};
 use crate::http::{done, empty, missing, ok, reply};
 use crate::library::Kind;
 use crate::prepare;
 use crate::util::norm_id;
-use crate::App;
+use crate::{addon, App};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -71,6 +71,28 @@ pub(super) async fn change_settings(r: &Signed<'_>) -> Out {
 pub(super) fn converter(r: &Signed) -> Out {
     r.admin()?;
     Ok(ok(converter_status(r.c.app)))
+}
+
+/// Looks for the converter and tries it again. The answer does not wait for that.
+pub(super) fn test_converter(r: &Signed) -> Out {
+    r.admin()?;
+    let a = r.c.app.clone();
+    let claim = claim_converter(&a, addon::Job::Testing)?;
+    std::thread::spawn(move || addon::look_for_one(&a, claim));
+    Ok(ok(converter_status(r.c.app)))
+}
+
+/// Takes the converter's work, or says why that cannot be had
+fn claim_converter(app: &App, job: addon::Job) -> Result<addon::Claim, Option<Response>> {
+    if cfg!(target_os = "android") {
+        return no(refused(addon::PHONE));
+    }
+    app.converter.claim(job).or_else(|why| no(refused(why)))
+}
+
+/// Refused, with the reason in words
+fn refused(why: impl Into<String>) -> Response {
+    answer(Ok(Err(why.into())))
 }
 
 fn converter_status(app: &App) -> Value {

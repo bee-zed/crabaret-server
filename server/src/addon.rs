@@ -91,7 +91,7 @@ impl Found {
 }
 
 /// Why there is no converter in the phone app
-const PHONE: &str = "The phone app already converts with the phone's own video chip.";
+pub const PHONE: &str = "The phone app already converts with the phone's own video chip.";
 
 /// Work on the converter. There is one piece of it at a time.
 #[derive(Clone, Copy, Debug, PartialEq)]
