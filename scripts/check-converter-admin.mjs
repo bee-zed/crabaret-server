@@ -31,7 +31,7 @@ const signIn = async name => ({ name, token: (await (await fetch(U + '/Users/Aut
 
 const C = '/Crabaret/Converter';
 const ROUTES = [['GET', C], ['POST', C + '/Test'], ['POST', C + '/Install'], ['DELETE', C]];
-const KEYS = 'Added,CanInstall,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
+const KEYS = 'Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
 let boss;
 /** The status, once nothing is being done any more */
 async function settled() { for (let i = 0; i < 200; i++) { const r = await ask('GET', C, boss); if (r.j?.State !== 'testing') return r.j; await rest(100); } throw new Error('it stays testing'); }
@@ -50,7 +50,7 @@ try {
     let c = await settled();
     console.log('     system:', JSON.stringify(c));
     is('the shape of the answer', Object.keys(c).sort().join() === KEYS, c);
-    is('the FFmpeg of this computer', c.State === 'ready' && c.Source === 'system' && /\d/.test(c.Version) && c.Why === null && c.Added === false, c);
+    is('the FFmpeg of this computer', c.State === 'ready' && c.Source === 'system' && /\d/.test(c.Version) && c.Why === null && c.Added === false && c.Configured === false, c);
     is('no build yet, so nothing to download', c.CanInstall === false && c.DownloadBytes === null && c.InstalledBytes === null && c.Done === 0, c);
     const settings = async () => (await ask('GET', '/Crabaret/Settings', boss)).j;
     is('the settings say that films can be converted while watched', (await settings()).canConvertLive === true && (await settings()).canPrepare === false, await settings());
@@ -83,6 +83,18 @@ try {
     const removed = await ask('DELETE', C, boss);
     is('and it can be removed', removed.s === 200 && removed.j.State === 'ready' && removed.j.Why === null && removed.j.Added === false && !fs.existsSync(ADDED), removed.text);
     await stop();
+
+    // One that config.json names comes before the added one, which is kept
+    const own = process.env.PATH.split(path.delimiter).map(f => path.join(f, 'ffmpeg')).find(f => path.isAbsolute(f) && fs.existsSync(f));
+    const config = fs.readFileSync(D + '/config.json', 'utf8');
+    fs.writeFileSync(D + '/config.json', JSON.stringify({ ...JSON.parse(config), ffmpegPath: own }));
+    plant(); await start();
+    boss = await signIn('boss');
+    c = await settled();
+    is('the one named in config.json, with the added one kept', c.State === 'ready' && c.Source === 'system' && c.Configured === true && c.Added === true && c.Why === null, c);
+    is('the added one can be removed', (await ask('DELETE', C, boss)).j?.Added === false && !fs.existsSync(ADDED));
+    await stop();
+    fs.writeFileSync(D + '/config.json', config);
 
     // A computer without FFmpeg, and what an earlier run left unfinished
     fs.mkdirSync(D + '/empty'); fs.mkdirSync(ADDED, { recursive: true }); fs.writeFileSync(ADDED + '/download-dead.part', 'x');

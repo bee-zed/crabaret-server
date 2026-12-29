@@ -72,6 +72,8 @@ impl Source {
 pub struct Found {
     pub program: PathBuf,
     pub source: Source,
+    /// It is the one that config.json names
+    pub configured: bool,
     pub version: String,
     /// The kinds of sound it can read, by its own names
     decoders: HashSet<String>,
@@ -220,6 +222,7 @@ impl Converter {
             "State": state,
             "Source": found.as_ref().map(|f| f.source.name()),
             "Version": found.as_ref().map(|f| &f.version),
+            "Configured": found.as_ref().is_some_and(|f| f.configured),
             "DownloadBytes": build.map(|b| b.packed),
             "InstalledBytes": build.map(|b| b.unpacked),
             "Done": match job {
@@ -417,7 +420,10 @@ fn look(
             Err("it is not written as a full path".into())
         };
         match checked {
-            Ok(found) => return (State::Ready(Arc::new(found)), wrong),
+            Ok(mut found) => {
+                found.configured = !configured.is_empty() && program == Path::new(configured);
+                return (State::Ready(Arc::new(found)), wrong);
+            }
             Err(why) => wrong.push(format!("{}: {why}", program.display())),
         }
     }
@@ -470,6 +476,7 @@ fn check(program: &Path, source: Source, scratch: &Path, limit: Duration) -> Res
     Ok(Found {
         program: program.into(),
         source,
+        configured: false,
         version,
         decoders,
     })
@@ -697,6 +704,7 @@ mod tests {
         let found = Found {
             program: "/x".into(),
             source: Source::System,
+            configured: false,
             version: "1".into(),
             decoders: ["ac3", "dca", "libopus", "pcm_s16le"]
                 .map(String::from)
@@ -819,6 +827,14 @@ mod tests {
         };
         let found = check(&program, source, &folder.0, LIMIT).unwrap();
         assert!(found.reads("ac3") && found.reads("aac"));
+        // Whether it is in use because config.json names it
+        let named =
+            |configured: &str| match look(configured, None, path.as_deref(), &folder.0, LIMIT).0 {
+                State::Ready(found) => found.configured,
+                state => panic!("{state:?}"),
+            };
+        assert!(named(program.to_str().unwrap()));
+        assert!(!named(""));
         // An added one that was changed is passed over for it, and that is said
         let added = Some(Err("it has been changed".to_string()));
         let (state, passed_over) = look("", added, path.as_deref(), &folder.0, LIMIT);
