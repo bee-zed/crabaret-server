@@ -39,7 +39,7 @@ impl Kind {
         }
     }
     pub fn folder(self) -> bool {
-        !matches!(self, Kind::Movie | Kind::Episode)
+        matches!(self, Kind::View | Kind::Series | Kind::Season)
     }
 }
 #[derive(Clone, Debug)]
