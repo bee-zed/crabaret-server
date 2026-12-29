@@ -52,24 +52,25 @@ pub fn user_data(l: &Library, all: &HashMap<String, UserData>, i: &Item) -> Valu
     if d.last_played > 0 {
         m["LastPlayedDate"] = iso(d.last_played).into()
     }
-    if matches!(i.kind, Kind::Series | Kind::Season) {
+    if matches!(i.kind, Kind::Series | Kind::Season | Kind::Folder) {
+        let folder = i.kind == Kind::Folder;
         let (mut n, mut seen) = (0, 0);
-        for e in l
-            .descendants(&i.id)
-            .into_iter()
-            .filter(|e| e.kind == Kind::Episode)
-        {
+        for e in l.descendants(&i.id).into_iter().filter(|e| {
+            if folder {
+                !e.kind.folder()
+            } else {
+                e.kind == Kind::Episode
+            }
+        }) {
             n += 1;
             seen += i64::from(all.get(&e.id).is_some_and(|d| d.played));
         }
         m["UnplayedItemCount"] = (n - seen).into();
-        m["Played"] = (n > 0 && n == seen).into();
-        m["PlayedPercentage"] = (if n == 0 {
-            0.0
-        } else {
-            seen as f64 * 100.0 / n as f64
-        })
-        .into();
+        // A folder with no video in it has nothing left to watch, and no share of it to tell
+        m["Played"] = ((folder || n > 0) && n == seen).into();
+        if n > 0 || !folder {
+            m["PlayedPercentage"] = (seen as f64 * 100.0 / n.max(1) as f64).into();
+        }
     } else if d.position > 0 && i.ticks() > 0 {
         m["PlayedPercentage"] = (d.position as f64 * 100.0 / i.ticks() as f64).into();
     }

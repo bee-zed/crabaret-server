@@ -36,6 +36,12 @@ pub fn played(l: &Library, d: &Data, i: &Item) -> bool {
                 .peekable();
             e.peek().is_some() && e.all(|e| d.get(&e.id).is_some_and(|x| x.played))
         }
+        // As in Jellyfin, a folder with no video in it has nothing left to watch
+        Kind::Folder => l
+            .descendants(&i.id)
+            .into_iter()
+            .filter(|v| !v.kind.folder())
+            .all(|v| d.get(&v.id).is_some_and(|x| x.played)),
         _ => d.get(&i.id).is_some_and(|x| x.played),
     }
 }

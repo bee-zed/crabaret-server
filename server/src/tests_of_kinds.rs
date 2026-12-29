@@ -125,3 +125,46 @@ async fn home_videos_and_folders_count_in_all_only() {
         (&json!(0), &json!(0))
     );
 }
+
+#[tokio::test]
+async fn a_folder_is_watched_when_all_videos_below_it_are() {
+    let h = home().await;
+    let state = |v: Value| {
+        let d = &v["UserData"];
+        (
+            d["Played"].clone(),
+            d["UnplayedItemCount"].clone(),
+            d["PlayedPercentage"].clone(),
+        )
+    };
+    let watched = |id: &str| format!("/UserPlayedItems/{id}");
+    assert_eq!(
+        state(h.one(&h.trip).await),
+        (json!(false), json!(2), json!(0.0))
+    );
+    assert_eq!(
+        state(h.one(&h.none).await),
+        (json!(true), json!(0), Value::Null)
+    );
+    h.server.post(&watched(&h.a), Value::Null).await;
+    assert_eq!(
+        state(h.one(&h.trip).await),
+        (json!(false), json!(1), json!(50.0))
+    );
+    assert_eq!(
+        state(h.one(&h.day).await),
+        (json!(true), json!(0), json!(100.0))
+    );
+    // Marking a folder marks all videos below it, and nothing beside it
+    h.server.send("DELETE", &watched(&h.a), Value::Null).await;
+    let (status, data) = h.server.post(&watched(&h.trip), Value::Null).await;
+    assert_eq!((status, &data["Played"]), (200, &json!(true)));
+    for (id, is) in [(&h.a, true), (&h.b, true), (&h.c, false)] {
+        assert_eq!(h.one(id).await["UserData"]["Played"], is);
+    }
+    let all = "/Items?recursive=true&sortBy=SortName";
+    let unplayed = h.names(&format!("{all}&filters=IsUnplayed")).await;
+    assert_eq!(unplayed, ["c"]);
+    let played = h.names(&format!("{all}&isPlayed=true")).await;
+    assert_eq!(played, ["a", "b", "Day", "None", "Trip"]);
+}
