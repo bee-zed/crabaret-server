@@ -15,6 +15,8 @@ mod disc;
 mod discovery;
 mod dto;
 mod embedded;
+#[allow(dead_code)] // nothing runs FFmpeg yet
+mod ffmpeg;
 mod guard;
 mod headers;
 mod http;
