@@ -46,7 +46,11 @@ mod socket;
 mod store;
 mod subtitles;
 #[cfg(test)]
+mod testapi;
+#[cfg(test)]
 mod testfilms;
+#[cfg(test)]
+mod tests_of_kinds;
 mod tracks;
 mod tries;
 mod ts;

@@ -588,7 +588,9 @@ pub fn item(
         }
     }
     if i.kind == Kind::View {
-        put(&mut m, "CollectionType", Some(i.collection.clone().into()));
+        // Jellyfin's apps know a mixed library by the absence of the field
+        let kind = Some(i.collection.clone()).filter(|k| k != "mixed");
+        put(&mut m, "CollectionType", kind.map(Value::from));
         put(&mut m, "DisplayPreferencesId", Some(i.id.clone().into()))
     }
     if let Some(d) = data {
