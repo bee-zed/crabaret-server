@@ -216,11 +216,11 @@ Only the phone app installs, and only after a press (`android/app/src/updates`).
 
 ## Libraries and their folders
 
-A library holds films or series and has one folder or several, as in Jellyfin. What is in its folders shows as one library. `libraries` in `POST /Crabaret/Settings` is the whole list; in the settings file it has the same form.
+A library is of one kind and has one folder or several, as in Jellyfin. What is in its folders shows as one library. `libraries` in `POST /Crabaret/Settings` is the whole list; in the settings file it has the same form.
 
 | Field | Meaning |
 | --- | --- |
-| `name`, `kind` | `kind` is `movies` or `tvshows` |
+| `name`, `kind` | `kind` is `movies`, `tvshows`, `homevideos`, `musicvideos` or `mixed` (films and series together). A library of a kind the server does not know stays empty, and the server says so |
 | `path` | The first folder. Older versions of the server and older apps know only this one |
 | `paths` | All folders, the first one first. Counts wherever it is given. The settings file leaves it out when there is one folder |
 | `id` | Made by the server, never by the sender. Send it back, so that the library stays the same one |
