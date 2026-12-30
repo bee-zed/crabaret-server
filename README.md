@@ -1,6 +1,6 @@
 # Crabaret
 
-Turns a phone you no longer use into a media server. It serves films and series to any app made for [Jellyfin](https://jellyfin.org).
+Turns a phone you no longer use into a media server. It serves films, series, home videos and music videos to any app made for [Jellyfin](https://jellyfin.org).
 
 Crabaret is a separate project and is not made or endorsed by the Jellyfin team. It uses a changed version of Jellyfin Web, and the media server follows the Jellyfin API. 
 
@@ -17,6 +17,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 - A camcorder's card (`AVCHD`, or `.MTS` files in `BDMV`) is not such a disc: every recording on it is listed (Jellyfin shows the card as one film).
 - What Jellyfin always leaves out is left out: recycle bins, what NAS boxes keep for themselves (such as `@eaDir`), `lost+found`, `metadata`, `subs` and samples.
 - Libraries with one folder or several, as in Jellyfin: the same series in two folders is one
+- Five kinds of library, named as in Jellyfin: Movies, Shows, Home videos, Music videos, and Mixed movies and shows. Home videos and music videos are browsed folder by folder; a music video gets its artists and album from its `.nfo` file or from tags in MP4, MOV and MKV files. No pictures are made from the videos themselves yet, photos are not listed, and there are no pages for artists
 - Browsing, search, filters, similar titles, resume, next up, watched, favourites
 - Playing files as they are (MP4, MKV and others the player supports), with seeking, and `.srt`/`.vtt` subtitle files. These may be Unicode or a Windows character set: the language in the name (`Film.ru.srt`) says which; without it Western European, Cyrillic and Arabic are told apart by guessing.
 - Subtitles inside MKV and MP4 files (SRT, WebVTT, ASS and MP4 text). They are taken out the first time somebody chooses one, and kept. ASS is shown as plain text, unless the player reads it from the film itself.
