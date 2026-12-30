@@ -15,7 +15,7 @@ export const STATES = {
     full(p) {
         p.may = { files: true, battery: false, notifications: false, launch: false }; p.device.address = 'a-phone-with-a-long-name.home.example.org'; p.module.port = 65535;
         p.updates = { ...p.updates, newest: '0.4.0', notes: 'https://example.org/notes', size: 48e6 }; p.converting = { name: LONG, percent: 37, why: '' };
-        Object.assign(p.status, { waiting: 2, movies: 12043, episodes: 30125, memoryBytes: 1.25e9, playing: [{ title: LONG, user: 'averyveryverylongusernamewithoutspaces01', device: 'Television in the living room', paused: true }] });
+        Object.assign(p.status, { waiting: 2, movies: 12043, episodes: 30125, videos: 4210, musicVideos: 1, memoryBytes: 1.25e9, playing: [{ title: LONG, user: 'averyveryverylongusernamewithoutspaces01', device: 'Television in the living room', paused: true }] });
         p.waiting = people.slice(1).map(([id, name, username]) => ({ id: 'w' + id, name, username, email: `${username}@example.org`, since: NOW - 7.2e6 }));
     },
     loading(p) { p.updates = { ...p.updates, newest: '0.4.0', notes: 'https://example.org/notes', size: 48e6, state: 'loading', percent: 40 }; },

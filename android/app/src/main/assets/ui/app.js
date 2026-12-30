@@ -144,13 +144,15 @@ function steps(m) {
     if (managed(m) && i.waiting) l.push(line('go', 'person', `${some(i.waiting, 'person waits', 'people wait')} for you`, 'They want an account on this server.', `data-key="people" data-id="${m.about.id}"`));
     return l;
 }
+/** A count that is shown only where there is something to count */
+const count = (n, one, more) => n ? `<div><b>${n}</b><span class="soft">${n === 1 ? one : more}</span></div>` : '';
 function card(m) {
     const c = condition(m), a = url(m), i = c === 'running' ? info[m.about.id] : null, s = steps(m), on = m.wanted;
     return `<section class="panel pad server ${c}"><div class="status"><span class="dot"></span>${WORDS[c]}</div>
     ${m.problem || c === 'held' ? `<p class="note">${esc(c === 'held' ? S.held : m.problem)}.</p>`.replace('..<', '.<') : ''}
     ${c === 'held' && S.heldForHeat ? '<div class="buttons"><button class="button wide" data-act="heat">Change the limit</button></div>' : ''}
     ${c === 'running' ? (a ? `<div class="address"><span>${esc(a)}</span><button class="icon" aria-label="Copy the address" data-act="copy">${icon('copy')}</button><button class="icon" aria-label="Share the address" data-act="share">${icon('share')}</button></div><p class="soft">Open this address on any device on the same Wi-Fi.</p>` : '<p class="note">Not connected to Wi-Fi, so only this phone can reach it.</p>') : c === 'stopped' ? `<p class="soft" style="margin-top:6px">${esc(m.about.description)}.</p>` : ''}
-    ${i ? `<div class="facts"><div><b>${i.movies}</b><span class="soft">${i.movies === 1 ? 'film' : 'films'}</span></div><div><b>${i.episodes}</b><span class="soft">${i.episodes === 1 ? 'episode' : 'episodes'}</span></div><div><b>${size(i.memoryBytes)}</b><span class="soft">memory</span></div></div>` : ''}
+    ${i ? `<div class="facts"><div><b>${i.movies}</b><span class="soft">${i.movies === 1 ? 'film' : 'films'}</span></div><div><b>${i.episodes}</b><span class="soft">${i.episodes === 1 ? 'episode' : 'episodes'}</span></div>${count(i.videos, 'video', 'videos')}${count(i.musicVideos, 'music video', 'music videos')}<div><b>${size(i.memoryBytes)}</b><span class="soft">memory</span></div></div>` : ''}
     <div class="buttons">${on ? `${c === 'running' ? `<button class="button main" data-act="open">${icon('play')}Open</button>` : ''}${c === 'failed' ? `<button class="button main" data-act="port">Change the port</button>` : ''}<button class="button ${c === 'running' || c === 'failed' ? '' : 'wide'}" data-act="stop">${icon('stop')}Stop</button>` : `<button class="button main wide" data-act="start">${icon('play')}Start</button>`}</div></section>
     ${s.length ? `<h2>${managed(m) && i?.waiting && s.length === 1 ? 'New accounts' : 'To finish setting up'}</h2><div class="panel">${s.join('')}</div>` : ''}
     ${i?.playing?.length ? `<h2>Playing now</h2><div class="panel">${i.playing.map(p => `<div class="row">${icon('play')}<div><b>${esc(p.series ? `${p.series}: ${p.title}` : p.title)}</b><span class="soft">${esc(p.user)} on ${esc(p.device)}${p.paused ? ', paused' : ''}</span></div></div>`).join('')}</div>` : ''}`;
