@@ -359,6 +359,11 @@ const EXTRAS: &[&str] = &[
     "theme-music",
     "backdrops",
 ];
+fn is_extras(folder: &Path) -> bool {
+    EXTRAS.contains(&file(folder).to_lowercase().as_str())
+}
+/// How far below a library's folder films and home videos are looked for
+const DEEPEST: usize = 6;
 pub(crate) fn ext(p: &Path) -> String {
     p.extension()
         .and_then(|e| e.to_str())
@@ -640,6 +645,19 @@ fn art(i: &mut Item, files: &[PathBuf], prefix: Option<&str>, shared: bool) {
     i.backdrop = pick(files, &names(&["backdrop", "fanart", "background", "art"]));
     i.logo = pick(files, &names(&["logo", "clearlogo"]));
     i.thumb = pick(files, &names(&["landscape", "thumb"]));
+}
+/// The names that Jellyfin takes for the poster of a plain folder, and of a video
+const FOLDER_PICTURES: [&str; 4] = ["poster", "folder", "cover", "default"];
+const VIDEO_PICTURES: [&str; 5] = ["poster", "folder", "cover", "default", "movie"];
+/// The names a poster may have, the one that counts first: the item's own name, then the usual
+/// names after it ("Name-poster"), and these alone where the folder is the item's own
+fn picture_names(own: &str, alone: bool, usual: &[&str]) -> Vec<String> {
+    let mut v = vec![own.to_string()];
+    v.extend(usual.iter().map(|n| format!("{own}-{n}")));
+    if alone {
+        v.extend(usual.iter().map(|n| n.to_string()))
+    }
+    v
 }
 /// What may stand between a film's name and the rest of a subtitle's name
 const APART: [char; 4] = ['.', '-', '_', ' '];
@@ -936,6 +954,12 @@ struct Scan<'a> {
     saved: std::time::Instant,
     /// What is known of the lists in the folder that is being looked at
     packs: HashMap<PathBuf, Probe>,
+}
+/// What holds for all of one library of home videos
+struct HomeVideos<'a> {
+    view: &'a str,
+    /// The library's own folders
+    roots: &'a [PathBuf],
 }
 /// What lies around a disc's folder
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1347,12 +1371,8 @@ impl<'a> Scan<'a> {
                 self.movie(v, &stem(v), &d, false, view)
             }
         }
-        if depth < 6 {
-            for s in d
-                .dirs
-                .iter()
-                .filter(|s| !EXTRAS.contains(&file(s).to_lowercase().as_str()))
-            {
+        if depth < DEEPEST {
+            for s in d.dirs.iter().filter(|s| !is_extras(s)) {
                 self.movies(s, view, depth + 1)
             }
         }
@@ -1370,9 +1390,118 @@ impl<'a> Scan<'a> {
             self.there(folder);
         }
     }
-    /// Reads nothing yet
-    fn home_video_library(&mut self, folders: &[PathBuf], _view: &str) {
-        self.folders_only(folders)
+    /// Folders as they are, and every video in them under the name of its file
+    fn home_video_library(&mut self, folders: &[PathBuf], view: &str) {
+        let of = HomeVideos {
+            view,
+            roots: folders,
+        };
+        for folder in folders {
+            if self.there(folder) {
+                let mut d = self.list(folder);
+                // A disc at the top of a library is one video, beside which others may lie
+                let found = self.disc(&mut d);
+                self.home_contents(folder, d, found, view, &of, 0);
+            }
+        }
+    }
+    /// What lies in `dir`, `depth` below one of the library's own folders. Its videos and folders
+    /// belong to `parent`.
+    fn home_contents(
+        &mut self,
+        dir: &Path,
+        d: Dir,
+        found: Option<Disc>,
+        parent: &str,
+        of: &HomeVideos,
+        depth: usize,
+    ) {
+        if (self.stop)() {
+            return;
+        }
+        let recordings = match found {
+            Some(Disc::Film(stream)) => {
+                self.home_disc(dir, stream, &d, parent, of.view);
+                None
+            }
+            // A camcorder's card: its recordings are shown in the folder that holds it
+            Some(Disc::Camera(stream)) => Some(stream),
+            None => None,
+        };
+        let (d, vids) = self.whole(d);
+        // As in Jellyfin, a picture called poster.jpg is the video's where there is only one
+        let alone = depth > 0 && vids.len() == 1;
+        for v in &vids {
+            self.home_video(v, &d.files, alone, parent, of.view);
+        }
+        if let Some(stream) = recordings {
+            let card = self.list(&stream);
+            let (card, vids) = self.whole(card);
+            for v in &vids {
+                self.home_video(v, &card.files, false, parent, of.view);
+            }
+        }
+        if depth >= DEEPEST {
+            return;
+        }
+        for folder in d.dirs {
+            // One of the library's own folders inside another one is read for itself, and a
+            // folder that is to be ignored is not shown as an empty one
+            if !is_extras(&folder)
+                && !of.roots.contains(&folder)
+                && !folder.join(".ignore").exists()
+            {
+                self.home_folder(&folder, parent, of, depth + 1);
+            }
+        }
+    }
+    fn home_folder(&mut self, dir: &Path, parent: &str, of: &HomeVideos, depth: usize) {
+        let mut d = self.list(dir);
+        let found = self.disc(&mut d);
+        // A film's disc is one video in place of its folder
+        if let Some(Disc::Film(stream)) = found {
+            return self.home_disc(dir, stream, &d, parent, of.view);
+        }
+        let name = file(dir);
+        let mut folder = Item::new(Kind::Folder, dir, name.clone(), parent, of.view);
+        art(&mut folder, &d.files, Some(&name), true);
+        folder.primary = pick(&d.files, &picture_names(&name, true, &FOLDER_PICTURES));
+        let from = self.items.len();
+        self.home_contents(dir, d, found, &folder.id, of, depth);
+        // As a series: as new as the newest in it
+        let newest = self.items[from..].iter().map(|i| i.created).max();
+        folder.created = newest.unwrap_or_else(|| {
+            fs::metadata(dir)
+                .and_then(|m| m.modified())
+                .map(to_ticks)
+                .unwrap_or(0)
+        });
+        self.items.push(folder);
+    }
+    /// The disc in folder `dir` as one home video
+    fn home_disc(&mut self, dir: &Path, stream: PathBuf, d: &Dir, parent: &str, view: &str) {
+        let name = file(dir);
+        let mut i = Item::new(Kind::Video, dir, name.clone(), parent, view);
+        i.path = stream;
+        self.video(&mut i, &d.files);
+        i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
+        art(&mut i, &d.files, Some(&name), true);
+        nfo(&mut i, &d.files, &[&name]);
+        self.items.push(i);
+    }
+    fn home_video(&mut self, v: &Path, files: &[PathBuf], alone: bool, parent: &str, view: &str) {
+        let s = stem(v);
+        // master.m3u8 says nothing: the folder that holds it does
+        let name = match v.parent() {
+            Some(dir) if pack::is_list(v) && pack::plain_name(&s) => file(dir),
+            _ => s.clone(),
+        };
+        let mut i = Item::new(Kind::Video, v, name, parent, view);
+        self.video(&mut i, files);
+        art(&mut i, files, Some(&s), alone);
+        i.primary = pick(files, &picture_names(&s, alone, &VIDEO_PICTURES));
+        nfo(&mut i, files, &[&s]);
+        self.items.push(i);
     }
     /// Reads nothing yet
     fn music_video_library(&mut self, folders: &[PathBuf], _view: &str) {
@@ -1605,11 +1734,7 @@ impl<'a> Scan<'a> {
                 found.push((e, n, p.clone()));
             }
             if depth < 3 {
-                for q in d
-                    .dirs
-                    .iter()
-                    .filter(|q| !EXTRAS.contains(&file(q).to_lowercase().as_str()))
-                {
+                for q in d.dirs.iter().filter(|q| !is_extras(q)) {
                     let season = folder_season(&file(q), &file(root), n, depth == 0);
                     folders.push((q.clone(), season, depth + 1, root))
                 }
@@ -2579,6 +2704,204 @@ mod tests {
         let mut v: Vec<_> = l.items().filter(|i| i.kind == kind).collect();
         v.sort_by(|a, b| (&a.name, &a.sort).cmp(&(&b.name, &b.sort)));
         v.iter().map(|i| i.name.clone()).collect()
+    }
+
+    /// "Name < name of what holds it", of everything but the libraries themselves
+    fn tree(l: &Library) -> Vec<String> {
+        let mut v: Vec<_> = l
+            .items()
+            .filter(|i| i.kind != Kind::View)
+            .map(|i| {
+                let holds = &l.get(&i.parent).unwrap().name;
+                format!("{} {} < {holds}", i.kind.name(), i.name)
+            })
+            .collect();
+        v.sort();
+        v
+    }
+    fn named<'a>(l: &'a Library, name: &str) -> &'a Item {
+        l.items().find(|i| i.name == name).unwrap()
+    }
+
+    #[test]
+    fn home_videos_are_shown_in_their_folders_under_their_files_names() {
+        let (d, store) = made(&[
+            "h/2019/Summer/clip 001.mp4",
+            "h/2019/Summer/clip 001.en.srt",
+            "h/2019/Summer/photo.png",
+            "h/2019/Birthday_part1.mp4",
+            "h/2019/Birthday_part2.mp4",
+            "h/The.General.1926.1080p.mp4",
+            "h/One/only.mp4",
+            "h/Empty/only text.txt",
+            "h/notes.txt",
+            "h/.hidden.mp4",
+            "h/.hidden/a.mp4",
+            "h/Ignored/.ignore",
+            "h/Ignored/a.mp4",
+            "h/One/Extra/cut.mp4",
+            "h/beach-trailer.mp4",
+            "h/1/2/3/4/5/6/deep.mp4",
+            "h/1/2/3/4/5/6/7/too deep.mp4",
+            "second/Show/Season 1/Show S01E01.mp4",
+        ]);
+        let libs = [library_of(
+            "Home",
+            "homevideos",
+            &[d.join("h"), d.join("second")],
+        )];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert!(l.problems.is_empty());
+        assert_eq!(
+            tree(&l),
+            [
+                "Folder 1 < Home",
+                "Folder 2 < 1",
+                "Folder 2019 < Home",
+                "Folder 3 < 2",
+                "Folder 4 < 3",
+                "Folder 5 < 4",
+                "Folder 6 < 5",
+                "Folder Empty < Home",
+                "Folder One < Home",
+                "Folder Season 1 < Show",
+                "Folder Show < Home",
+                "Folder Summer < 2019",
+                "Video Birthday_part1 < 2019",
+                "Video Birthday_part2 < 2019",
+                "Video Show S01E01 < Season 1",
+                "Video The.General.1926.1080p < Home",
+                "Video clip 001 < Summer",
+                "Video deep < 6",
+                "Video only < One",
+            ]
+        );
+        let clip = named(&l, "clip 001");
+        assert_eq!((clip.year, clip.subs.len()), (None, 1));
+        assert_eq!(named(&l, "The.General.1926.1080p").year, None);
+        assert!(l
+            .items()
+            .all(|i| i.view == libs[0].id || i.kind == Kind::View));
+        // The same ids at the next start, so that what was watched stays
+        let ids = |l: &Library| -> HashSet<String> { l.items().map(|i| i.id.clone()).collect() };
+        let again = Store::open(&d.join("data")).unwrap();
+        assert_eq!(
+            ids(&scan(&libs, &again, false, &|| false).unwrap()),
+            ids(&l)
+        );
+        // A folder that is gone takes what was in it along
+        fs::remove_dir_all(d.join("h/2019")).unwrap();
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert!(!tree(&l)
+            .iter()
+            .any(|x| x.contains("Summer") || x.contains("clip")));
+        assert!(tree(&l).contains(&"Video only < One".into()));
+        drop((store, again));
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn home_videos_take_pictures_and_nfo_beside_them() {
+        let (d, store) = made(&[
+            "h/Named/a.mp4",
+            "h/Named/a-poster.jpg",
+            "h/Named/b.mp4",
+            "h/Named/b.jpg",
+            "h/Named/folder.jpg",
+            "h/Single/only.mp4",
+            "h/Single/poster.jpg",
+            "h/Trip/Trip.jpg",
+            "h/Trip/c.mp4",
+            "h/Trip/d.mp4",
+            "h/top.mp4",
+            "h/poster.jpg",
+        ]);
+        fs::write(
+            d.join("h/Named/a.nfo"),
+            "<movie><title>A named clip</title><premiered>2018-05-20</premiered>\
+             <plot>By hand.</plot></movie>",
+        )
+        .unwrap();
+        fs::write(
+            d.join("h/Single/movie.nfo"),
+            "<movie><title>Not this one</title></movie>",
+        )
+        .unwrap();
+        let libs = [library_of("Home", "homevideos", &[d.join("h")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let poster = |name: &str| named(&l, name).primary.as_ref().map(|p| file(&p.path));
+        let a = named(&l, "A named clip");
+        assert_eq!(
+            (a.year, a.overview.as_deref()),
+            (Some(2018), Some("By hand."))
+        );
+        assert_eq!(poster("A named clip").as_deref(), Some("a-poster.jpg"));
+        assert_eq!(poster("b").as_deref(), Some("b.jpg"));
+        assert_eq!(poster("Named").as_deref(), Some("folder.jpg"));
+        assert_eq!(poster("only").as_deref(), Some("poster.jpg"));
+        assert_eq!(poster("Single").as_deref(), Some("poster.jpg"));
+        assert_eq!(poster("Trip").as_deref(), Some("Trip.jpg"));
+        // Where several videos share a folder, or lie at the top, only their own names count
+        assert_eq!((poster("c"), poster("top")), (None, None));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn home_videos_of_discs_and_cameras() {
+        let (d, store) = made_of_sizes(&[
+            ("h/Wedding/BDMV/STREAM/00000.m2ts", 5),
+            ("h/Card/PRIVATE/AVCHD/BDMV/STREAM/00000.mts", 1),
+            ("h/Card/PRIVATE/AVCHD/BDMV/STREAM/00001.mts", 1),
+        ]);
+        let libs = [library_of("Home", "homevideos", &[d.join("h")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(
+            tree(&l),
+            [
+                "Folder AVCHD < PRIVATE",
+                "Folder Card < Home",
+                "Folder PRIVATE < Card",
+                "Video 00000 < AVCHD",
+                "Video 00001 < AVCHD",
+                "Video Wedding < Home",
+            ]
+        );
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_of_the_library_inside_another_is_read_once() {
+        let (d, store) = made(&["h/a.mp4", "h/sub/b.mp4"]);
+        let libs = [library_of(
+            "Home",
+            "homevideos",
+            &[d.join("h"), d.join("h/sub")],
+        )];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(tree(&l), ["Video a < Home", "Video b < Home"]);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_drive_of_home_videos_that_is_out_clears_nothing() {
+        let (d, store) = made(&["disk/a.mp4", "card/Trip/b.mp4"]);
+        let card = d.join("card");
+        let libs = [library_of(
+            "Home",
+            "homevideos",
+            &[d.join("disk"), card.clone()],
+        )];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let known = |store: &Store| store.probes().keys().any(|p| p.contains("b.mp4"));
+        let id = named(&l, "b").id.clone();
+        fs::remove_dir_all(card.join("Trip")).unwrap();
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert!(l.problems.len() == 1 && known(&store) && l.get(&id).is_none());
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
     }
 
     #[test]
