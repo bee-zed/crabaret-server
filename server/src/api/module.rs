@@ -92,7 +92,7 @@ pub(super) fn status(c: &Ctx) -> Response {
                     "kind": v.collection,
                     "path": v.path,
                     "paths": v.folders,
-                    "items": l.children(&v.id).count(),
+                    "items": l.number_in(&v.id),
                 })
             })
             .collect::<Vec<_>>(),

@@ -104,7 +104,7 @@ pub fn show(app: &App) -> Value {
     let (c, l) = (app.config().clone(), app.library());
     let (made, _) = prepare::look(&app.dir, &l, &c);
     // The last scan may not know a new library yet
-    let items_in = |id: &str| l.children(id).count();
+    let items_in = |id: &str| l.number_in(id);
     let libraries: Vec<_> = c
         .libraries
         .iter()

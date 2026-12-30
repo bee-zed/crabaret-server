@@ -297,6 +297,21 @@ impl Library {
             || std::iter::successors(self.get(&i.parent), |p| self.get(&p.parent))
                 .any(|p| p.id == id)
     }
+    /// The number of things that the settings screens give for a library: what lies directly in
+    /// it, and for home videos and music videos every video in it, however deep
+    pub fn number_in(&self, view: &str) -> usize {
+        let folders = self
+            .get(view)
+            .is_some_and(|v| matches!(v.collection.as_str(), "homevideos" | "musicvideos"));
+        match folders {
+            true => self
+                .descendants(view)
+                .iter()
+                .filter(|i| !i.kind.folder())
+                .count(),
+            false => self.children(view).count(),
+        }
+    }
     pub fn views(&self) -> impl Iterator<Item = &Item> {
         self.items().filter(|i| i.kind == Kind::View)
     }

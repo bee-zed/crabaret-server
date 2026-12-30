@@ -384,3 +384,30 @@ async fn the_overview_counts_videos() {
         (&json!(1), &json!(2), &json!(1))
     );
 }
+
+#[tokio::test]
+async fn the_settings_count_videos_however_deep() {
+    let s = Server::new(
+        &[
+            "h/a/b/c.mp4",
+            "h/a/d.mp4",
+            "h/e.mp4",
+            "f/Sub/One (2001).mp4",
+            "t/Show/Season 1/Show S01E01.mp4",
+        ],
+        &[
+            ("Home", "homevideos", "h"),
+            ("Films", "movies", "f"),
+            ("Series", "tvshows", "t"),
+        ],
+    )
+    .await;
+    for path in ["/_module/status", "/Crabaret/Settings"] {
+        let v = s.get(path).await;
+        let all = v["libraries"]
+            .as_array()
+            .or(v["values"]["libraries"].as_array());
+        let items: Vec<_> = all.unwrap().iter().map(|l| l["items"].clone()).collect();
+        assert_eq!(items, [json!(3), json!(1), json!(1)], "{path}");
+    }
+}
