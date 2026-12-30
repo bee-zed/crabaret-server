@@ -2886,6 +2886,34 @@ mod tests {
     }
 
     #[test]
+    fn who_may_see_one_of_two_libraries_gets_its_folders_only() {
+        let (d, store) = made(&["h/a.mp4", "h/sub/Trip/b.mp4"]);
+        let libs = [
+            library_of("All", "homevideos", &[d.join("h")]),
+            library_of("Part", "homevideos", &[d.join("h/sub")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let of = |n: usize| l.only(&[libs[n].id.clone()]);
+        assert_eq!(tree(&of(1)), ["Folder Trip < Part", "Video b < Trip"]);
+        assert_eq!(
+            tree(&of(0)),
+            [
+                "Folder Trip < sub",
+                "Folder sub < All",
+                "Video a < All",
+                "Video b < Trip",
+            ]
+        );
+        for n in [0, 1] {
+            let seen = of(n);
+            let mut below = seen.items().filter(|i| i.kind != Kind::View);
+            assert!(below.all(|i| i.view == libs[n].id && seen.within(i, &libs[n].id)));
+        }
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn a_drive_of_home_videos_that_is_out_clears_nothing() {
         let (d, store) = made(&["disk/a.mp4", "card/Trip/b.mp4"]);
         let card = d.join("card");
