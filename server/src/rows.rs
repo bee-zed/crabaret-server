@@ -61,12 +61,21 @@ impl Choice<'_> {
     fn rating(&self) -> f64 {
         self.item.rating.unwrap_or(0.0)
     }
+    /// The best rated first
+    fn best(a: &Self, b: &Self) -> std::cmp::Ordering {
+        b.rating()
+            .total_cmp(&a.rating())
+            .then_with(|| a.chance.cmp(&b.chance))
+    }
 }
 
 /// Everything the rows are chosen from
 struct Home<'a> {
     /// The best rated first
     all: Vec<Choice<'a>>,
+    /// Favourite home videos and music videos. They stand among the favourites alone: the other
+    /// rows go by what is known of films and series.
+    videos: Vec<Choice<'a>>,
     user: String,
     /// Days since 1970 (UTC)
     day: i64,
@@ -77,16 +86,21 @@ impl<'a> Home<'a> {
     fn gather(l: &'a Library, data: &Data, user: &str, day: i64) -> Self {
         let mut home = Home {
             all: vec![],
+            videos: vec![],
             user: user.into(),
             day,
         };
         let series = episodes_watched(l, data);
         for item in l.items() {
             let poster = item.primary.is_some();
-            if !poster || !matches!(item.kind, Kind::Movie | Kind::Series) {
+            let video = matches!(item.kind, Kind::Video | Kind::MusicVideo);
+            if !poster || !(video || matches!(item.kind, Kind::Movie | Kind::Series)) {
                 continue;
             }
             let own = data.get(&item.id).cloned().unwrap_or_default();
+            if video && !own.favorite {
+                continue;
+            }
             let (played, started, last_played) = match item.kind {
                 Kind::Series => series
                     .get(item.id.as_str())
@@ -94,20 +108,20 @@ impl<'a> Home<'a> {
                 _ => (own.played, !own.played && own.position > 0, own.last_played),
             };
             let chance = home.chance(&item.id);
-            home.all.push(Choice {
+            let choice = Choice {
                 item,
                 played,
                 started,
                 favourite: own.favorite,
                 last_played,
                 chance,
-            });
+            };
+            match video {
+                true => home.videos.push(choice),
+                false => home.all.push(choice),
+            }
         }
-        home.all.sort_by(|a, b| {
-            b.rating()
-                .total_cmp(&a.rating())
-                .then_with(|| a.chance.cmp(&b.chance))
-        });
+        home.all.sort_by(Choice::best);
         home
     }
 
@@ -419,12 +433,15 @@ fn again<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
 
 /// "Your favourites"
 fn favourites<'h, 'a>(home: &'h Home<'a>) -> Idea<'h, 'a> {
+    let mut all = home.only(|c| c.favourite);
+    all.extend(&home.videos);
+    all.sort_by(|a, b| Choice::best(a, b));
     Idea {
         id: "favourites".into(),
         kind: "Favourites",
         title: "Your favourites".into(),
         subject: None,
-        candidates: home.only(|c| c.favourite),
+        candidates: all,
         more: Some(query(json!({
             "Filters": "IsFavorite",
             "SortBy": "CommunityRating,SortName",
@@ -601,6 +618,40 @@ mod tests {
     fn a_row_is_no_longer_than_twenty() {
         let l = Library::of(rated(30));
         assert_eq!(row(&l, &Data::new(), "top-unseen").unwrap().items.len(), 20);
+    }
+
+    #[test]
+    fn home_and_music_videos_stand_among_the_favourites_only() {
+        let mut items = films("Film", 30, |f, _| {
+            f.genres = vec!["Drama".into()];
+            f.rating = Some(5.0);
+        });
+        for (kind, name) in [(Kind::Video, "Clip"), (Kind::MusicVideo, "Song")] {
+            for n in 0..6 {
+                let mut v = film(&format!("{name} {n}"));
+                (v.kind, v.genres, v.rating) = (kind, vec!["Drama".into()], Some(9.0));
+                v.year = Some(2001);
+                items.push(v);
+            }
+        }
+        let data = marked(
+            &items,
+            UserData {
+                favorite: true,
+                ..Default::default()
+            },
+        );
+        let l = Library::of(items);
+        for row in rows(&l, &data, "u", DAY, MOST_ROWS) {
+            let videos = row.items.iter().filter(|i| i.kind != Kind::Movie).count();
+            assert_eq!(videos > 0, row.id == "favourites", "{}", row.id);
+        }
+        assert!(row(&l, &data, "favourites").is_some());
+        // Videos that nobody marked are in no row
+        let none = Data::new();
+        assert!(rows(&l, &none, "u", DAY, MOST_ROWS)
+            .iter()
+            .all(|r| r.items.iter().all(|i| i.kind == Kind::Movie)));
     }
 
     #[test]
