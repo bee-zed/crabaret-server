@@ -121,25 +121,27 @@ fn date(s: &str) -> Option<i64> {
     Some(at - zone)
 }
 
+/// Stands where something was taken out of a tag. No tag holds it: a NUL ends a text there.
+const CUT: char = '\0';
+
 /// The names in a tag that may hold several, each once
 fn names(all: &str, between: &[char], featuring: bool) -> Vec<String> {
-    let mut left = all.to_string();
+    let mut left = all.replace(CUT, "");
     let mut found: Vec<String> = vec![];
     if featuring {
         for word in [" featuring ", " feat. "] {
-            left = replace(&left, word, "|").0;
+            left = replace(&left, word, "\0").0;
         }
     }
     for name in ONE_NAME {
-        let (rest, was) = replace(&left, name, "|");
+        let (rest, was) = replace(&left, name, "\0");
         if was {
             found.push(name.to_string());
             left = rest
         }
     }
-    // "|" stands where something was taken out, whatever the tag itself splits at
     found.extend(
-        left.split(|c| between.contains(&c) || featuring && c == '|')
+        left.split(|c| c == CUT || between.contains(&c))
             .map(|n| n.trim().to_string()),
     );
     let mut seen = std::collections::HashSet::new();
@@ -215,6 +217,8 @@ mod tests {
         assert_eq!(of("artist", "A Feat. B featuring C"), ["A", "B", "C"]);
         assert_eq!(of("artist", "A, B & C"), ["A, B & C"]);
         assert_eq!(of("artist", "ac/dc; X; x"), ["AC/DC", "X"]);
+        assert_eq!(of("artists", "AC/DC"), ["AC/DC"]);
+        assert_eq!(of("artists", "AC/DC;X"), ["AC/DC", "X"]);
         // The tag that is made for several is split at fewer signs, and wins
         let t = read(&[("artists", "A feat. B;C|D"), ("artist", "Not")]);
         assert_eq!(t.artists, ["A feat. B", "C|D"]);
