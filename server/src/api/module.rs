@@ -65,6 +65,8 @@ pub(super) fn status(c: &Ctx) -> Response {
         "movies": n(Kind::Movie),
         "series": n(Kind::Series),
         "episodes": n(Kind::Episode),
+        "videos": n(Kind::Video),
+        "musicVideos": n(Kind::MusicVideo),
         "users": store.users().len(),
         "administrator": store.has_administrator(),
         "playing": playing,

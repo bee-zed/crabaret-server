@@ -366,3 +366,21 @@ async fn music_videos_tell_their_artists_and_album() {
     let found = s.get("/Items?recursive=true&searchTerm=Tag%20One").await;
     assert_eq!(found["TotalRecordCount"], 0);
 }
+
+#[tokio::test]
+async fn the_overview_counts_videos() {
+    let s = Server::new(
+        &["h/a/b.mp4", "h/c.mp4", "m/Song.mp4", "f/One (2001).mp4"],
+        &[
+            ("Home", "homevideos", "h"),
+            ("Music", "musicvideos", "m"),
+            ("Films", "movies", "f"),
+        ],
+    )
+    .await;
+    let v = s.get("/_module/status").await;
+    assert_eq!(
+        (&v["movies"], &v["videos"], &v["musicVideos"]),
+        (&json!(1), &json!(2), &json!(1))
+    );
+}

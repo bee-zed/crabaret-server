@@ -19,6 +19,8 @@ impl Drop for Server {
         let _ = fs::remove_dir_all(&self.dir);
     }
 }
+/// What the program that runs the server is given
+const CONTROL: &str = "test-token-0123456789";
 /// What a sign-in says about the app
 const APP: &str = r#"MediaBrowser Client="t", Device="t", DeviceId="t", Version="1""#;
 
@@ -45,7 +47,9 @@ impl Server {
         crate::config::give_ids(&mut c.libraries);
         let store = Store::open(&dir.join("data")).unwrap();
         store.add_user("boss", "", "", "pw1234", true).unwrap();
-        let app = Arc::new(App::new(store, dir.join("data"), c, conf_path));
+        let mut app = App::new(store, dir.join("data"), c, conf_path);
+        app.control = Some(CONTROL.into());
+        let app = Arc::new(app);
         let mut server = Server {
             app,
             dir,
@@ -70,10 +74,14 @@ impl Server {
             Value::Null => Body::empty(),
             v => Body::from(v.to_string()),
         };
+        let auth = match path.starts_with("/_module/") {
+            true => format!("Bearer {CONTROL}"),
+            false => format!("{APP}{token}"),
+        };
         let req = Request::builder()
             .method(method)
             .uri(path)
-            .header("Authorization", format!("{APP}{token}"))
+            .header("Authorization", auth)
             .header("Content-Type", "application/json")
             .body(body)
             .unwrap();
