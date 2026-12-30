@@ -1409,10 +1409,10 @@ impl<'a> Scan<'a> {
         }
     }
     /// Folders as they are, and every video in them under the name of its file
-    fn home_video_library(&mut self, folders: &[PathBuf], view: &str) {
+    fn folder_library(&mut self, folders: &[PathBuf], view: &str, kind: Kind) {
         let of = Folders {
             view,
-            kind: Kind::Video,
+            kind,
             roots: folders,
         };
         for folder in folders {
@@ -1421,21 +1421,21 @@ impl<'a> Scan<'a> {
                 // A disc at the top of a library is one video, beside which others may lie
                 let recordings = match self.disc(&mut d) {
                     Some(Disc::Film(stream)) => {
-                        self.home_disc(folder, stream, &d, view, &of);
+                        self.folder_disc(folder, stream, &d, view, &of);
                         None
                     }
                     Some(Disc::Camera(stream)) => Some(stream),
                     None => None,
                 };
                 let (d, vids) = self.whole(d);
-                self.home_contents((d, vids), recordings, view, &of, 0);
+                self.folder_contents((d, vids), recordings, view, &of, 0);
             }
         }
     }
     /// What lies in a folder `depth` below one of the library's own folders, with its videos.
     /// `recordings`: where those of a camcorder's card are, which are shown in the folder that
     /// holds the card. Videos and folders belong to `parent`.
-    fn home_contents(
+    fn folder_contents(
         &mut self,
         (d, vids): (Dir, Vec<PathBuf>),
         recordings: Option<PathBuf>,
@@ -1449,13 +1449,13 @@ impl<'a> Scan<'a> {
         // As in Jellyfin, a picture called poster.jpg is the video's where there is only one
         let alone = depth > 0 && vids.len() == 1;
         for v in &vids {
-            self.home_video(v, &d.files, alone, parent, of);
+            self.folder_video(v, &d.files, alone, parent, of);
         }
         if let Some(stream) = recordings {
             let card = self.list(&stream);
             let (card, vids) = self.whole(card);
             for v in &vids {
-                self.home_video(v, &card.files, false, parent, of);
+                self.folder_video(v, &card.files, false, parent, of);
             }
         }
         if depth >= DEEPEST {
@@ -1468,18 +1468,18 @@ impl<'a> Scan<'a> {
                 && !of.roots.contains(&folder)
                 && !folder.join(".ignore").exists()
             {
-                self.home_folder(&folder, parent, of, depth + 1);
+                self.shown_folder(&folder, parent, of, depth + 1);
             }
         }
     }
-    fn home_folder(&mut self, dir: &Path, parent: &str, of: &Folders, depth: usize) {
+    fn shown_folder(&mut self, dir: &Path, parent: &str, of: &Folders, depth: usize) {
         if (self.stop)() {
             return;
         }
         let mut d = self.list(dir);
         let recordings = match self.disc(&mut d) {
             // A film's disc is one video in place of its folder
-            Some(Disc::Film(stream)) => return self.home_disc(dir, stream, &d, parent, of),
+            Some(Disc::Film(stream)) => return self.folder_disc(dir, stream, &d, parent, of),
             Some(Disc::Camera(stream)) => Some(stream),
             None => None,
         };
@@ -1489,7 +1489,7 @@ impl<'a> Scan<'a> {
         art(&mut folder, &d.files, Some(&name), true);
         folder.primary = pick(&d.files, &picture_names(&name, true, &FOLDER_PICTURES));
         let from = self.items.len();
-        self.home_contents((d, vids), recordings, &folder.id, of, depth);
+        self.folder_contents((d, vids), recordings, &folder.id, of, depth);
         // As a series: as new as the newest in it
         let newest = self.items[from..].iter().map(|i| i.created).max();
         folder.created = newest.unwrap_or_else(|| {
@@ -1501,7 +1501,7 @@ impl<'a> Scan<'a> {
         self.items.push(folder);
     }
     /// The disc in folder `dir` as one video
-    fn home_disc(&mut self, dir: &Path, stream: PathBuf, d: &Dir, parent: &str, of: &Folders) {
+    fn folder_disc(&mut self, dir: &Path, stream: PathBuf, d: &Dir, parent: &str, of: &Folders) {
         let name = file(dir);
         let mut i = Item::new(of.kind, dir, name.clone(), parent, of.view);
         i.path = stream;
@@ -1512,7 +1512,14 @@ impl<'a> Scan<'a> {
         file_dates(&mut i);
         self.items.push(i);
     }
-    fn home_video(&mut self, v: &Path, files: &[PathBuf], alone: bool, parent: &str, of: &Folders) {
+    fn folder_video(
+        &mut self,
+        v: &Path,
+        files: &[PathBuf],
+        alone: bool,
+        parent: &str,
+        of: &Folders,
+    ) {
         let s = stem(v);
         // master.m3u8 says nothing: the folder that holds it does
         let name = match v.parent() {
@@ -1922,7 +1929,7 @@ pub fn scan(
         match l.kind.as_str() {
             "movies" => s.film_library(&l.paths, &id),
             "tvshows" => s.series_library(&l.paths, &mut v),
-            "homevideos" => s.home_video_library(&l.paths, &id),
+            "homevideos" => s.folder_library(&l.paths, &id, Kind::Video),
             "musicvideos" => s.music_video_library(&l.paths, &id),
             "mixed" => s.mixed_library(&l.paths, &id),
             other => s.unknown_library(&l.name, other),
