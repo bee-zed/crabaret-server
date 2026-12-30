@@ -589,6 +589,8 @@ fn float(b: &[u8]) -> f64 {
     }
 }
 const TAGS: u32 = 0x1254_C367;
+/// A piece of the film itself
+const CLUSTER: u32 = 0x1F43_B675;
 /// The names that count for the whole film, as ffmpeg takes them (matroska_convert_tags): not
 /// those of one track, chapter or attachment, not those under a named kind of target, which it
 /// puts that name in front of, and of those in a language only the ones marked as the default.
@@ -639,13 +641,17 @@ fn mkv(f: &mut File, tagged: bool) -> Option<Probe> {
     let (mut lists, mut listed) = (BTreeMap::new(), vec![]);
     let (mut made, mut tags_left) = (None, HEADERS);
     for _ in 0..100_000 {
-        if info && tracks || f.stream_position().ok()? >= len {
+        // Tags may lie anywhere before the film itself, so those files are walked up to it
+        if info && tracks && !tagged || f.stream_position().ok()? >= len {
             break;
         }
         let at = f.stream_position().ok()?;
         let Some((id, size)) = ebml_head(f) else {
             break;
         };
+        if id == CLUSTER && info && tracks {
+            break;
+        }
         let Some(size) = size else { break };
         if id == TAGS && tagged && size <= tags_left && size <= len {
             tags_left -= size;
@@ -1231,6 +1237,12 @@ mod tests {
             ),
             tag(&[], &[simple("ARTIST", "In German", &el(0x447A, b"ger"))]),
         ];
+        // Also between the tracks and the film, where no list names them
+        let mut late = matroska(&tags, false);
+        let at = |b: &[u8], id: u32| b.windows(4).position(|w| w == id.to_be_bytes()).unwrap();
+        let (from, to, film) = (at(&late, TAGS), at(&late, 0x1654_AE6B), at(&late, CLUSTER));
+        late[from..film].rotate_left(to - from);
+        assert_eq!(read("late.mkv", &late).tags.artists, ["A", "B"]);
         for behind in [false, true] {
             let p = read("a.mkv", &matroska(&tags, behind));
             assert_eq!(p.tags.artists, ["A", "B"], "{behind}");
@@ -1241,6 +1253,30 @@ mod tests {
             assert_eq!((p.seconds, p.tracks.len()), (90.0, 1));
             // Nothing from a WebM file
             assert!(read("a.webm", &matroska(&tags, behind)).tags.is_empty());
+        }
+    }
+
+    #[test]
+    fn tags_that_ffmpeg_writes() {
+        let Some(films) = crate::testfilms::Films::new("tags") else {
+            return;
+        };
+        let mut said = vec![];
+        for w in [
+            "title=Not used",
+            "artist=One;Two",
+            "album=An album",
+            "date=2015",
+            "creation_time=2019-07-14T10:30:00Z",
+        ] {
+            said.extend(["-metadata", w]);
+        }
+        for name in ["a.mp4", "a.mov", "a.mkv"] {
+            let t = probe(&films.make(name, &[], &said)).tags;
+            assert_eq!(t.artists, ["One", "Two"], "{name}");
+            assert_eq!(t.album.as_deref(), Some("An album"), "{name}");
+            assert_eq!((t.year, day(t.date).as_str()), (Some(2015), "2015-01-01"));
+            assert_eq!(day(t.created), "2019-07-14", "{name}");
         }
     }
 
