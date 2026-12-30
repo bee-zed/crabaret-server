@@ -514,6 +514,44 @@ pub fn title_year(s: &str) -> (String, Option<i64>) {
         found.map(|x| x.1),
     )
 }
+/// The year Jellyfin reads in the name of a music video's file or folder (the CleanDateTimes of
+/// NamingOptions.cs, written anew; MusicVideo.cs asks for it): 19xx or 20xx with something before
+/// it, not run on into more digits and not the start of a written date. The name keeps it.
+/// Films have their own rules (`title_year`), which differ.
+fn year_in_name(name: &str) -> Option<i64> {
+    let c: Vec<char> = name.chars().collect();
+    let at = |i: usize| c.get(i).copied().unwrap_or('\0');
+    let digit = |i: usize| at(i).is_ascii_digit();
+    let between = |x: char| "_.()[]-".contains(x);
+    // What the name before the year may not end in. A space may.
+    let no_end = |x: char| between(x) || x == ',';
+    let not_in_a_word = |i: usize| i < c.len() && !at(i).is_alphanumeric() && at(i) != '_';
+    let year = |p: usize| {
+        let written =
+            matches!((at(p), at(p + 1)), ('1', '9') | ('2', '0')) && digit(p + 2) && digit(p + 3);
+        let a_date = not_in_a_word(p + 4)
+            && digit(p + 5)
+            && digit(p + 6)
+            && not_in_a_word(p + 7)
+            && digit(p + 8)
+            && digit(p + 9);
+        (written && !digit(p + 4) && !a_date)
+            .then(|| c[p..p + 4].iter().collect::<String>().parse::<i64>().ok())?
+    };
+    // At least two signs of a name stand before what separates it from the year
+    let tight = |p: usize| p >= 3 && between(at(p - 1)) && !no_end(at(p - 2));
+    let loose = |p: usize| {
+        (2..p)
+            .rev()
+            .take_while(|&k| at(k) == ' ' || between(at(k)))
+            .any(|k| !no_end(at(k - 1)))
+    };
+    // A year right after a bracket, a dot and the like goes before one after a space; of
+    // several alike, the last
+    let last =
+        |good: &dyn Fn(usize) -> bool| (0..c.len()).rev().filter(|&p| good(p)).find_map(year);
+    last(&tight).or_else(|| last(&loose))
+}
 /// Which episode this is. `st` is the file's name without its ending, `told_by` its path in the
 /// library, and `around` the folder it lies in, if that is not the series' own folder.
 fn which_episode(st: &str, told_by: &str, around: Option<&str>) -> Option<Found> {
@@ -973,7 +1011,8 @@ fn is_a_series(dir: &Path) -> bool {
             .any(|f| seasons::in_mixed(&file(f), &name) && !f.join(".ignore").exists())
 }
 
-/// What a home video or music video takes from inside its file where no .nfo file has said it.
+/// What a home video or music video takes from inside its file where nothing has said it: no .nfo
+/// file, and for a music video's year no name either.
 /// The year and day in Jellyfin's order (FFProbeVideoInfo.cs): a tag, else the day the file was
 /// made, unless that contradicts the year. A music video's artists and album as well. Films, series
 /// and episodes are not given any of this.
@@ -1573,6 +1612,9 @@ impl<'a> Scan<'a> {
         i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
         art(&mut i, &d.files, Some(&name), true);
         nfo(&mut i, &d.files, &[&name]);
+        if of.kind == Kind::MusicVideo && !of.roots.iter().any(|r| r == dir) {
+            i.year = i.year.or_else(|| year_in_name(&name));
+        }
         from_file(&mut i);
         self.items.push(i);
     }
@@ -1590,11 +1632,20 @@ impl<'a> Scan<'a> {
             Some(dir) if pack::is_list(v) && pack::plain_name(&s) => file(dir),
             _ => s.clone(),
         };
+        // Jellyfin reads a music video's year from its name, and where it is alone in its folder
+        // from the folder's. A home video's name says nothing.
+        let in_name = (of.kind == Kind::MusicVideo)
+            .then(|| {
+                year_in_name(&name).or_else(|| year_in_name(&file(v.parent()?)).filter(|_| alone))
+            })
+            .flatten();
         let mut i = Item::new(of.kind, v, name, parent, of.view);
         self.video(&mut i, files);
         art(&mut i, files, Some(&s), alone);
         i.primary = pick(files, &picture_names(&s, alone, &VIDEO_PICTURES));
         nfo(&mut i, files, &[&s]);
+        // After the .nfo file, which goes first, and before the file's own date
+        i.year = i.year.or(in_name);
         from_file(&mut i);
         self.items.push(i);
     }
@@ -3118,6 +3169,97 @@ mod tests {
     }
 
     #[test]
+    fn the_year_in_a_name_is_read_as_jellyfin_reads_it() {
+        for (name, year) in [
+            ("Song (1999)", Some(1999)),
+            ("Song [2004] 1080p", Some(2004)),
+            ("Song.1999", Some(1999)),
+            ("Song-1999", Some(1999)),
+            ("Song_2019_07_14", Some(2019)),
+            ("Prince - 1999", Some(1999)),
+            ("Song 1999 Live", Some(1999)),
+            ("Ab 1999", Some(1999)),
+            ("Ab  1999", Some(1999)),
+            ("Taylor - 1989 (2015)", Some(2015)),
+            ("Song 1999 2005", Some(2005)),
+            ("Song (1999) live 2005", Some(1999)),
+            ("Song 1920x1080", Some(1920)),
+            ("Song 1999abc", Some(1999)),
+            ("1984 (Live 1985)", Some(1985)),
+            ("1999", None),
+            ("1999 - Prince", None),
+            ("(1999) Song", None),
+            ("a 1999", None),
+            ("Song1999", None),
+            ("Song, 1999", None),
+            ("Song 19990101", None),
+            ("Song 2019-07-14", None),
+            ("Song 2019 07 14", None),
+            ("Song (1899)", None),
+            ("Song (2100)", None),
+            ("Sång – 1999", Some(1999)),
+        ] {
+            assert_eq!(year_in_name(name), year, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_music_video_takes_its_year_from_the_nfo_then_the_name_then_the_file() {
+        use crate::testfilms::mp4_saying;
+        const MADE: Option<u64> = Some(1_563_100_200);
+        let (d, store) = made(&[]);
+        let tagged = mp4_saying(MADE, &[(b"\xa9day", "2015-03-02")]);
+        let plain = mp4_saying(MADE, &[]);
+        for (name, film, nfo) in [
+            ("m/Written (1990).mp4", &tagged, "<year>2001</year>"),
+            ("m/Named (1990).mp4", &tagged, ""),
+            ("m/Made then (2019).mp4", &plain, ""),
+            ("m/Made later (1990).mp4", &plain, ""),
+            ("m/Folder (1991)/alone.mp4", &plain, ""),
+            ("m/Both (1992)/File (1993).mp4", &plain, ""),
+            ("m/Two (1994)/first.mp4", &plain, ""),
+            ("m/Two (1994)/second.mp4", &plain, ""),
+            // Stays a folder for the folder in it, and the video is still alone among its files
+            ("m/Stays (1995)/lead.mp4", &plain, ""),
+            ("m/Stays (1995)/more/third.mp4", &plain, ""),
+            ("h/Home (1990).mp4", &tagged, ""),
+            ("h/Holiday (1991)/clip.mp4", &plain, ""),
+        ] {
+            let p = d.join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, film).unwrap();
+            if !nfo.is_empty() {
+                let nfo = format!("<musicvideo>{nfo}</musicvideo>");
+                fs::write(p.with_extension("nfo"), nfo).unwrap();
+            }
+        }
+        let libs = [
+            library_of("Music", "musicvideos", &[d.join("m")]),
+            library_of("Home", "homevideos", &[d.join("h")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let dated = |name: &str| {
+            let i = named(&l, name);
+            let day = i.premiere.map(|p| iso(p)[..10].to_string());
+            (i.year, day.unwrap_or_default())
+        };
+        let is = |year, day: &str| (year, day.to_string());
+        assert_eq!(dated("Written (1990)"), is(Some(2001), "2015-03-02"));
+        assert_eq!(dated("Named (1990)"), is(Some(1990), "2015-03-02"));
+        // The day the file was made counts only where it is of the same year
+        assert_eq!(dated("Made then (2019)"), is(Some(2019), "2019-07-14"));
+        assert_eq!(dated("Made later (1990)"), is(Some(1990), ""));
+        assert_eq!(dated("alone"), is(Some(1991), ""));
+        assert_eq!(dated("File (1993)"), is(Some(1993), ""));
+        assert_eq!(dated("first"), is(Some(2019), "2019-07-14"));
+        assert_eq!(dated("lead"), is(Some(1995), ""));
+        assert_eq!(dated("Home (1990)"), is(Some(2015), "2015-03-02"));
+        assert_eq!(dated("clip"), is(Some(2019), "2019-07-14"));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn a_folder_with_one_music_video_is_not_shown() {
         let (d, store) = made(&[
             "m/Artist A/Song One.mp4",
@@ -3162,8 +3304,8 @@ mod tests {
         let poster = |name: &str| named(&l, name).primary.as_ref().map(|p| file(&p.path));
         assert_eq!(poster("Single").as_deref(), Some("poster.jpg"));
         assert_eq!(poster("Loose Song"), None);
-        // No year from the name
-        assert_eq!(named(&l, "Other Name (1999)").year, None);
+        // The year is read from the name, which keeps it
+        assert_eq!(named(&l, "Other Name (1999)").year, Some(1999));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
