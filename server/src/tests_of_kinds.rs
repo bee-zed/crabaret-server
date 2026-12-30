@@ -262,3 +262,26 @@ async fn folders_and_videos_cannot_be_identified() {
         assert_eq!(status, 400, "{why}");
     }
 }
+
+#[tokio::test]
+async fn a_scanned_home_video_is_offered_for_playing() {
+    let s = Server::new(&["h/Trip/a.mp4"], &[("Home", "homevideos", "h")]).await;
+    let all = s.get("/Items?recursive=true&includeItemTypes=Video").await;
+    let id = all["Items"][0]["Id"].as_str().unwrap().to_string();
+    let (status, info) = s
+        .post(&format!("/Items/{id}/PlaybackInfo"), json!({}))
+        .await;
+    assert_eq!(status, 200, "{info}");
+    assert_eq!(info["MediaSources"][0]["Id"], id.as_str());
+    let stream = format!("/Videos/{id}/stream?static=true");
+    assert_eq!(s.send("GET", &stream, Value::Null).await.0, 200);
+    // The folders above it, for the way back
+    let above = s.get(&format!("/Items/{id}/Ancestors")).await;
+    let names: Vec<_> = above
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| &i["Name"])
+        .collect();
+    assert_eq!(names, ["Trip", "Home"]);
+}
