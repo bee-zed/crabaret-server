@@ -1408,7 +1408,8 @@ impl<'a> Scan<'a> {
             self.there(folder);
         }
     }
-    /// Folders as they are, and every video in them under the name of its file
+    /// Folders as they are, and every video in them under the name of its file: home videos and
+    /// music videos
     fn folder_library(&mut self, folders: &[PathBuf], view: &str, kind: Kind) {
         let of = Folders {
             view,
@@ -1484,6 +1485,19 @@ impl<'a> Scan<'a> {
             None => None,
         };
         let (d, vids) = self.whole(d);
+        // A folder with one music video and no folder of its own is not shown: the video takes
+        // its place, with the folder's pictures, under its own file's name (MovieResolver.cs,
+        // FindMovie). Folders of extras and ignored ones do not count.
+        if of.kind == Kind::MusicVideo
+            && recordings.is_none()
+            && vids.len() == 1
+            && !d
+                .dirs
+                .iter()
+                .any(|f| !is_extras(f) && !f.join(".ignore").exists())
+        {
+            return self.folder_video(&vids[0], &d.files, true, parent, of);
+        }
         let name = file(dir);
         let mut folder = Item::new(Kind::Folder, dir, name.clone(), parent, of.view);
         art(&mut folder, &d.files, Some(&name), true);
@@ -1533,10 +1547,6 @@ impl<'a> Scan<'a> {
         nfo(&mut i, files, &[&s]);
         file_dates(&mut i);
         self.items.push(i);
-    }
-    /// Reads nothing yet
-    fn music_video_library(&mut self, folders: &[PathBuf], _view: &str) {
-        self.folders_only(folders)
     }
     /// Reads nothing yet
     fn mixed_library(&mut self, folders: &[PathBuf], _view: &str) {
@@ -1930,7 +1940,7 @@ pub fn scan(
             "movies" => s.film_library(&l.paths, &id),
             "tvshows" => s.series_library(&l.paths, &mut v),
             "homevideos" => s.folder_library(&l.paths, &id, Kind::Video),
-            "musicvideos" => s.music_video_library(&l.paths, &id),
+            "musicvideos" => s.folder_library(&l.paths, &id, Kind::MusicVideo),
             "mixed" => s.mixed_library(&l.paths, &id),
             other => s.unknown_library(&l.name, other),
         }
@@ -3031,6 +3041,57 @@ mod tests {
         assert_eq!(dated("Show"), is(None, ""));
         assert_eq!(dated("Season 1"), is(None, ""));
         assert_eq!(dated("Episode 1"), is(None, ""));
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_folder_with_one_music_video_is_not_shown() {
+        let (d, store) = made(&[
+            "m/Artist A/Song One.mp4",
+            "m/Artist A/First Album/Song Two.mkv",
+            "m/Loose Song.mp4",
+            "m/Artist B/Artist B - One.mp4",
+            "m/Artist B/Artist B - Two.mp4",
+            "m/Single/Single.mp4",
+            "m/Single/poster.jpg",
+            "m/Solo/Other Name (1999).mkv",
+            "m/With Sub/Clip.mp4",
+            "m/With Sub/Extra/Second.mp4",
+            "m/With Sub/Ignored/.ignore",
+            "m/With More/Lead.mp4",
+            "m/With More/More/Third.mp4",
+            "m/Empty sub/One.mp4",
+            "m/Empty sub/nothing/note.txt",
+        ]);
+        let libs = [library_of("Music", "musicvideos", &[d.join("m")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(
+            tree(&l),
+            [
+                "Folder Artist A < Music",
+                "Folder Artist B < Music",
+                "Folder Empty sub < Music",
+                "Folder With More < Music",
+                "Folder nothing < Empty sub",
+                "MusicVideo Artist B - One < Artist B",
+                "MusicVideo Artist B - Two < Artist B",
+                "MusicVideo Clip < Music",
+                "MusicVideo Lead < With More",
+                "MusicVideo Loose Song < Music",
+                "MusicVideo One < Empty sub",
+                "MusicVideo Other Name (1999) < Music",
+                "MusicVideo Single < Music",
+                "MusicVideo Song One < Artist A",
+                "MusicVideo Song Two < Artist A",
+                "MusicVideo Third < With More",
+            ]
+        );
+        let poster = |name: &str| named(&l, name).primary.as_ref().map(|p| file(&p.path));
+        assert_eq!(poster("Single").as_deref(), Some("poster.jpg"));
+        assert_eq!(poster("Loose Song"), None);
+        // No year from the name
+        assert_eq!(named(&l, "Other Name (1999)").year, None);
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
