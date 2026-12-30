@@ -138,9 +138,9 @@ document.addEventListener('pointermove', point);
 /** What is still missing before this module is useful, most basic first */
 function steps(m) {
     const l = [], folders = m.about.settings.find(s => s.type === 'folders'), i = info[m.about.id];
-    if (folders && !S.may.files) l.push(line('allow', 'folder', 'Let the app read your files', 'Needed to find your films and series.', 'data-key="files"'));
+    if (folders && !S.may.files) l.push(line('allow', 'folder', 'Let the app read your files', 'Needed to find your films, series and videos.', 'data-key="files"'));
     if (has(m, 'users') && m.state === 'running' && nobody(i)) l.push(line('user', 'person', 'Create your user', 'You sign in with it from your other devices.'));
-    if (folders && m.state === 'running' && i?.administrator && !m.settings[folders.key].length) l.push(line('shared', 'folder', 'Choose a folder', 'Where your films or series are.', 'data-key="folders"'));
+    if (folders && m.state === 'running' && i?.administrator && !m.settings[folders.key].length) l.push(line('shared', 'folder', 'Choose a folder', 'Where your films, series or videos are.', 'data-key="folders"'));
     if (managed(m) && i.waiting) l.push(line('go', 'person', `${some(i.waiting, 'person waits', 'people wait')} for you`, 'They want an account on this server.', `data-key="people" data-id="${m.about.id}"`));
     return l;
 }
