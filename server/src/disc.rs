@@ -117,6 +117,15 @@ pub fn title(path: &Path) -> Option<String> {
     }
 }
 
+/// What apps are told a video is, by Jellyfin's names: a stream of a film's disc is "BluRay"
+/// and every other video a file. DVD folders and disc images are not listed at all.
+pub fn video_type(path: &Path) -> &'static str {
+    match title(path) {
+        Some(_) => "BluRay",
+        None => "VideoFile",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +159,20 @@ mod tests {
             "",
         ] {
             assert_eq!(mark(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_stream_of_a_films_disc_is_a_blu_ray() {
+        let of = |p: &str| video_type(Path::new(p));
+        assert_eq!(of("f/Film (2019)/BDMV/STREAM/00800.m2ts"), "BluRay");
+        for file in [
+            "f/Film.mkv",
+            "f/Film.m2ts",
+            "f/AVCHD/BDMV/STREAM/1.m2ts",
+            "f/Trip/BDMV/STREAM/1.mts",
+        ] {
+            assert_eq!(of(file), "VideoFile", "{file}");
         }
     }
 
