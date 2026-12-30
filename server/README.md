@@ -147,7 +147,8 @@ Rules for all of them:
 
 | File | What it is for |
 | --- | --- |
-| `library.rs` | Finds films and series in folders and understands their names. |
+| `library.rs` | Finds films, series, home videos and music videos in folders and understands their names. |
+| `tags.rs` | Artist, album and date from the tags inside MP4, MOV and MKV files. |
 | `skipped.rs` | Files and folders that a scan leaves out. |
 | `numbers.rs` | Episode numbers in the other forms that Jellyfin understands. |
 | `disc.rs` | Blu-ray discs that were copied to a folder, and camcorders' cards. |
