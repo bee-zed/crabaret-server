@@ -342,6 +342,8 @@ const VIDEO: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "ts", "m2ts", "mpg", "mpeg", "wmv", "flv", "ogv",
     "3gp", "mts", "divx", "asf", "vob",
 ];
+/// Folders of these names hold extras and are skipped, except directly in a folder of the library,
+/// where Jellyfin takes them for folders like any other (CoreResolutionIgnoreRule)
 const EXTRAS: &[&str] = &[
     "extras",
     "trailers",
@@ -1372,7 +1374,7 @@ impl<'a> Scan<'a> {
             }
         }
         if depth < DEEPEST {
-            for s in d.dirs.iter().filter(|s| !is_extras(s)) {
+            for s in d.dirs.iter().filter(|s| depth == 0 || !is_extras(s)) {
                 self.movies(s, view, depth + 1)
             }
         }
@@ -1447,7 +1449,7 @@ impl<'a> Scan<'a> {
         for folder in d.dirs {
             // One of the library's own folders inside another one is read for itself, and a
             // folder that is to be ignored is not shown as an empty one
-            if !is_extras(&folder)
+            if (depth == 0 || !is_extras(&folder))
                 && !of.roots.contains(&folder)
                 && !folder.join(".ignore").exists()
             {
@@ -2959,13 +2961,24 @@ mod tests {
             "tv/Show/Clips/Show S01E03.mp4",
             // A series may have such a name
             "tv/Extra/Season 1/Extra S01E01.mp4",
+            // Directly in a library they are folders like any other
+            "films/Clips/Two (2002).mp4",
+            "films/Extra/Three (2003)/Three (2003).mp4",
+            "home/Clips/a.mp4",
+            "home/Extra/b.mp4",
+            "home/Trip/c.mp4",
+            "home/Trip/Clips/not this.mp4",
+            "home/Trip/Extra/nor this.mp4",
         ]);
         let libs = [
             library_of("Films", "movies", &[d.join("films")]),
             library_of("Series", "tvshows", &[d.join("tv")]),
+            library_of("Home", "homevideos", &[d.join("home")]),
         ];
         let l = scan(&libs, &store, false, &|| false).unwrap();
-        assert_eq!(of_kind(&l, Kind::Movie), ["One"]);
+        assert_eq!(of_kind(&l, Kind::Movie), ["One", "Three", "Two"]);
+        assert_eq!(of_kind(&l, Kind::Video), ["a", "b", "c"]);
+        assert_eq!(of_kind(&l, Kind::Folder), ["Clips", "Extra", "Trip"]);
         assert_eq!(of_kind(&l, Kind::Series), ["Extra", "Show"]);
         assert_eq!(l.items().filter(|i| i.kind == Kind::Episode).count(), 2);
         drop(store);
