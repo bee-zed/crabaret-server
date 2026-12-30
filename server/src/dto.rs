@@ -29,6 +29,8 @@ fn put(m: &mut Map<String, Value>, k: &str, v: impl Into<Option<Value>>) {
         m.insert(k.into(), v);
     }
 }
+/// What Jellyfin calls the item that stands for an artist
+pub const ARTIST: &str = "MusicArtist";
 pub fn named_id(kind: &str, name: &str) -> String {
     md5_hex(&format!("{kind}:{}", name.to_lowercase()))
 }
@@ -463,6 +465,23 @@ pub fn item(
         put(&mut m, "Container", Some(i.probe.container.clone().into()));
         put(&mut m, "RunTimeTicks", Some(i.ticks().into()));
         put(&mut m, "VideoType", Some("VideoFile".into()));
+    }
+    // Sent whatever is asked for, empty where nothing is known (DtoService.cs, AttachBasicFields).
+    // A music video has no album artist there.
+    if i.kind == Kind::MusicVideo {
+        put(&mut m, "Artists", Some(json!(i.artists)));
+        put(
+            &mut m,
+            "ArtistItems",
+            Some(
+                i.artists
+                    .iter()
+                    .map(|a| json!({ "Name": a, "Id": named_id(ARTIST, a) }))
+                    .collect::<Vec<_>>()
+                    .into(),
+            ),
+        );
+        put(&mut m, "Album", i.album.clone().map(Into::into));
     }
     if w.has("overview") {
         put(&mut m, "Overview", i.overview.clone().map(Into::into))

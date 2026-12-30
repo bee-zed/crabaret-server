@@ -106,6 +106,9 @@ pub struct Item {
     pub studios: Vec<String>,
     pub tags: Vec<String>,
     pub people: Vec<Person>,
+    /// Of a music video
+    pub artists: Vec<String>,
+    pub album: Option<String>,
     pub official: Option<String>,
     pub rating: Option<f64>,
     pub critic: Option<f64>,
@@ -154,6 +157,8 @@ impl Item {
             studios: vec![],
             tags: vec![],
             people: vec![],
+            artists: vec![],
+            album: None,
             official: None,
             rating: None,
             critic: None,
@@ -853,6 +858,9 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
                         "genre" => i.genres.extend(v.split('/').map(|g| g.trim().to_string())),
                         "studio" => i.studios.push(v),
                         "tag" => i.tags.push(v),
+                        // One element for each artist, and nothing is split
+                        "artist" if i.kind == Kind::MusicVideo => i.artists.push(v),
+                        "album" if i.kind == Kind::MusicVideo => i.album = Some(v),
                         "director" | "credits" | "writer" => i.people.push(Person {
                             name: v,
                             role: String::new(),
@@ -915,7 +923,14 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
     for s in [&mut i.name, &mut i.sort] {
         short(s)
     }
-    for s in [&mut i.original, &mut i.official].into_iter().flatten() {
+    i.artists.truncate(50);
+    i.artists.iter_mut().for_each(short);
+    let mut seen = HashSet::new();
+    i.artists.retain(|a| seen.insert(a.to_lowercase()));
+    for s in [&mut i.original, &mut i.official, &mut i.album]
+        .into_iter()
+        .flatten()
+    {
         short(s)
     }
     i.ids.values_mut().for_each(short);
@@ -929,10 +944,11 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
     }
 }
 
-/// The year and day that a home video or music video takes from its file where no .nfo file has
-/// said them, in Jellyfin's order (FFProbeVideoInfo.cs): a tag, else the day the file was made,
-/// unless that contradicts the year. Films, series and episodes are not given these.
-fn file_dates(i: &mut Item) {
+/// What a home video or music video takes from inside its file where no .nfo file has said it.
+/// The year and day in Jellyfin's order (FFProbeVideoInfo.cs): a tag, else the day the file was
+/// made, unless that contradicts the year. A music video's artists and album as well. Films, series
+/// and episodes are not given any of this.
+fn from_file(i: &mut Item) {
     let year_of = |t: i64| iso(t)[..4].parse::<i64>().ok();
     let tags = &i.probe.tags;
     i.year = i.year.or(tags.year).or_else(|| tags.date.and_then(year_of));
@@ -941,6 +957,12 @@ fn file_dates(i: &mut Item) {
             .filter(|&made| i.year.is_none_or(|y| year_of(made) == Some(y)))
     });
     i.year = i.year.or_else(|| i.premiere.and_then(year_of));
+    if i.kind == Kind::MusicVideo {
+        if i.artists.is_empty() {
+            i.artists = tags.artists.clone()
+        }
+        i.album = i.album.take().or_else(|| tags.album.clone())
+    }
 }
 
 /// One series: the folders that hold it, at most one from each folder of the library
@@ -1523,7 +1545,7 @@ impl<'a> Scan<'a> {
         i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
         art(&mut i, &d.files, Some(&name), true);
         nfo(&mut i, &d.files, &[&name]);
-        file_dates(&mut i);
+        from_file(&mut i);
         self.items.push(i);
     }
     fn folder_video(
@@ -1545,7 +1567,7 @@ impl<'a> Scan<'a> {
         art(&mut i, files, Some(&s), alone);
         i.primary = pick(files, &picture_names(&s, alone, &VIDEO_PICTURES));
         nfo(&mut i, files, &[&s]);
-        file_dates(&mut i);
+        from_file(&mut i);
         self.items.push(i);
     }
     /// Reads nothing yet

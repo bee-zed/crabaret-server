@@ -285,3 +285,84 @@ async fn a_scanned_home_video_is_offered_for_playing() {
         .collect();
     assert_eq!(names, ["Trip", "Home"]);
 }
+
+#[tokio::test]
+async fn music_videos_tell_their_artists_and_album() {
+    use crate::testfilms::mp4_saying;
+    let s = Server::new(
+        &["m/Tagged.mp4", "m/Written.mp4", "m/Bare.mp4", "h/Home.mp4"],
+        &[("Music", "musicvideos", "m"), ("Home", "homevideos", "h")],
+    )
+    .await;
+    let dir = s.dir.join("m");
+    let tagged = mp4_saying(
+        None,
+        &[
+            (b"\xa9ART", "Tag One; Tag Two"),
+            (b"aART", "Album artist"),
+            (b"\xa9alb", "Tag Album"),
+            (b"\xa9day", "2015"),
+        ],
+    );
+    std::fs::write(dir.join("Tagged.mp4"), &tagged).unwrap();
+    std::fs::write(dir.join("Written.mp4"), &tagged).unwrap();
+    std::fs::write(
+        dir.join("Written.nfo"),
+        "<musicvideo><title>By Hand</title><artist>A/B</artist><artist>Guest</artist>\
+         <album>Nfo Album</album><year>2012</year></musicvideo>",
+    )
+    .unwrap();
+    std::fs::write(s.dir.join("h/Home.mp4"), &tagged).unwrap();
+    s.scan();
+    let all = s
+        .get("/Items?recursive=true&includeItemTypes=MusicVideo,Video")
+        .await;
+    let by_name = |n: &str| {
+        let items = all["Items"].as_array().unwrap();
+        items.iter().find(|i| i["Name"] == n).unwrap().clone()
+    };
+    let names = |v: &Value| -> Vec<String> {
+        let all = v.as_array().unwrap();
+        all.iter()
+            .map(|a| a.get("Name").unwrap_or(a).as_str().unwrap().into())
+            .collect()
+    };
+    let tagged = by_name("Tagged");
+    assert_eq!(tagged["Type"], "MusicVideo");
+    assert_eq!(names(&tagged["Artists"]), ["Tag One", "Tag Two"]);
+    assert_eq!(names(&tagged["ArtistItems"]), ["Tag One", "Tag Two"]);
+    assert_eq!(
+        (&tagged["Album"], &tagged["ProductionYear"]),
+        (&json!("Tag Album"), &json!(2015))
+    );
+    assert!(tagged.get("AlbumArtist").is_none() && tagged.get("AlbumArtists").is_none());
+    let written = by_name("By Hand");
+    assert_eq!(names(&written["Artists"]), ["A/B", "Guest"]);
+    assert_eq!(
+        (&written["Album"], &written["ProductionYear"]),
+        (&json!("Nfo Album"), &json!(2012))
+    );
+    let bare = by_name("Bare");
+    assert_eq!(
+        (&bare["Artists"], &bare["ArtistItems"]),
+        (&json!([]), &json!([]))
+    );
+    assert!(bare.get("Album").is_none());
+    // A home video has none of this
+    let home = by_name("Home");
+    assert!(home.get("Artists").is_none() && home.get("Album").is_none());
+    // An artist's id leads to the artist and to their videos
+    let id = tagged["ArtistItems"][0]["Id"].as_str().unwrap().to_string();
+    let artist = s.get(&format!("/Items/{id}")).await;
+    assert_eq!(
+        (&artist["Type"], &artist["Name"]),
+        (&json!("MusicArtist"), &json!("Tag One"))
+    );
+    for q in ["artistIds", "parentId"] {
+        let found = s.get(&format!("/Items?recursive=true&{q}={id}")).await;
+        assert_eq!(names(&found["Items"]), ["Tagged"], "{q}");
+    }
+    // As in Jellyfin, search looks at names only
+    let found = s.get("/Items?recursive=true&searchTerm=Tag%20One").await;
+    assert_eq!(found["TotalRecordCount"], 0);
+}

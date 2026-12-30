@@ -1,5 +1,11 @@
 //! Finding, filtering and ordering items.
-use crate::{dto::named_id, http::Query, library::*, store::UserData, util::*};
+use crate::{
+    dto::{named_id, ARTIST},
+    http::Query,
+    library::*,
+    store::UserData,
+    util::*,
+};
 use std::{
     cmp::Ordering,
     collections::{HashMap, HashSet},
@@ -80,7 +86,9 @@ fn wanted(l: &Library, d: &Data, q: &Query, i: &Item) -> bool {
     let g = ids("genreids");
     let s = ids("studioids");
     let p = ids("personids");
-    if !g.is_empty() && !i.genres.iter().any(|x| g.contains(&named_id("Genre", x)))
+    let a = ids("artistids");
+    if !a.is_empty() && !i.artists.iter().any(|x| a.contains(&named_id(ARTIST, x)))
+        || !g.is_empty() && !i.genres.iter().any(|x| g.contains(&named_id("Genre", x)))
         || !s.is_empty() && !i.studios.iter().any(|x| s.contains(&named_id("Studio", x)))
         || !p.is_empty()
             && !i
@@ -307,8 +315,9 @@ fn holds(i: &Item, id: &str) -> bool {
     i.genres.iter().any(|g| named_id("Genre", g) == id)
         || i.studios.iter().any(|g| named_id("Studio", g) == id)
         || i.people.iter().any(|p| named_id("Person", &p.name) == id)
+        || i.artists.iter().any(|a| named_id(ARTIST, a) == id)
 }
-/// The kind and name behind the id of a genre, studio or person
+/// The kind and name behind the id of a genre, studio, person or artist
 pub fn named(l: &Library, id: &str) -> Option<(&'static str, String)> {
     l.items().find_map(|i| {
         i.genres
@@ -326,6 +335,12 @@ pub fn named(l: &Library, id: &str) -> Option<(&'static str, String)> {
                     .iter()
                     .find(|p| named_id("Person", &p.name) == id)
                     .map(|p| ("Person", p.name.clone()))
+            })
+            .or_else(|| {
+                i.artists
+                    .iter()
+                    .find(|a| named_id(ARTIST, a) == id)
+                    .map(|a| (ARTIST, a.clone()))
             })
     })
 }
