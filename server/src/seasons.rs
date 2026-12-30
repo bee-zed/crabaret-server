@@ -61,6 +61,16 @@ pub fn as_jellyfin(name: &str, series: &str) -> Option<i64> {
     number_then_word(left.trim_start()).or_else(|| word_then_number(left.trim_start()))
 }
 
+/// Whether the folder `name` inside `series` is a season's for Jellyfin in a mixed library, where
+/// it is what makes a series of the folder around it: there "Specials", "Extras" and a number
+/// alone say nothing, so the name has "S02" or a word for "season" in it (SeasonPathParser.cs,
+/// with neither special names nor numbers allowed).
+pub fn in_mixed(name: &str, series: &str) -> bool {
+    let low = name.to_lowercase();
+    s_and_number(name).is_some()
+        || WORDS.iter().any(|w| low.contains(w)) && as_jellyfin(name, series).is_some()
+}
+
 /// "S02" as a part of its own in the name: "Show S02", "Show.S02.1080p"
 fn s_and_number(name: &str) -> Option<i64> {
     let c: Vec<char> = name.chars().collect();
@@ -146,6 +156,34 @@ pub fn as_before(name: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_makes_a_series_in_a_mixed_library() {
+        for name in [
+            "Season 1",
+            "season01",
+            "2. Staffel",
+            "3rd Season",
+            "S02",
+            "Show S02",
+            "Show - Season 2",
+        ] {
+            assert!(in_mixed(name, "Show"), "{name}");
+        }
+        for name in [
+            "Specials",
+            "Extras",
+            "2019",
+            "1",
+            "Disc 1",
+            "Season",
+            "Part 2",
+            "S01E02",
+            "The Series",
+        ] {
+            assert!(!in_mixed(name, "Show"), "{name}");
+        }
+    }
 
     /// The cases of Jellyfin's SeasonPathParserTests: series folder, folder, season
     #[test]

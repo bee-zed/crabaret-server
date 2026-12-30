@@ -944,6 +944,20 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
     }
 }
 
+/// Whether a folder of a mixed library is a series (SeriesResolver.cs)
+fn is_a_series(dir: &Path) -> bool {
+    let Ok(d) = list(dir) else {
+        return false;
+    };
+    let name = file(dir);
+    d.files
+        .iter()
+        .any(|f| file(f).eq_ignore_ascii_case("tvshow.nfo"))
+        || d.dirs
+            .iter()
+            .any(|f| seasons::in_mixed(&file(f), &name) && !f.join(".ignore").exists())
+}
+
 /// What a home video or music video takes from inside its file where no .nfo file has said it.
 /// The year and day in Jellyfin's order (FFProbeVideoInfo.cs): a tag, else the day the file was
 /// made, unless that contradicts the year. A music video's artists and album as well. Films, series
@@ -992,6 +1006,8 @@ struct Scan<'a> {
     saved: std::time::Instant,
     /// What is known of the lists in the folder that is being looked at
     packs: HashMap<PathBuf, Probe>,
+    /// The folders of a mixed library that are series, and so not looked into for films
+    serials: HashSet<PathBuf>,
 }
 /// What holds for all of one library whose folders are shown as they are
 struct Folders<'a> {
@@ -1072,6 +1088,7 @@ impl<'a> Scan<'a> {
             later: false,
             saved: std::time::Instant::now(),
             packs: HashMap::new(),
+            serials: HashSet::new(),
         };
         if s.hard != now {
             s.keep()
@@ -1413,7 +1430,9 @@ impl<'a> Scan<'a> {
         }
         if depth < DEEPEST {
             for s in d.dirs.iter().filter(|s| depth == 0 || !is_extras(s)) {
-                self.movies(s, view, depth + 1)
+                if !self.serials.contains(s) {
+                    self.movies(s, view, depth + 1)
+                }
             }
         }
     }
@@ -1423,12 +1442,6 @@ impl<'a> Scan<'a> {
         self.problems.push(format!(
             "{name}: the kind of library \"{kind}\" is not known, so nothing in it was read"
         ));
-    }
-    /// Which folders of a library cannot be read, where nothing else is read from them yet
-    fn folders_only(&mut self, folders: &[PathBuf]) {
-        for folder in folders {
-            self.there(folder);
-        }
     }
     /// Folders as they are, and every video in them under the name of its file: home videos and
     /// music videos
@@ -1570,9 +1583,31 @@ impl<'a> Scan<'a> {
         from_file(&mut i);
         self.items.push(i);
     }
-    /// Reads nothing yet
-    fn mixed_library(&mut self, folders: &[PathBuf], _view: &str) {
-        self.folders_only(folders)
+    /// Films and series side by side, decided for each folder that lies directly in the library:
+    /// with a tvshow.nfo or a season folder in it, it is a series, as in a series library.
+    /// Everything else is read as in a film library, so names of episodes alone make no series.
+    fn mixed_library(&mut self, folders: &[PathBuf], view: &mut Item) {
+        let mut files = vec![];
+        let mut shows: Vec<Show> = vec![];
+        for (folder, path) in folders.iter().enumerate() {
+            if !self.there(path) {
+                continue;
+            }
+            let d = self.list(path);
+            for x in d.dirs {
+                if is_a_series(&x) {
+                    self.serials.insert(x.clone());
+                    self.gather(&mut shows, folder, x)
+                }
+            }
+            files.extend(d.files);
+            self.movies(path, &view.id, 0);
+        }
+        self.serials.clear();
+        for x in shows {
+            self.series(&x.dirs, &view.id)
+        }
+        art(view, &files, None, true);
     }
     fn film_library(&mut self, folders: &[PathBuf], view: &str) {
         for folder in folders {
@@ -1963,7 +1998,7 @@ pub fn scan(
             "tvshows" => s.series_library(&l.paths, &mut v),
             "homevideos" => s.folder_library(&l.paths, &id, Kind::Video),
             "musicvideos" => s.folder_library(&l.paths, &id, Kind::MusicVideo),
-            "mixed" => s.mixed_library(&l.paths, &id),
+            "mixed" => s.mixed_library(&l.paths, &mut v),
             other => s.unknown_library(&l.name, other),
         }
         v.created = s.items[from..].iter().map(|i| i.created).max().unwrap_or(0);
@@ -3114,6 +3149,68 @@ mod tests {
         assert_eq!(poster("Loose Song"), None);
         // No year from the name
         assert_eq!(named(&l, "Other Name (1999)").year, None);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_mixed_library_holds_films_and_series() {
+        let (d, store) = made(&[
+            "x/Film (2001)/Film (2001).mp4",
+            "x/Film (2001)/Extras/Cut.mp4",
+            "x/Film (2001)/Specials/Making of.mp4",
+            "x/Loose Film (2002).mkv",
+            "x/Show With Seasons/Season 01/Show S01E01.mkv",
+            "x/Show With Seasons/Season 01/Show S01E02.mkv",
+            "x/Show With Seasons/Season 02/Show S02E01.mkv",
+            "x/Show With Nfo/tvshow.nfo",
+            "x/Show With Nfo/S01E01.mkv",
+            "x/Episodes Without Season Folder/S01E01.mkv",
+            "x/Episodes Without Season Folder/S01E02.mkv",
+            "x/S01E09.mkv",
+            "x/Two Films/Alpha (1999).mp4",
+            "x/Two Films/Beta (2003).mp4",
+            "x/Collection/Part One (2005)/Part One (2005).mp4",
+            "x/Years/2019/Trip (2019).mp4",
+            "x/poster.jpg",
+        ]);
+        let libs = [library_of("Mixed", "mixed", &[d.join("x")])];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert!(l.problems.is_empty());
+        // The folder "Specials" of a film is no season: the film stays one, beside its own
+        assert_eq!(
+            of_kind(&l, Kind::Movie),
+            [
+                "Alpha",
+                "Beta",
+                "Film",
+                "Loose Film",
+                "Making of",
+                "Part One",
+                "S01E01",
+                "S01E02",
+                "S01E09",
+                "Trip"
+            ]
+        );
+        assert_eq!(
+            of_kind(&l, Kind::Series),
+            ["Show With Nfo", "Show With Seasons"]
+        );
+        assert_eq!(
+            of_kind(&l, Kind::Season),
+            ["Season 1", "Season 1", "Season 2"]
+        );
+        assert_eq!(l.items().filter(|i| i.kind == Kind::Episode).count(), 4);
+        assert!(of_kind(&l, Kind::Folder).is_empty() && of_kind(&l, Kind::Video).is_empty());
+        let view = l.views().next().unwrap();
+        assert!(view.primary.is_some());
+        assert_eq!(l.children(&view.id).count(), 12);
+        // The same series has the same id as in a series library
+        let again = [library_of("Series", "tvshows", &[d.join("x")])];
+        let series = |l: &Library| named(l, "Show With Nfo").id.clone();
+        let other = scan(&again, &store, false, &|| false).unwrap();
+        assert_eq!(series(&l), series(&other));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }
