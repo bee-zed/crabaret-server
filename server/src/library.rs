@@ -992,7 +992,7 @@ struct EpisodeFile<'a> {
 fn stamp(path: &Path, m: &fs::Metadata) -> String {
     let number = match ext(path).as_str() {
         "avi" | "divx" | "ts" | "m2ts" | "mts" => 5,
-        _ => 4,
+        _ => 6,
     };
     format!(
         "{number}:{}:{}",
@@ -2028,14 +2028,14 @@ mod tests {
         assert_eq!(subtitles(Path::new("master.m3u8"), &list).len(), 1);
     }
     #[test]
-    fn only_avi_and_transport_streams_are_read_again() {
+    fn avi_and_transport_streams_have_a_number_of_their_own() {
         let m = fs::metadata(".").unwrap();
         for (name, number) in [
             ("a.avi", "5:"),
             ("a.M2TS", "5:"),
             ("a.ts", "5:"),
-            ("a.mp4", "4:"),
-            ("a.mkv", "4:"),
+            ("a.mp4", "6:"),
+            ("a.mkv", "6:"),
         ] {
             assert!(stamp(Path::new(name), &m).starts_with(number), "{name}");
         }

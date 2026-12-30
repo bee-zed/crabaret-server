@@ -45,6 +45,7 @@ mod skipped;
 mod socket;
 mod store;
 mod subtitles;
+mod tags;
 #[cfg(test)]
 mod testapi;
 #[cfg(test)]

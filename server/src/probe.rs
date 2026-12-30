@@ -3,7 +3,9 @@
 //! For AVI and transport streams (TS, M2TS, MTS) the length (`length.rs`) and the tracks (`avi.rs`,
 //! `ts.rs`) are read elsewhere. Those tracks are only listed, see `Probe::listed_only`: the film is
 //! sent as it is to any player that knows its kind of file, and is never converted.
+use crate::tags::{self, Tags, Words};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -43,6 +45,9 @@ pub struct Probe {
     /// is, whatever they are, and is never converted. So for AVI and TS films.
     #[serde(default)]
     pub listed_only: bool,
+    /// Dates and names from inside an MP4, MOV or MKV file; not from any other
+    #[serde(default, skip_serializing_if = "Tags::is_empty")]
+    pub tags: Tags,
 }
 /// `at` is in ticks (100 ns)
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -64,9 +69,10 @@ pub fn probe(path: &Path) -> Probe {
         f.read_exact(&mut head).ok()?;
         f.seek(SeekFrom::Start(0)).ok()?;
         if &head[4..8] == b"ftyp" {
-            mp4(&mut f)
+            mp4(&mut f, matches!(ext.as_str(), "mp4" | "m4v" | "mov"))
         } else if head[..4] == [0x1A, 0x45, 0xDF, 0xA3] {
-            mkv(&mut f)
+            // Not of WebM, which is the same kind of file
+            mkv(&mut f, ext == "mkv")
         } else if &head[..4] == b"RIFF" && &head[8..] == b"AVI " {
             Some(listed(
                 crate::length::avi(&mut f),
@@ -217,9 +223,109 @@ pub fn mp4_number(trak: &[u8]) -> u64 {
         })
         .map_or(0, be)
 }
-fn mp4(f: &mut File) -> Option<Probe> {
+/// Dates and names, all from the `moov` part that was read for the tracks
+fn mp4_tags(moov: &[u8]) -> Tags {
+    let created = find(moov, &[b"mvhd"]).and_then(|h| {
+        let at = if h.first() == Some(&1) { 4..12 } else { 4..8 };
+        let t = be(h.get(at)?);
+        if t == 0 {
+            return None;
+        }
+        // Counted from 1904; a smaller number was counted from 1970 by mistake, as ffmpeg takes it
+        let t = if t >= 2_082_844_800 {
+            t - 2_082_844_800
+        } else {
+            t
+        };
+        i64::try_from(t).ok()
+    });
+    let mut words = Words::new();
+    for (kind, body) in boxes(moov) {
+        match kind {
+            b"meta" => mp4_meta(body, &mut words),
+            b"udta" => {
+                for (kind, body) in boxes(body) {
+                    if kind == b"meta" {
+                        mp4_meta(body, &mut words)
+                    } else if let Some(key) = mp4_key(kind) {
+                        // QuickTime's way: the length of the text, its language, the text
+                        let text = body.get(..2).and_then(|n| body.get(4..4 + be(n) as usize));
+                        if let Some(text) = text {
+                            words.insert(key.into(), tags::text(text));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Tags::read(&words, created)
+}
+fn mp4_key(kind: &[u8]) -> Option<&'static str> {
+    match kind {
+        b"\xa9day" => Some("date"),
+        b"\xa9ART" => Some("artist"),
+        b"aART" => Some("album_artist"),
+        b"\xa9alb" => Some("album"),
+        _ => None,
+    }
+}
+/// The list that iTunes and most programs write, with names of their own under "----"
+fn mp4_meta(meta: &[u8], words: &mut Words) {
+    // In MP4 four bytes of version come first; QuickTime has none
+    let skip = if meta.get(4..8) == Some(b"hdlr") {
+        0
+    } else {
+        4
+    };
+    let Some(list) = meta.get(skip..).and_then(|m| find(m, &[b"ilst"])) else {
+        return;
+    };
+    for (kind, body) in boxes(list) {
+        let parts = boxes(body);
+        let part = |name: &[u8]| parts.iter().find(|x| x.0 == name).map(|x| x.1);
+        let key = match mp4_key(kind) {
+            Some(key) => key.to_string(),
+            None if kind == b"----" => match part(b"name").and_then(|n| n.get(4..)) {
+                Some(name) => tags::text(name).to_lowercase(),
+                None => continue,
+            },
+            None => continue,
+        };
+        // Its type and language, then the value
+        let Some(data) = part(b"data") else {
+            continue;
+        };
+        let (Some(of), Some(value)) = (data.get(..4), data.get(8..)) else {
+            continue;
+        };
+        let value = match be(of) {
+            0 | 1 => tags::text(value),
+            2 => {
+                let wide: Vec<u16> = value
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .take(4000)
+                    .map(|c| u16::from_be_bytes(*c))
+                    .collect();
+                tags::text(String::from_utf16_lossy(&wide).as_bytes())
+            }
+            _ => continue,
+        };
+        words.insert(key, value);
+    }
+}
+fn mp4(f: &mut File, tagged: bool) -> Option<Probe> {
     let moov = moov(f)?;
-    let mut p = Probe::default();
+    let mut p = Probe {
+        tags: if tagged {
+            mp4_tags(&moov)
+        } else {
+            Tags::default()
+        },
+        ..Default::default()
+    };
     if let Some((scale, dur, _)) = find(&moov, &[b"mvhd"]).and_then(timing) {
         p.seconds = dur as f64 / scale.max(1) as f64;
     }
@@ -482,7 +588,41 @@ fn float(b: &[u8]) -> f64 {
         _ => 0.0,
     }
 }
-fn mkv(f: &mut File) -> Option<Probe> {
+const TAGS: u32 = 0x1254_C367;
+/// The names that count for the whole film, as ffmpeg takes them (matroska_convert_tags): not
+/// those of one track, chapter or attachment, not those under a named kind of target, which it
+/// puts that name in front of, and of those in a language only the ones marked as the default.
+fn mkv_words(b: &[u8], words: &mut Words) {
+    for (_, tag) in ebml(b).into_iter().filter(|x| x.0 == 0x7373) {
+        let parts = ebml(tag);
+        let narrow = parts.iter().filter(|x| x.0 == 0x63C0).any(|x| {
+            ebml(x.1).iter().any(|t| {
+                t.0 == 0x63CA || matches!(t.0, 0x63C5 | 0x63C9 | 0x63C4 | 0x63C6) && be(t.1) != 0
+            })
+        });
+        if narrow {
+            continue;
+        }
+        for (_, simple) in parts.iter().filter(|x| x.0 == 0x67C8) {
+            let e = ebml(simple);
+            let get = |id| e.iter().find(|x| x.0 == id).map(|x| x.1);
+            let Some(name) = get(0x45A3) else {
+                continue;
+            };
+            let plain = get(0x447A).is_none_or(|l| l.starts_with(b"und"));
+            if !plain && get(0x4484).is_none_or(|d| be(d) == 0) {
+                continue;
+            }
+            let name = tags::text(name).to_lowercase();
+            match get(0x4487) {
+                Some(value) => words.insert(name, tags::text(value)),
+                None => words.remove(&name),
+            };
+        }
+    }
+}
+/// `tagged`: also dates and names are wanted
+fn mkv(f: &mut File, tagged: bool) -> Option<Probe> {
     let len = f.metadata().ok()?.len();
     let (_, n) = ebml_head(f)?;
     f.seek(SeekFrom::Current(n? as i64)).ok()?;
@@ -495,15 +635,27 @@ fn mkv(f: &mut File) -> Option<Probe> {
     let start = f.stream_position().ok()?;
     let (mut far, mut named) = (None, false);
     let mut left = 3 * HEADERS;
+    // Lists of tags by where they begin, and where the list at the front says others are
+    let (mut lists, mut listed) = (BTreeMap::new(), vec![]);
+    let (mut made, mut tags_left) = (None, HEADERS);
     for _ in 0..100_000 {
         if info && tracks || f.stream_position().ok()? >= len {
             break;
         }
+        let at = f.stream_position().ok()?;
         let Some((id, size)) = ebml_head(f) else {
             break;
         };
         let Some(size) = size else { break };
-        if matches!(id, 0x1549_A966 | 0x1654_AE6B | CHAPTERS | 0x114D_9B74)
+        if id == TAGS && tagged && size <= tags_left && size <= len {
+            tags_left -= size;
+            let mut b = vec![0; size as usize];
+            // A film whose tags are cut off is still a film
+            if f.read_exact(&mut b).is_err() {
+                break;
+            }
+            lists.insert(at, b);
+        } else if matches!(id, 0x1549_A966 | 0x1654_AE6B | CHAPTERS | 0x114D_9B74)
             && size <= HEADERS
             && size <= len
             && size <= left
@@ -520,11 +672,23 @@ fn mkv(f: &mut File) -> Option<Probe> {
                 p.seconds = e.iter().find(|x| x.0 == 0x4489).map_or(0.0, |x| float(x.1))
                     * scale as f64
                     / 1e9;
+                // Nanoseconds from the start of 2001
+                made = e
+                    .iter()
+                    .find(|x| x.0 == 0x4461 && x.1.len() == 8 && tagged)
+                    .map(|x| (be(x.1) as i64).div_euclid(1_000_000_000) + 978_307_200);
                 info = true;
             } else if id == CHAPTERS {
                 p.chapters = mkv_chapters(&b);
                 named = true;
             } else if id == 0x114D_9B74 {
+                let seeks = ebml(&b)
+                    .into_iter()
+                    .filter(|x| x.0 == 0x4DBB)
+                    .map(|x| ebml(x.1))
+                    .filter(|s| s.iter().any(|x| x.0 == 0x53AB && be(x.1) == TAGS as u64))
+                    .filter_map(|s| s.iter().find(|x| x.0 == 0x53AC).map(|x| be(x.1)));
+                listed.extend(seeks.take(16));
                 far = ebml(&b)
                     .into_iter()
                     .filter(|x| x.0 == 0x4DBB)
@@ -562,6 +726,31 @@ fn mkv(f: &mut File) -> Option<Probe> {
             Some(mkv_chapters(&b))
         })()
         .unwrap_or_default();
+    }
+    if tagged && tracks {
+        // Those that lie behind the film itself
+        for at in listed.into_iter().filter_map(|n| start.checked_add(n)) {
+            if lists.contains_key(&at) || lists.len() >= 16 {
+                continue;
+            }
+            let list = (|| {
+                f.seek(SeekFrom::Start(at)).ok()?;
+                let (id, size) = ebml_head(f)?;
+                let size = size.filter(|s| id == TAGS && *s <= tags_left && *s <= len)?;
+                let mut b = vec![0; size as usize];
+                f.read_exact(&mut b).ok()?;
+                Some(b)
+            })();
+            if let Some(b) = list {
+                tags_left -= b.len() as u64;
+                lists.insert(at, b);
+            }
+        }
+        let mut words = Words::new();
+        for b in lists.values() {
+            mkv_words(b, &mut words);
+        }
+        p.tags = Tags::read(&words, made);
     }
     tracks.then_some(p)
 }
@@ -837,6 +1026,250 @@ mod tests {
             );
         }
         std::fs::remove_file(f).unwrap();
+    }
+    fn atom(kind: &[u8], body: &[u8]) -> Vec<u8> {
+        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
+    }
+    /// A value of the list that iTunes writes
+    fn item(kind: &[u8], value: &[u8]) -> Vec<u8> {
+        atom(
+            kind,
+            &atom(b"data", &[&[0, 0, 0, 1, 0, 0, 0, 0], value].concat()),
+        )
+    }
+    fn mvhd(version: u8, created: u64) -> Vec<u8> {
+        let mut b = vec![version, 0, 0, 0];
+        match version {
+            0 => b.extend((created as u32).to_be_bytes()),
+            _ => b.extend(created.to_be_bytes()),
+        }
+        b.resize(120, 0);
+        atom(b"mvhd", &b)
+    }
+    fn read(name: &str, b: &[u8]) -> Probe {
+        let f = std::env::temp_dir().join(format!("tags-{}-{name}", crate::util::random_hex(8)));
+        std::fs::write(&f, b).unwrap();
+        let p = probe(&f);
+        std::fs::remove_file(f).unwrap();
+        p
+    }
+    fn movie(parts: &[Vec<u8>]) -> Vec<u8> {
+        [atom(b"ftyp", b"isom"), atom(b"moov", &parts.concat())].concat()
+    }
+    /// 2019-07-14 10:30:00, as MP4 counts
+    const MADE: u64 = 1_563_100_200 + 2_082_844_800;
+    fn day(t: Option<i64>) -> String {
+        t.map(|t| crate::util::iso(t)[..10].to_string())
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn dates_and_names_of_mp4() {
+        let list = [
+            item(b"\xa9nam", b"Not used"),
+            item(b"\xa9ART", b"A; B"),
+            item(b"aART", b"C"),
+            item(b"\xa9alb", b"An album"),
+            item(b"\xa9day", b"2015-03-02T08:00:00Z"),
+        ]
+        .concat();
+        let meta = [vec![0; 4], atom(b"hdlr", &[0; 25]), atom(b"ilst", &list)].concat();
+        let udta = atom(b"udta", &atom(b"meta", &meta));
+        for version in [0, 1] {
+            let p = read("a.mp4", &movie(&[mvhd(version, MADE), udta.clone()]));
+            assert_eq!(day(p.tags.created), "2019-07-14");
+            assert_eq!(day(p.tags.date), "2015-03-02");
+            assert_eq!(p.tags.artists, ["A", "B"]);
+            assert_eq!(p.tags.album_artist.as_deref(), Some("C"));
+            assert_eq!(p.tags.album.as_deref(), Some("An album"));
+        }
+        // As QuickTime writes them
+        let text = |kind: &[u8], v: &str| {
+            let head = [(v.len() as u16).to_be_bytes(), [0x55, 0xC4]].concat();
+            atom(kind, &[head, v.into()].concat())
+        };
+        let udta = atom(
+            b"udta",
+            &[text(b"\xa9ART", "Q"), text(b"\xa9day", "2001")].concat(),
+        );
+        let p = read("a.mov", &movie(&[mvhd(0, 0), udta]));
+        assert_eq!((p.tags.created, p.tags.year), (None, Some(2001)));
+        assert_eq!(p.tags.artists, ["Q"]);
+        // A name of its own, which beats the artist
+        let own = atom(
+            b"----",
+            &[
+                atom(b"mean", b"\0\0\0\0com.apple.iTunes"),
+                atom(b"name", b"\0\0\0\0ARTISTS"),
+                atom(b"data", b"\0\0\0\x01\0\0\0\0X/Y"),
+            ]
+            .concat(),
+        );
+        let meta = [atom(b"hdlr", &[0; 25]), atom(b"ilst", &own)].concat();
+        let p = read("b.m4v", &movie(&[atom(b"udta", &atom(b"meta", &meta))]));
+        assert_eq!(p.tags.artists, ["X", "Y"]);
+    }
+
+    #[test]
+    fn broken_and_huge_mp4_tags() {
+        let big = vec![b'x'; 5 << 20];
+        let list = [item(b"\xa9alb", &big), item(b"\xa9ART", b"After it")].concat();
+        let meta = [vec![0; 4], atom(b"ilst", &list)].concat();
+        let udta = atom(b"udta", &atom(b"meta", &meta));
+        let whole = movie(&[mvhd(1, u64::MAX), udta]);
+        let p = read("a.mp4", &whole);
+        assert_eq!(p.tags.album.map(|a| a.len()), Some(1000));
+        assert_eq!(
+            (p.tags.artists, p.tags.created),
+            (vec!["After it".into()], None)
+        );
+        // Cut off anywhere, and with sizes that cannot be
+        let small = movie(&[
+            mvhd(0, MADE),
+            atom(
+                b"udta",
+                &atom(
+                    b"meta",
+                    &[vec![0; 4], atom(b"ilst", &item(b"\xa9ART", b"A"))].concat(),
+                ),
+            ),
+        ]);
+        for n in 0..small.len() {
+            read("cut.mp4", &small[..n]);
+        }
+        for at in 12..small.len().saturating_sub(4) {
+            for size in [[0xFF; 4], [0, 0, 0, 1], [0, 0, 0, 0]] {
+                let mut b = small.clone();
+                b[at..at + 4].copy_from_slice(&size);
+                read("odd.mp4", &b);
+            }
+        }
+    }
+
+    fn el(id: u32, b: &[u8]) -> Vec<u8> {
+        let id: Vec<u8> = id
+            .to_be_bytes()
+            .into_iter()
+            .skip_while(|x| *x == 0)
+            .collect();
+        let size = (0x0100_0000_0000_0000 | b.len() as u64).to_be_bytes();
+        [&id[..], &size, b].concat()
+    }
+    fn simple(name: &str, value: &str, more: &[u8]) -> Vec<u8> {
+        let b = [
+            el(0x45A3, name.as_bytes()),
+            el(0x4487, value.as_bytes()),
+            more.to_vec(),
+        ];
+        el(0x67C8, &b.concat())
+    }
+    fn tag(targets: &[u8], simples: &[Vec<u8>]) -> Vec<u8> {
+        el(0x7373, &[el(0x63C0, targets), simples.concat()].concat())
+    }
+    /// A film with these tags, before the film itself or behind it
+    fn matroska(tags: &[Vec<u8>], behind: bool) -> Vec<u8> {
+        let made: i64 = (1_563_100_200 - 978_307_200) * 1_000_000_000;
+        let info = el(
+            0x1549_A966,
+            &[
+                el(0x4489, &90_000f64.to_be_bytes()),
+                el(0x4461, &made.to_be_bytes()),
+            ]
+            .concat(),
+        );
+        let track = [el(0xD7, &[1]), el(0x83, &[1]), el(0x86, b"V_VP9")].concat();
+        let tracks = el(0x1654_AE6B, &el(0xAE, &track));
+        let film = el(0x1F43_B675, &[0; 3000]);
+        let tags = el(TAGS, &tags.concat());
+        let seek = |at: u64| {
+            el(
+                0x114D_9B74,
+                &el(
+                    0x4DBB,
+                    &[
+                        el(0x53AB, &TAGS.to_be_bytes()),
+                        el(0x53AC, &at.to_be_bytes()),
+                    ]
+                    .concat(),
+                ),
+            )
+        };
+        let body = if behind {
+            let at = seek(0).len() + info.len() + tracks.len() + film.len();
+            [seek(at as u64), info, tracks, film, tags].concat()
+        } else {
+            [info, tags, tracks, film].concat()
+        };
+        [el(0x1A45_DFA3, &[]), el(0x1853_8067, &body)].concat()
+    }
+
+    #[test]
+    fn dates_and_names_of_matroska() {
+        let tags = [
+            tag(
+                &el(0x68CA, &[50]),
+                &[
+                    simple("ARTIST", "First", &[]),
+                    simple("ALBUM", "An album", &[]),
+                    simple("DATE_RELEASED", "2012-05-06", &[]),
+                    simple("TITLE", "Not used", &[]),
+                ],
+            ),
+            // The last one counts
+            tag(
+                &[],
+                &[
+                    simple("artist", "A/B", &[]),
+                    simple("ALBUM_ARTIST", "C", &[]),
+                ],
+            ),
+            // None of these count: one track, a named kind of target, another language
+            tag(&el(0x63C5, &[9]), &[simple("ARTIST", "Of a track", &[])]),
+            tag(
+                &el(0x63CA, b"ALBUM"),
+                &[simple("ARTIST", "Of the album", &[])],
+            ),
+            tag(&[], &[simple("ARTIST", "In German", &el(0x447A, b"ger"))]),
+        ];
+        for behind in [false, true] {
+            let p = read("a.mkv", &matroska(&tags, behind));
+            assert_eq!(p.tags.artists, ["A", "B"], "{behind}");
+            assert_eq!(p.tags.album.as_deref(), Some("An album"));
+            assert_eq!(p.tags.album_artist.as_deref(), Some("C"));
+            assert_eq!(day(p.tags.date), "2012-05-06");
+            assert_eq!(day(p.tags.created), "2019-07-14");
+            assert_eq!((p.seconds, p.tracks.len()), (90.0, 1));
+            // Nothing from a WebM file
+            assert!(read("a.webm", &matroska(&tags, behind)).tags.is_empty());
+        }
+    }
+
+    #[test]
+    fn broken_and_huge_matroska_tags() {
+        let big = "x".repeat(5 << 20);
+        let tags = [tag(
+            &[],
+            &[simple("ALBUM", &big, &[]), simple("ARTIST", "A", &[])],
+        )];
+        let p = read("a.mkv", &matroska(&tags, true));
+        assert_eq!(p.tags.album.map(|a| a.len()), Some(1000));
+        assert_eq!(p.tags.artists, ["A"]);
+        // Past what is read at all: the film is still there
+        let huge = "x".repeat(17 << 20);
+        let tags = [tag(&[], &[simple("ALBUM", &huge, &[])])];
+        for behind in [false, true] {
+            let p = read("a.mkv", &matroska(&tags, behind));
+            assert_eq!((p.tags.album, p.tracks.len()), (None, 1), "{behind}");
+        }
+        let small = matroska(&[tag(&[], &[simple("ARTIST", "A", &[])])], false);
+        for n in 0..small.len().min(400) {
+            read("cut.mkv", &small[..n]);
+        }
+        for at in 4..small.len().min(300) {
+            let mut b = small.clone();
+            b[at] = 0xFF;
+            read("odd.mkv", &b);
+        }
     }
     #[test]
     fn broken_files_do_not_panic() {
