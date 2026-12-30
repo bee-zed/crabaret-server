@@ -668,7 +668,13 @@ fn mkv(f: &mut File, tagged: bool) -> Option<Probe> {
         {
             left -= size;
             let mut b = vec![0; size as usize];
-            f.read_exact(&mut b).ok()?;
+            // Once the length and the tracks are read, a film with broken rest is still a film
+            if f.read_exact(&mut b).is_err() {
+                if info && tracks {
+                    break;
+                }
+                return None;
+            }
             if id == 0x1549_A966 {
                 let e = ebml(&b);
                 let scale = e
@@ -714,8 +720,15 @@ fn mkv(f: &mut File, tagged: bool) -> Option<Probe> {
                     .collect();
                 tracks = true;
             }
-        } else {
-            f.seek(SeekFrom::Current(i64::try_from(size).ok()?)).ok()?;
+        } else if i64::try_from(size)
+            .ok()
+            .and_then(|n| f.seek(SeekFrom::Current(n)).ok())
+            .is_none()
+        {
+            if info && tracks {
+                break;
+            }
+            return None;
         }
     }
     if let Some(at) = far
@@ -1277,6 +1290,31 @@ mod tests {
             assert_eq!(t.album.as_deref(), Some("An album"), "{name}");
             assert_eq!((t.year, day(t.date).as_str()), (Some(2015), "2015-01-01"));
             assert_eq!(day(t.created), "2019-07-14", "{name}");
+        }
+    }
+
+    #[test]
+    fn what_is_broken_behind_the_tracks_costs_no_film() {
+        // Chapters and a list of places that are cut off, and an element of an absurd size
+        let whole = matroska(&[], false);
+        let film = whole
+            .windows(4)
+            .position(|w| w == CLUSTER.to_be_bytes())
+            .unwrap();
+        let cut = |id: u32, size: u64| {
+            let mut b = whole[..film].to_vec();
+            b.extend(id.to_be_bytes());
+            b.extend((0x0100_0000_0000_0000 | size).to_be_bytes());
+            b.extend([0; 10]);
+            b
+        };
+        for b in [
+            cut(CHAPTERS, 5000),
+            cut(0x114D_9B74, 5000),
+            cut(0x1234_5678, (1 << 56) - 2),
+        ] {
+            let p = read("a.mkv", &b);
+            assert_eq!((p.seconds, p.tracks.len()), (90.0, 1));
         }
     }
 
