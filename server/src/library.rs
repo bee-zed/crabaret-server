@@ -929,6 +929,20 @@ fn nfo(i: &mut Item, files: &[PathBuf], names: &[&str]) {
     }
 }
 
+/// The year and day that a home video or music video takes from its file where no .nfo file has
+/// said them, in Jellyfin's order (FFProbeVideoInfo.cs): a tag, else the day the file was made,
+/// unless that contradicts the year. Films, series and episodes are not given these.
+fn file_dates(i: &mut Item) {
+    let year_of = |t: i64| iso(t)[..4].parse::<i64>().ok();
+    let tags = &i.probe.tags;
+    i.year = i.year.or(tags.year).or_else(|| tags.date.and_then(year_of));
+    i.premiere = i.premiere.or(tags.date).or_else(|| {
+        tags.created
+            .filter(|&made| i.year.is_none_or(|y| year_of(made) == Some(y)))
+    });
+    i.year = i.year.or_else(|| i.premiere.and_then(year_of));
+}
+
 /// One series: the folders that hold it, at most one from each folder of the library
 struct Show {
     /// The name its folders have, in small letters, and the year where one of them says it
@@ -1489,6 +1503,7 @@ impl<'a> Scan<'a> {
         i.subs = subtitles(&dir.join(format!("{name}.m2ts")), &d.files);
         art(&mut i, &d.files, Some(&name), true);
         nfo(&mut i, &d.files, &[&name]);
+        file_dates(&mut i);
         self.items.push(i);
     }
     fn home_video(&mut self, v: &Path, files: &[PathBuf], alone: bool, parent: &str, view: &str) {
@@ -1503,6 +1518,7 @@ impl<'a> Scan<'a> {
         art(&mut i, files, Some(&s), alone);
         i.primary = pick(files, &picture_names(&s, alone, &VIDEO_PICTURES));
         nfo(&mut i, files, &[&s]);
+        file_dates(&mut i);
         self.items.push(i);
     }
     /// Reads nothing yet
@@ -2945,6 +2961,63 @@ mod tests {
         assert_eq!(of_kind(&l, Kind::Movie), ["One"]);
         assert_eq!((l.views().count(), l.children(&libs[1].id).count()), (2, 0));
         assert!(l.problems.len() == 1 && l.problems[0].contains("Odd: ") && l.told().len() == 1);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn home_videos_take_their_date_from_the_file() {
+        use crate::testfilms::mp4_saying;
+        const MADE: Option<u64> = Some(1_563_100_200);
+        let (d, store) = made(&[]);
+        let tagged = mp4_saying(MADE, &[(b"\xa9day", "2015-03-02")]);
+        let plain = mp4_saying(MADE, &[]);
+        for (name, film, nfo) in [
+            ("h/made.mp4", &plain, ""),
+            ("h/tagged.mp4", &tagged, ""),
+            (
+                "h/written.mp4",
+                &tagged,
+                "<premiered>2001-02-03</premiered>",
+            ),
+            ("h/year of the tag.mp4", &tagged, "<year>2012</year>"),
+            ("h/another year.mp4", &plain, "<year>2012</year>"),
+            ("h/the same year.mp4", &plain, "<year>2019</year>"),
+            ("films/Film (2001)/Film (2001).mp4", &tagged, ""),
+            ("films/No Year.mp4", &tagged, ""),
+            ("tv/Show/Season 1/Show S01E01.mp4", &tagged, ""),
+        ] {
+            let p = d.join(name);
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            fs::write(&p, film).unwrap();
+            if !nfo.is_empty() {
+                fs::write(p.with_extension("nfo"), format!("<movie>{nfo}</movie>")).unwrap();
+            }
+        }
+        let libs = [
+            library_of("Home", "homevideos", &[d.join("h")]),
+            library_of("Films", "movies", &[d.join("films")]),
+            library_of("Series", "tvshows", &[d.join("tv")]),
+        ];
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        let dated = |name: &str| {
+            let i = named(&l, name);
+            let day = i.premiere.map(|p| iso(p)[..10].to_string());
+            (i.year, day.unwrap_or_default())
+        };
+        let is = |year, day: &str| (year, day.to_string());
+        assert_eq!(dated("made"), is(Some(2019), "2019-07-14"));
+        assert_eq!(dated("tagged"), is(Some(2015), "2015-03-02"));
+        assert_eq!(dated("written"), is(Some(2001), "2001-02-03"));
+        assert_eq!(dated("year of the tag"), is(Some(2012), "2015-03-02"));
+        assert_eq!(dated("another year"), is(Some(2012), ""));
+        assert_eq!(dated("the same year"), is(Some(2019), "2019-07-14"));
+        // Films, series and episodes are as before: the year of the name, and no day
+        assert_eq!(dated("Film"), is(Some(2001), ""));
+        assert_eq!(dated("No Year"), is(None, ""));
+        assert_eq!(dated("Show"), is(None, ""));
+        assert_eq!(dated("Season 1"), is(None, ""));
+        assert_eq!(dated("Episode 1"), is(None, ""));
         drop(store);
         fs::remove_dir_all(d).unwrap();
     }

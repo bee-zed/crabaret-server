@@ -3,6 +3,27 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// An MP4 file that says nothing but this, without FFmpeg: when it was made, in seconds since 1970,
+/// and tags such as `b"\xa9day"`
+pub fn mp4_saying(made: Option<u64>, tags: &[(&[u8], &str)]) -> Vec<u8> {
+    let atom = |kind: &[u8], body: &[u8]| {
+        [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat()
+    };
+    let mut mvhd = vec![0; 4];
+    mvhd.extend((made.map_or(0, |t| t + 2_082_844_800) as u32).to_be_bytes());
+    mvhd.resize(100, 0);
+    let list: Vec<u8> = tags
+        .iter()
+        .flat_map(|(kind, value)| {
+            let data = [&[0, 0, 0, 1, 0, 0, 0, 0], value.as_bytes()].concat();
+            atom(kind, &atom(b"data", &data))
+        })
+        .collect();
+    let meta = [vec![0; 4], atom(b"ilst", &list)].concat();
+    let moov = [atom(b"mvhd", &mvhd), atom(b"udta", &atom(b"meta", &meta))].concat();
+    [atom(b"ftyp", b"isom"), atom(b"moov", &moov)].concat()
+}
+
 pub struct Films {
     dir: PathBuf,
 }
