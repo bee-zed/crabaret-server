@@ -3231,6 +3231,36 @@ mod tests {
     }
 
     #[test]
+    fn files_that_are_known_are_read_again_once_for_their_tags() {
+        let (d, store) = made(&[]);
+        let film = d.join("h/a.mp4");
+        fs::create_dir_all(d.join("h")).unwrap();
+        fs::write(
+            &film,
+            crate::testfilms::mp4_saying(None, &[(b"\xa9day", "2015")]),
+        )
+        .unwrap();
+        let libs = [library_of("Home", "homevideos", &[d.join("h")])];
+        // As the version before kept it
+        let key = film.display().to_string();
+        let now = stamp(&film, &fs::metadata(&film).unwrap());
+        let before = format!("4:{}", now.split_once(':').unwrap().1);
+        store.save_probes(&[(key.clone(), before, Probe::default())], &[]);
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(named(&l, "a").year, Some(2015));
+        // What is kept now is taken as it is: a file read again would not be 7 seconds long
+        let kept = Probe {
+            seconds: 7.0,
+            ..Default::default()
+        };
+        store.save_probes(&[(key, now, kept)], &[]);
+        let l = scan(&libs, &store, false, &|| false).unwrap();
+        assert_eq!(named(&l, "a").probe.seconds, 7.0);
+        drop(store);
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
     fn folders_of_extras_are_skipped() {
         let (d, store) = made(&[
             "films/One (2001)/One (2001).mp4",
