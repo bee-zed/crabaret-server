@@ -3,7 +3,7 @@
 // interface behaves with them. The table below is that of kinds-expected.md beside the trees.
 // usage: check-kinds.mjs <server program> <folder that holds HomeVideos/, MusicVideos/ and Mixed/>
 // The trees are only read. Everything stays on 127.0.0.1.
-import { spawn } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+import { spawn } from 'node:child_process'; import fs from 'node:fs'; import http from 'node:http'; import os from 'node:os'; import path from 'node:path';
 process.env.UPDATE_FILE ??= 'http://127.0.0.1:9/'; // tests ask GitHub nothing
 const [, , PROGRAM, TREES] = process.argv, rest = ms => new Promise(z => setTimeout(z, ms)), port = 8095, U = `http://127.0.0.1:${port}`, TOKEN = 'test-token-0123456789';
 let bad = 0, good = 0; const is = (n, a, b) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (ok) good++; else bad++; console.log(ok ? 'ok  ' : 'FAIL', n, ok ? '' : `got ${JSON.stringify(a)?.slice(0, 600)} wanted ${JSON.stringify(b)?.slice(0, 600)}`); };
@@ -57,14 +57,19 @@ for (const [name, , table] of LIBRARIES) {
     is(`${name}: the table speaks of every file`, files.filter(f => !table.some(r => r[0] === f)), []);
 }
 const W = fs.mkdtempSync(os.homedir() + '/.local/share/jellyfin-dev/check-'), D = W + '/data'; fs.mkdirSync(D);
-fs.writeFileSync(D + '/config.json', JSON.stringify({ port, address: '127.0.0.1', discovery: false, checkUpdates: false, libraries: LIBRARIES.map(([name, kind]) => ({ name, kind, paths: [roots[name]] })) }));
-let server, token = '';
+let server, tmdb, token = '';
+const stop = async () => { const s = server; server = null; if (s) { const end = new Promise(z => s.on('exit', z)); s.kill(); await end; } };
+// Nothing is asked online: TMDB is nowhere, or a stand-in on this computer
+const start = async (config, database = 'http://127.0.0.1:9') => {
+    fs.writeFileSync(D + '/config.json', JSON.stringify({ port, address: '127.0.0.1', discovery: false, checkUpdates: false, ...config }));
+    server = spawn(PROGRAM, ['--data', D], { env: { ...process.env, MODULE_TOKEN: TOKEN, TMDB_API: database }, stdio: 'ignore' });
+    for (let i = 0; ; i++) { try { if ((await fetch(U + '/health')).ok) break; } catch { /* not yet */ } if (i > 100) throw new Error('the server does not start'); await rest(100); }
+};
 const send = async (m, q, d, auth) => { const r = await fetch(U + q, { method: m, headers: { 'Content-Type': 'application/json', Authorization: auth ?? `MediaBrowser Client="t", Device="t", DeviceId="t", Version="1"${token ? `, Token="${token}"` : ''}` }, body: d && JSON.stringify(d) }), x = await r.text(); let j; try { j = JSON.parse(x); } catch { j = x; } return { s: r.status, j }; };
 const get = async q => (await send('GET', q)).j;
 try {
     await new Promise(z => { const a = spawn(PROGRAM, ['--data', D, '--add-user', 'boss'], { stdio: ['pipe', 'ignore', 'ignore'] }); a.stdin.end('pw1234\n'); a.on('exit', z); });
-    server = spawn(PROGRAM, ['--data', D], { env: { ...process.env, MODULE_TOKEN: TOKEN, TMDB_API: 'http://127.0.0.1:9' }, stdio: 'ignore' });
-    for (let i = 0; ; i++) { try { if ((await fetch(U + '/health')).ok) break; } catch { /* not yet */ } if (i > 100) throw new Error('the server does not start'); await rest(100); }
+    await start({ libraries: LIBRARIES.map(([name, kind]) => ({ name, kind, paths: [roots[name]] })) });
     token = (await send('POST', '/Users/AuthenticateByName', { Username: 'boss', Pw: 'pw1234' })).j.AccessToken;
     let views; for (let i = 0; i < 100; i++) { const s = (await send('GET', '/_module/status', null, 'Bearer ' + TOKEN)).j; if (s.scan.finishedAt && !s.scan.running) break; await rest(100); }
     views = (await get('/UserViews')).Items; const view = Object.fromEntries(views.map(v => [v.Name, v.Id]));
@@ -112,9 +117,9 @@ try {
     is('... and unmarking it takes that back', (await one(y)).UserData.UnplayedItemCount, 4);
 
     // Watching, short and long
-    const stop = (i, seconds) => send('POST', '/Sessions/Playing/Stopped', { ItemId: i, PositionTicks: seconds * 1e7 });
+    const stopAt = (i, seconds) => send('POST', '/Sessions/Playing/Stopped', { ItemId: i, PositionTicks: seconds * 1e7 });
     const short = id('HomeVideos', 'clip 001'), long = id('HomeVideos', 'Long walk'), song = id('MusicVideos', 'Loose Song');
-    for (const [i, s] of [[short, 6], [long, 100], [song, 6]]) await stop(i, s);
+    for (const [i, s] of [[short, 6], [long, 100], [song, 6]]) await stopAt(i, s);
     let u = (await one(short)).UserData;
     is('a short video stopped half way counts as watched and keeps no position', [u.Played, u.PlaybackPositionTicks], [true, 0]);
     u = (await one(long)).UserData;
@@ -153,8 +158,33 @@ try {
     const numbers = l => Object.fromEntries(l.map(x => [x.name, x.items]));
     is('number of items in the settings', numbers((await get('/Crabaret/Settings')).values.libraries), { HomeVideos: 9, MusicVideos: 11, Mixed: 9 });
     is('... and in the overview', numbers(status.libraries), { HomeVideos: 9, MusicVideos: 11, Mixed: 9 });
+
+    // Lookups and Identify in a mixed library: one film and one series of the tree, and a stand-in for The Movie Database
+    await stop();
+    const M = W + '/media'; for (const n of ['Film (2001)', SHOW]) fs.cpSync(path.join(roots.Mixed, n), path.join(M, n), { recursive: true });
+    const known = (id, title, k) => ({ id, title, name: title, release_date: '2001-01-01', first_air_date: '2001-01-01', overview: `About number ${id}.`, poster_path: null, backdrop_path: null, genres: [{ name: k }], credits: { cast: [], crew: [] } });
+    const films = { 1: known(1, 'Film', 'wrong'), 2: known(2, 'Film', 'right') }, shows = { 10: known(10, SHOW, 'wrong'), 20: known(20, SHOW, 'right') };
+    tmdb = http.createServer((q, r) => { const p = new URL(q.url, 'http://x').pathname; let m, v;
+        if (p === '/search/movie') v = { results: Object.values(films) }; else if (p === '/search/tv') v = { results: Object.values(shows) };
+        else if ((m = p.match(/^\/movie\/(\d+)$/))) v = films[m[1]]; else if ((m = p.match(/^\/tv\/(\d+)$/))) v = shows[m[1]];
+        else if ((m = p.match(/^\/tv\/(\d+)\/season\/(\d+)$/))) v = { overview: 'A season', episodes: [1, 2].map(n => ({ episode_number: n, name: `${shows[m[1]].genres[0].name} episode ${n}`, overview: 'words' })) };
+        r.writeHead(v ? 200 : 404, { 'content-type': 'application/json' }); r.end(JSON.stringify(v ?? {})); });
+    await new Promise(z => tmdb.listen(port + 1, '127.0.0.1', z));
+    await start({ tmdbKey: 'k'.repeat(32), libraries: [{ name: 'One of each', kind: 'mixed', paths: [M] }] }, `http://127.0.0.1:${port + 1}`);
+    const settled = async () => { let quiet = 0; for (let i = 0; i < 200 && quiet < 4; i++) { await rest(120); const s = (await send('GET', '/_module/status', null, 'Bearer ' + TOKEN)).j, d = s.details; quiet = !s.scan.running && s.scan.finishedAt && (!d || d.problem || d.done >= d.total) ? quiet + 1 : 0; } };
+    const items = async types => (await get(`/Items?recursive=true&includeItemTypes=${types}&fields=Overview,ProviderIds&sortBy=SortName`)).Items;
+    const look = async () => { const [film] = await items('Movie'), [series] = await items('Series'), episodes = await items('Episode'); return { film, series, told: [film.Overview, series.Overview, [...new Set(episodes.map(e => e.Name.split(' ')[0]))]] }; };
+    await settled(); let x = await look();
+    is('a mixed library: film and series are looked up', x.told, ['About number 1.', 'About number 10.', ['wrong']]);
+    for (const [what, item, choice] of [['film', x.film, '2'], ['series', x.series, '20']]) {
+        is(`... Identify offers both kinds of number for the ${what}`, (await get(`/Items/${item.Id}/ExternalIdInfos`)).some(i => i.Key === 'Tmdb'), true);
+        is(`... and takes the chosen ${what}`, (await send('POST', `/Items/RemoteSearch/Apply/${item.Id}`, { ProviderIds: { Tmdb: choice } })).s, 204);
+        await settled();
+    }
+    x = await look();
+    is('... which is then shown, with the series\' episodes', x.told, ['About number 2.', 'About number 20.', ['right']]);
 } finally {
-    if (server) { const end = new Promise(z => server.on('exit', z)); server.kill(); await end; }
+    await stop(); tmdb?.close();
     fs.rmSync(W, { recursive: true, force: true });
 }
 console.log(bad ? `${bad} FAILED, ${good} ok` : `all ${good} passed`); process.exit(bad ? 1 : 0);
