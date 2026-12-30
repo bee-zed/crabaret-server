@@ -3375,7 +3375,8 @@ mod tests {
     #[test]
     fn files_that_are_known_are_read_again_once_for_their_tags() {
         let (d, store) = made(&[]);
-        let film = d.join("h/a.mp4");
+        // Joined piece by piece: the name must be written as a scan writes it, on Windows too
+        let film = d.join("h").join("a.mp4");
         fs::create_dir_all(d.join("h")).unwrap();
         fs::write(
             &film,
