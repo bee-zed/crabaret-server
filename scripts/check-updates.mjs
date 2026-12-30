@@ -19,7 +19,7 @@ let ctx, p;
 try {
     // the server
     await start();
-    const v = await send('GET', '/Crabaret/Version'); is('version, without a sign-in', v.s === 200 && Object.keys(v.j).sort().join() === 'Api,OldestApi,Platform,Version' && v.j.Version === HERE && v.j.Api >= 2 && v.j.OldestApi === 1 && v.j.Platform === 'linux', v);
+    const v = await send('GET', '/Crabaret/Version'); is('version, without a sign-in', v.s === 200 && Object.keys(v.j).sort().join() === 'Api,OldestApi,Platform,Version' && v.j.Version === HERE && v.j.Api >= 3 && v.j.OldestApi === 1 && v.j.Platform === 'linux', v);
     await hub('POST', 'users', { username: 'boss', password: 'pw1234' });
     const login = async (Username, Pw) => (await send('POST', '/Users/AuthenticateByName', { Username, Pw })).j; const boss = (await login('boss', 'pw1234')).AccessToken;
     await send('POST', '/Users/New', { Name: 'kim', Password: 'pw1234' }, boss); const kim = (await login('kim', 'pw1234')).AccessToken; is('two people', !!boss && !!kim);
