@@ -40,18 +40,22 @@ pub fn number(name: &str, series: &str) -> Option<i64> {
         .or_else(|| as_before(name))
 }
 
+/// Without signs between, and without the series' name: "Show - Season 2" is "season2"
+fn bare(name: &str, series: &str) -> String {
+    let clean = |s: &str| s.to_lowercase().replace([' ', '.', '_', '-', '[', ']'], "");
+    let left = clean(name);
+    match clean(series) {
+        series if series.is_empty() => left,
+        series => left.replace(&series, ""),
+    }
+}
+
 /// As Jellyfin alone reads it
 pub fn as_jellyfin(name: &str, series: &str) -> Option<i64> {
     if let Some(n) = s_and_number(name) {
         return Some(n);
     }
-    // Without signs between, and without the series' name: "Show - Season 2" is "season2"
-    let clean = |s: &str| s.to_lowercase().replace([' ', '.', '_', '-', '[', ']'], "");
-    let mut left = clean(name);
-    let series = clean(series);
-    if !series.is_empty() {
-        left = left.replace(&series, "");
-    }
+    let left = bare(name, series);
     if left == "specials" || left == "extras" {
         return Some(0);
     }
@@ -66,9 +70,14 @@ pub fn as_jellyfin(name: &str, series: &str) -> Option<i64> {
 /// alone say nothing, so the name has "S02" or a word for "season" in it (SeasonPathParser.cs,
 /// with neither special names nor numbers allowed).
 pub fn in_mixed(name: &str, series: &str) -> bool {
-    let low = name.to_lowercase();
+    let left = bare(name, series);
+    let left = left.trim_start();
+    // The word must be left when the series' name is gone: "World Series 1" in "World Series" is
+    // a number alone
     s_and_number(name).is_some()
-        || WORDS.iter().any(|w| low.contains(w)) && as_jellyfin(name, series).is_some()
+        || number_then_word(left)
+            .or_else(|| word_then_number(left))
+            .is_some()
 }
 
 /// "S02" as a part of its own in the name: "Show S02", "Show.S02.1080p"
@@ -183,6 +192,7 @@ mod tests {
         ] {
             assert!(!in_mixed(name, "Show"), "{name}");
         }
+        assert!(!in_mixed("World Series 1", "World Series"));
     }
 
     /// The cases of Jellyfin's SeasonPathParserTests: series folder, folder, season
