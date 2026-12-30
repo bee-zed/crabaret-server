@@ -128,6 +128,24 @@ fn wanted(l: &Library, d: &Data, q: &Query, i: &Item) -> bool {
         return false;
     }
     let is = |k: &str, v: bool| q.flag(k).is_none_or(|w| w == v);
+    // Jellyfin's four values; it drops any other word, and so no filter is left of those alone
+    let types: Vec<String> = q
+        .list("videotypes")
+        .into_iter()
+        .filter(|t| {
+            ["videofile", "iso", "dvd", "bluray"]
+                .iter()
+                .any(|k| t.eq_ignore_ascii_case(k))
+        })
+        .collect();
+    let of_a_type = |v: &Item| !v.kind.folder() && has(&types, crate::disc::video_type(&v.path));
+    // As in Jellyfin, a folder or series is of a type if a video below it is
+    if !types.is_empty()
+        && !of_a_type(i)
+        && !(i.kind.folder() && l.descendants(&i.id).into_iter().any(of_a_type))
+    {
+        return false;
+    }
     let video = i.probe.tracks.iter().find(|t| t.kind == "Video");
     if q.flag("isplayed").is_some_and(|w| w != played(l, d, i))
         || !is("isfavorite", u.favorite)
@@ -147,6 +165,12 @@ fn wanted(l: &Library, d: &Data, q: &Query, i: &Item) -> bool {
         || !is("hasimdbid", i.ids.contains_key("Imdb"))
         || !is("ismissing", false)
         || !is("isunaired", false)
+        // None of these is recorded: no item has one
+        || !is("is3d", false)
+        || !is("hastrailer", false)
+        || !is("hasspecialfeature", false)
+        || !is("hasthemesong", false)
+        || !is("hasthemevideo", false)
         || !is("ismovie", i.kind == Kind::Movie)
         || !is("isseries", i.kind == Kind::Series)
     {
@@ -412,4 +436,86 @@ pub fn similar<'a>(l: &'a Library, i: &Item) -> Vec<&'a Item> {
         .collect();
     v.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.sort.cmp(&b.1.sort)));
     v.into_iter().map(|x| x.1).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testapi::Server;
+
+    /// A film, a film on a disc, and home videos: a folder with a disc in it, one without, and one
+    /// with no video at all.
+    async fn server() -> Server {
+        Server::new(
+            &[
+                "f/Plain (2001).mp4",
+                "f/Disc (2002)/BDMV/STREAM/00000.m2ts",
+                "h/With/Copy/BDMV/STREAM/00000.m2ts",
+                "h/Without/clip.mp4",
+                "h/None/text.txt",
+            ],
+            &[("Films", "movies", "f"), ("Home", "homevideos", "h")],
+        )
+        .await
+    }
+    /// The names of all items that `query` leaves
+    async fn names(s: &Server, query: &str) -> Vec<String> {
+        let v = s.get(&format!("/Items?recursive=true&{query}")).await;
+        let mut names: Vec<String> = v["Items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["Name"].as_str().unwrap().into())
+            .collect();
+        assert_eq!(v["TotalRecordCount"], names.len(), "{query}");
+        names.sort();
+        names
+    }
+    const ALL: [&str; 7] = ["Copy", "Disc", "None", "Plain", "With", "Without", "clip"];
+
+    #[tokio::test]
+    async fn nothing_has_3d_a_trailer_extras_or_a_theme() {
+        let s = server().await;
+        assert_eq!(names(&s, "").await, ALL);
+        for name in [
+            "Is3D",
+            "HasTrailer",
+            "HasSpecialFeature",
+            "HasThemeSong",
+            "HasThemeVideo",
+        ] {
+            assert_eq!(names(&s, &format!("{name}=true")).await, [""; 0], "{name}");
+            assert_eq!(names(&s, &format!("{name}=false")).await, ALL, "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn video_types() {
+        let s = server().await;
+        let discs = ["Copy", "Disc", "With"];
+        let files = ["Plain", "Without", "clip"];
+        let both = ["Copy", "Disc", "Plain", "With", "Without", "clip"];
+        for (query, left) in [
+            ("VideoTypes=Bluray", &discs[..]),
+            ("videotypes=BLURAY", &discs),
+            ("VideoTypes=VideoFile", &files),
+            ("VideoTypes=Dvd", &[]),
+            ("VideoTypes=Iso", &[]),
+            ("VideoTypes=Dvd,Iso", &[]),
+            ("VideoTypes=Dvd,BluRay", &discs),
+            ("VideoTypes=Bluray,VideoFile", &both),
+            ("VideoTypes=Bluray&VideoTypes=VideoFile", &both),
+            ("VideoTypes=", &ALL),
+            ("VideoTypes=Betamax", &ALL),
+        ] {
+            assert_eq!(names(&s, query).await, left, "{query}");
+        }
+        // The answers call a disc's film a plain file too, until it is decided whether to say BluRay
+        let v = s
+            .get("/Items?recursive=true&includeItemTypes=Movie,Video&fields=MediaSources")
+            .await;
+        for i in v["Items"].as_array().unwrap() {
+            assert_eq!(i["VideoType"], "VideoFile", "{i}");
+            assert_eq!(i["MediaSources"][0]["VideoType"], "VideoFile", "{i}");
+        }
+    }
 }
