@@ -194,6 +194,9 @@ impl Manager {
         }
     }
     fn delete_row(&mut self, id: &str) {
+        if self.groups.get(id).is_some_and(|g| !g.row) {
+            return;
+        }
         if let Err(e) = self
             .db
             .execute("delete from cache_groups where id=?1", [id])
@@ -308,7 +311,8 @@ impl Manager {
             return;
         };
         g.used = now;
-        if g.row && now - g.written >= WRITE_USED {
+        // Either way: the clock of the device may be set back
+        if g.row && (now - g.written).abs() >= WRITE_USED {
             self.save(id);
         }
     }
@@ -558,7 +562,7 @@ impl Manager {
         let waiting: Vec<String> = self
             .groups
             .iter()
-            .filter(|(_, g)| g.row && g.used != g.written && g.used - g.written >= behind)
+            .filter(|(_, g)| g.row && g.used != g.written && (g.used - g.written).abs() >= behind)
             .map(|(id, _)| id.clone())
             .collect();
         for id in waiting {

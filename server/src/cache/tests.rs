@@ -827,3 +827,17 @@ fn a_table_that_cannot_be_read_deletes_nothing() {
         Some(Piece::Held(_))
     ));
 }
+
+#[test]
+fn a_clock_set_back_does_not_stop_the_last_use_from_being_written() {
+    let rig = Rig::new();
+    let form = film("a");
+    let viewer = rig.open(&form);
+    viewer.writer().put(piece(Picture, 0), vec![1; 10]);
+    rig.settle();
+    rig.later(-1000);
+    viewer.get(&piece(Picture, 0));
+    drop(viewer);
+    rig.settle();
+    assert_eq!(rig.written_use(&form), Some(BEGIN - 1000));
+}
