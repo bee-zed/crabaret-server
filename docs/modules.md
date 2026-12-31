@@ -71,16 +71,21 @@ If the program ends by itself it is started again after 2, 5, 15, 60 and then ev
 
 For a film that a player cannot play as it is. The module promises the player the whole film as pieces of equal length, and the app makes the pieces the player asks for, starting anywhere. This needs neither the charger nor the switch for converting in advance; that work waits while somebody watches.
 
-The module prints the line `@live` on standard output whenever there is something new to ask for. The app then asks:
+The module prints the line `@live` on standard output whenever there is something new to ask for. The app then uses:
 
 | Address | |
 |---|---|
-| `GET /_module/live` | `null` when nobody is watching. Otherwise a job as above, with `pieceSeconds` (whole pictures), `count` (pieces in the film), at most one `audio` (`mime`, `codec`, `language`, `sameBefore`: tracks of the same kind before it, `place`: sounds of any kind before it, `sounds`: how many there are), and `run`, `from`, `until`, `busy`. |
+| `GET /_module/live` | `null` when nobody is watching. Otherwise a job as above, with `pieceSeconds` (whole pictures), `count` (pieces in the film), at most one `audio` (`mime`, `codec`, `language`, `sameBefore`: tracks of the same kind before it, `place`: sounds of any kind before it, `sounds`: how many there are), and `run`, `from`, `until`, `end`, `busy`. |
+| `POST /_module/live/{run}/{name}` | Hands over one finished piece: the body is the piece itself, 16 MB at most. The answer comes at once. |
 | `POST /_module/live/{run}` | The run is over: `{"report": "..."}`, or `{"error": "...", "final": true}`. `final`: this phone can never convert the film. |
 
-A new number in `run` means: leave the present work and begin at piece `from`. The app stops after piece `until` and goes on when it grows. After 30 seconds without a new wish it gives the video chip back and reports the run as over; the module starts a new run when the viewer needs more. `busy` is false while nothing is to be made.
+A new number in `run` means: leave the present work and begin at piece `from`. Numbers are never used twice, also not after a restart. The app stops after piece `until` and goes on when it grows. It never makes piece `end` or one beyond: the run is over when it gets there, because the module has that piece already or the film has no more. A run so covers only pieces that are missing. After 30 seconds without a new wish it gives the video chip back and reports the run as over; the module starts a new run when the viewer needs more. `busy` is false while nothing is to be made.
 
-Piece `n` holds the film from `n * pieceSeconds` on. The files are `v-start.mp4`, `v-00000.m4s` and so on for the picture, and `a-...` for the sound. Each file appears complete or not at all. The module deletes them.
+Piece `n` holds the film from `n * pieceSeconds` on. The pieces are named `v-start.mp4`, `v-00000.m4s` and so on for the picture, and `a-...` for the sound. The app writes no files: it holds a piece in memory, hands it over, and goes on when the module has taken it. Each run hands over the start piece of a track before that track's first piece.
+
+A piece is refused (400 with `{"error": "..."}`) when its run is not the present one, its name is not one of the four kinds above, the film has no such piece (or no sound), or it is empty. A larger body is answered with 413, and a request without the module's token with 404. A refusal or no answer ends the run with an error in its report.
+
+What the module takes goes into the cache (below), under the group of this film in this quality: maker, size, bit rate, codec, piece length, sound track and a settings version (`SETTINGS` in `live/phone.rs`, to be raised whenever the converting changes what comes out). The player gets its pieces from there. They stay when the viewer leaves, so a second viewing does not convert them again. A piece that the cache cannot store is held in memory, and made again if it is asked for after it was dropped. When an administrator empties the cache while somebody watches, the run goes on, and missing pieces are made anew.
 
 Where no phone app is there to convert (a computer or a container), FFmpeg can make the pieces instead, of the sound only: see below.
 
@@ -100,6 +105,7 @@ All in `server/src/`.
 | `keyframes.rs` | Keyframe times from the index of an MKV or MP4, where the pieces start, and which sound is which |
 | `running.rs` | One FFmpeg run over a film: writing pieces, waiting while far enough ahead, stopping |
 | `live.rs` | The places for viewers, the playlist, and what a film needs to be converted |
+| `live/phone.rs` | The phone's side: its group in the cache, what a run covers, taking in a piece |
 | `playback.rs` | Whether a player could take the film if only its sound were converted (`sound_only`), and which other sound to take (`other_sound`) |
 
 `api/playback_info.rs` chooses the way to play, and `api/admin.rs` answers the API below.
@@ -159,7 +165,7 @@ In early experiments, starting in the middle of a film moved the player's clock 
 
 ## The cache
 
-The server keeps what it has converted, so that a second viewing does not convert again. Its first kind, `transcode`, holds converted pieces of films, for each film and quality. **Nothing fills it yet:** the converter still writes into `watching/`, as above. Jellyfin has no lasting cache of converted pieces: this goes beyond Jellyfin.
+The server keeps what it has converted, so that a second viewing does not convert again. Its first kind, `transcode`, holds converted pieces of films, for each film and quality. The phone's converting fills it (`@live`, above). Converting only the sound with FFmpeg does not: its pieces hold the film's own picture, copied, and are as large as the film, so they stay in `watching/` and go when the viewer leaves. Converting in advance keeps its own folder too. Jellyfin has no lasting cache of converted pieces: this goes beyond Jellyfin.
 
 ### How it works
 
@@ -168,6 +174,7 @@ The server keeps what it has converted, so that a second viewing does not conver
 - A **piece** is a file, `<cache folder>/<kind>/<group id>/<name>`. It is written under a temporary name and renamed when it is whole.
 - A start piece that differs from the stored one empties the group: the other pieces would not play with it.
 - Pieces are never replaced. One made twice is kept as it was first.
+- A stored file that has been deleted from outside is noticed when it is asked for, and the piece is made again.
 
 ### Limits and making room
 
