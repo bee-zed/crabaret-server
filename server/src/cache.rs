@@ -13,6 +13,7 @@
 // used by its tests only.
 #![allow(dead_code)]
 
+mod clean;
 mod disk;
 mod manager;
 mod room;
@@ -298,13 +299,22 @@ impl World {
 
 /// The manager's thread
 fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUsize>) {
+    manager.start_cleanup();
     loop {
-        let message = match from.recv_timeout(Duration::from_secs(60)) {
+        // While a cleanup runs, it goes on whenever no message waits
+        let wait = match manager.cleaning() {
+            true => Duration::ZERO,
+            false => Duration::from_secs(60),
+        };
+        let message = match from.recv_timeout(wait) {
             Ok(m) => Some(m),
             Err(RecvTimeoutError::Timeout) => None,
             // Every handle is gone
             Err(RecvTimeoutError::Disconnected) => break,
         };
+        if message.is_none() && manager.cleaning() {
+            manager.cleanup_step()
+        }
         match message {
             Some(Message::Open {
                 form,
@@ -337,6 +347,8 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
             }
             #[cfg(test)]
             Some(Message::Settle(reply)) => {
+                manager.tick();
+                manager.finish_cleanup();
                 let _ = reply.send(());
             }
             None => {}

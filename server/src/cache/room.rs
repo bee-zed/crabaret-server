@@ -61,6 +61,7 @@ impl Manager {
     /// Makes room for `need` more bytes in the group `id`. False when that cannot be done: then
     /// nothing is deleted, and the bytes are not to be written.
     pub(super) fn make_room(&mut self, id: &str, need: u64) -> bool {
+        self.count_first();
         let Some(kind) = self.groups.get(id).map(|g| g.kind.clone()) else {
             return false;
         };
@@ -99,6 +100,7 @@ impl Manager {
 
     /// Deletes until the limits are kept, or nothing is left that may go
     pub(super) fn enforce(&mut self) {
+        self.count_first();
         for (id, kind, _) in self.spare_groups() {
             let over_all = self.stored(None) > self.limits.total;
             let over_kind = self.stored(Some(&kind)) > self.limits.of(&kind);

@@ -37,7 +37,7 @@ pub struct Held {
 pub(super) struct Open {
     /// Each viewer's handle, and the piece they asked for last
     viewers: HashMap<u64, Option<usize>>,
-    pieces: Pieces,
+    pub(super) pieces: Pieces,
     /// The bytes of the stored start pieces, to compare new ones with
     starts: HashMap<String, Vec<u8>>,
     /// How many bytes are held in memory
@@ -58,7 +58,7 @@ pub(super) struct Group {
     pub(super) pinned: bool,
     /// The stored pieces: their size together, and how many
     pub(super) bytes: u64,
-    count: usize,
+    pub(super) count: usize,
     pub(super) open: Option<Open>,
     generation: u64,
 }
@@ -70,6 +70,12 @@ pub struct Manager {
     pub(super) limits: Limits,
     pub(super) groups: HashMap<String, Group>,
     generations: u64,
+    /// What the present cleanup has still to look at, as kind and name (clean.rs)
+    pub(super) to_clean: Vec<(String, String)>,
+    /// When the last cleanup began
+    pub(super) cleaned: i64,
+    /// Whether the sizes of all groups have been counted since the start
+    pub(super) counted: bool,
 }
 
 /// The server's database, with the cache's table
@@ -106,13 +112,16 @@ impl Manager {
             limits,
             groups: HashMap::new(),
             generations: 0,
+            to_clean: vec![],
+            cleaned: 0,
+            counted: false,
         };
         if let Err(e) = manager.load() {
             log(format!("the cache cannot read its table: {e}"))
         }
         manager
     }
-    /// Takes in the groups of the table, and counts their pieces
+    /// Takes in the groups of the table. Their pieces are counted by the first cleanup.
     fn load(&mut self) -> rusqlite::Result<()> {
         let mut all = self
             .db
@@ -141,14 +150,11 @@ impl Manager {
             let (id, mut group) = row?;
             self.generations += 1;
             group.generation = self.generations;
-            let pieces = disk::list(&self.folder.join(&group.kind).join(&id));
-            group.bytes = pieces.iter().map(|p| p.1).sum();
-            group.count = pieces.len();
             self.groups.insert(id, group);
         }
         Ok(())
     }
-    fn now(&self) -> i64 {
+    pub(super) fn now(&self) -> i64 {
         (self.world.now)()
     }
     fn path(&self, id: &str) -> PathBuf {
@@ -304,7 +310,7 @@ impl Manager {
     }
 
     /// A group with nothing stored that nobody watches is nothing at all
-    fn forget_if_empty(&mut self, id: &str) {
+    pub(super) fn forget_if_empty(&mut self, id: &str) {
         if self
             .groups
             .get(id)
@@ -346,6 +352,7 @@ impl Manager {
 
     /// Takes a finished piece: stores it, holds it in memory, or drops it
     pub fn put(&mut self, id: &str, generation: u64, name: PieceName, bytes: Vec<u8>) {
+        self.count_first();
         let known = self
             .groups
             .get(id)
@@ -478,7 +485,8 @@ impl Manager {
     }
     /// The same for what has waited long enough
     pub fn tick(&mut self) {
-        self.write_used(WRITE_USED)
+        self.write_used(WRITE_USED);
+        self.start_cleanup_when_due()
     }
     fn write_used(&mut self, behind: i64) {
         let waiting: Vec<String> = self

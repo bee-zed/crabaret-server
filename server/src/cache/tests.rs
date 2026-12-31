@@ -613,3 +613,87 @@ fn the_files_never_exceed_the_limit() {
     }
     assert!(most > 4000, "the test should have filled the cache: {most}");
 }
+
+const DAY: i64 = 24 * 3600;
+
+#[test]
+fn reading_one_piece_keeps_the_whole_group_and_an_unused_one_expires() {
+    let mut rig = Rig::new();
+    let read_one = fill(&rig, "read", 0..3);
+    let unread = fill(&rig, "unread", 0..3);
+    let pinned = fill(&rig, "pinned", 0..3);
+    rig.stop();
+    rusqlite::Connection::open(rig.dir.join("server.db"))
+        .unwrap()
+        .execute(
+            "update cache_groups set pinned=1 where id=?1",
+            [pinned.id()],
+        )
+        .unwrap();
+    rig.restart();
+    rig.later(20 * DAY);
+    let viewer = rig.open(&read_one);
+    assert!(viewer.get(&piece(Picture, 1)).is_some());
+    drop(viewer);
+    rig.settle();
+    // 31 days after all were made, 11 after the one was read
+    rig.later(11 * DAY);
+    rig.settle();
+    assert_eq!(rig.files(&read_one).len(), 3);
+    assert!(!rig.group_folder(&unread).exists());
+    assert_eq!(rig.written_use(&unread), None);
+    assert_eq!(rig.files(&pinned).len(), 3);
+    // 31 days after it was read
+    rig.later(20 * DAY);
+    rig.settle();
+    assert!(!rig.group_folder(&read_one).exists());
+    assert_eq!(rig.files(&pinned).len(), 3);
+}
+
+#[test]
+fn a_group_that_is_watched_does_not_expire() {
+    let rig = Rig::new();
+    let form = fill(&rig, "a", 0..3);
+    let viewer = rig.open(&form);
+    rig.later(40 * DAY);
+    rig.settle();
+    assert!(stored(viewer.get(&piece(Picture, 0))));
+}
+
+#[test]
+fn a_cleanup_removes_what_has_no_partner_and_half_written_files() {
+    let mut rig = Rig::new();
+    let kept = fill(&rig, "kept", 0..2);
+    let lost = fill(&rig, "lost", 0..2);
+    rig.stop();
+    // A folder without a row, one for a row that loses its folder, and a half-written file
+    let stray = folder(&rig.dir).join(transcode::KIND).join("f".repeat(32));
+    fs::create_dir_all(&stray).unwrap();
+    fs::write(stray.join("v-00000.m4s"), "x").unwrap();
+    fs::write(folder(&rig.dir).join(transcode::KIND).join("junk"), "x").unwrap();
+    fs::remove_dir_all(rig.group_folder(&lost)).unwrap();
+    fs::write(rig.group_folder(&kept).join(".v-00002.m4s.part"), "half").unwrap();
+    rig.restart();
+    rig.settle();
+    assert_eq!(rig.files(&kept), ["v-00000.m4s", "v-00001.m4s"]);
+    assert!(!stray.exists());
+    assert_eq!(rig.written_use(&lost), None);
+    assert!(rig.written_use(&kept).is_some());
+    assert_eq!(rig.on_disk(), 200);
+}
+
+#[test]
+fn sizes_are_counted_before_the_first_piece_is_written() {
+    let mut rig = Rig::with(at_most(1000));
+    for n in 0..9 {
+        fill(&rig, &n.to_string(), 0..1);
+        rig.later(1);
+    }
+    rig.again();
+    let viewer = rig.open(&film("new"));
+    for n in 0..5 {
+        viewer.writer().put(piece(Picture, n), vec![0; 100]);
+    }
+    rig.settle();
+    assert_eq!(rig.on_disk(), 1000);
+}
