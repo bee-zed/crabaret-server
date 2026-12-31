@@ -41,6 +41,8 @@ impl Rig {
         let clock = Arc::new(AtomicI64::new(BEGIN));
         let free = Arc::new(AtomicU64::new(u64::MAX));
         let cache = Self::start(&dir, &clock, &free, limits);
+        // Stands in for the film that is converted
+        fs::write(dir.join("film"), vec![1; 300_000]).unwrap();
         Rig {
             dir,
             clock,
@@ -89,7 +91,7 @@ impl Rig {
         self.clock.fetch_add(seconds, Ordering::SeqCst);
     }
     fn open(&self, form: &Form) -> Viewer {
-        self.cache.open(form).unwrap()
+        self.cache.open(form, &self.dir.join("film")).unwrap()
     }
     fn group_folder(&self, form: &Form) -> PathBuf {
         folder(&self.dir).join(form.kind).join(form.id())
@@ -696,4 +698,75 @@ fn sizes_are_counted_before_the_first_piece_is_written() {
     }
     rig.settle();
     assert_eq!(rig.on_disk(), 1000);
+}
+
+#[test]
+fn pieces_of_a_film_that_was_replaced_are_dropped() {
+    let mut rig = Rig::new();
+    let form = film("a");
+    let source = rig.dir.join("film");
+    let time = |seconds: u64| std::time::UNIX_EPOCH + Duration::from_secs(seconds);
+    let write = |size: usize, byte_in_middle: u8, seconds: u64| {
+        let mut bytes = vec![1; size];
+        bytes[size / 2] = byte_in_middle;
+        fs::write(&source, bytes).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&source).unwrap();
+        file.set_modified(time(seconds)).unwrap();
+    };
+    // The pieces that are there after the group was opened, having put one in if there was none
+    let opened = |rig: &Rig| {
+        let viewer = rig.open(&form);
+        let there = viewer.get(&piece(Picture, 0)).is_some();
+        viewer.writer().put(piece(Picture, 0), vec![1; 10]);
+        drop(viewer);
+        rig.settle();
+        there
+    };
+    write(300_000, 1, 1000);
+    assert!(!opened(&rig));
+    assert!(opened(&rig), "nothing changed");
+    // Same size and time: trusted, without reading it
+    write(300_000, 2, 1000);
+    assert!(opened(&rig), "same size and time");
+    // Another time, the same content as when the group was made
+    write(300_000, 1, 2000);
+    assert!(opened(&rig), "same content");
+    let noted = |rig: &Rig| -> String {
+        rusqlite::Connection::open(rig.dir.join("server.db"))
+            .unwrap()
+            .query_row(
+                "select facts from cache_groups where id=?1",
+                [form.id()],
+                |r| r.get(0),
+            )
+            .unwrap()
+    };
+    let second = crate::util::to_ticks(time(2000));
+    assert!(noted(&rig).contains(&format!("\"modified\":{second}")));
+    // The new time was stored: it stays after a restart
+    rig.again();
+    assert!(opened(&rig), "after a restart");
+    // Another time and other content
+    write(300_000, 3, 3000);
+    assert!(!opened(&rig), "other content");
+    // Another size
+    write(300_001, 3, 3000);
+    assert!(!opened(&rig), "other size");
+    assert!(rig.cache.open(&form, &rig.dir.join("not there")).is_err());
+}
+
+#[test]
+fn a_maker_of_the_old_film_is_not_listened_to() {
+    let rig = Rig::new();
+    let form = film("a");
+    let old = rig.open(&form);
+    old.writer().put(piece(Picture, 0), vec![1; 10]);
+    rig.settle();
+    fs::write(rig.dir.join("film"), "another film").unwrap();
+    let new = rig.open(&form);
+    old.writer().put(piece(Picture, 1), vec![1; 10]);
+    new.writer().put(piece(Picture, 2), vec![2; 10]);
+    rig.settle();
+    assert_eq!(rig.files(&form), ["v-00002.m4s"]);
+    assert!(old.get(&piece(Picture, 0)).is_none());
 }

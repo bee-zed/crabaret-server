@@ -17,11 +17,13 @@ mod clean;
 mod disk;
 mod manager;
 mod room;
+mod source;
 #[cfg(test)]
 mod tests;
 pub mod transcode;
 
 use manager::{Manager, Pieces, Slot};
+use source::Facts;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -105,8 +107,14 @@ pub enum Piece {
 
 /// What the manager is told
 enum Message {
+    /// What is noted about the source of a group, asked before the group is opened
+    Facts {
+        group: String,
+        reply: mpsc::Sender<Option<Facts>>,
+    },
     Open {
         form: Form,
+        facts: Facts,
         viewer: u64,
         reply: mpsc::Sender<Result<Opened, String>>,
     },
@@ -173,19 +181,30 @@ impl Cache {
         let _ = self.to.send(m);
     }
     /// Somebody begins to watch. While the handle lives, the group is open: none of its pieces is
-    /// taken away to make room. Waits for the manager, so it is called from a thread that may wait,
-    /// not from a request handler.
-    pub fn open(&self, form: &Form) -> Result<Viewer, String> {
+    /// taken away to make room. `source` is the file that is converted: if it is another than the
+    /// pieces were made from, they are deleted.
+    ///
+    /// Reads that file and waits for the manager, so it is called from a thread that may wait, not
+    /// from a request handler.
+    pub fn open(&self, form: &Form, source: &Path) -> Result<Viewer, String> {
+        let gone = |_| "The cache is not there.".to_string();
+        let (reply, answer) = mpsc::channel();
+        self.send(Message::Facts {
+            group: form.id(),
+            reply,
+        });
+        // Read here and not by the manager, which others wait for
+        let facts = Facts::read(source, answer.recv().map_err(gone)?.as_ref())
+            .map_err(|e| format!("The film cannot be read: {e}"))?;
         let viewer = self.viewers.fetch_add(1, Ordering::Relaxed);
         let (reply, answer) = mpsc::channel();
         self.send(Message::Open {
             form: form.clone(),
+            facts,
             viewer,
             reply,
         });
-        let opened = answer
-            .recv()
-            .map_err(|_| "The cache is not there.".to_string())??;
+        let opened = answer.recv().map_err(gone)??;
         Ok(Viewer {
             cache: self.clone(),
             viewer,
@@ -316,12 +335,16 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
             manager.cleanup_step()
         }
         match message {
+            Some(Message::Facts { group, reply }) => {
+                let _ = reply.send(manager.facts(&group));
+            }
             Some(Message::Open {
                 form,
+                facts,
                 viewer,
                 reply,
             }) => {
-                let _ = reply.send(manager.open(&form, viewer));
+                let _ = reply.send(manager.open(&form, facts, viewer));
             }
             Some(Message::Put {
                 group,

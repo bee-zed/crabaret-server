@@ -1,6 +1,6 @@
 //! The owner of the cache: its folder, its table and everything known about its groups. It runs on
 //! one thread, see `cache.rs`, so nothing here waits for a lock that a request holds for long.
-use super::{disk, Form, Limits, Opened, PieceName};
+use super::{disk, source::Facts, Form, Limits, Opened, PieceName};
 use crate::util::log;
 use rusqlite::{params, Connection};
 use std::{
@@ -48,6 +48,8 @@ pub(super) struct Group {
     pub(super) kind: String,
     owner: String,
     key: String,
+    /// About the file it was made from
+    facts: Option<Facts>,
     /// Unix seconds
     made: i64,
     pub(super) used: i64,
@@ -125,7 +127,7 @@ impl Manager {
     fn load(&mut self) -> rusqlite::Result<()> {
         let mut all = self
             .db
-            .prepare("select id,kind,owner,key,made,used,pinned from cache_groups")?;
+            .prepare("select id,kind,owner,key,made,used,pinned,facts from cache_groups")?;
         let rows = all.query_map([], |r| {
             let used = r.get(5)?;
             Ok((
@@ -134,6 +136,7 @@ impl Manager {
                     kind: r.get(1)?,
                     owner: r.get(2)?,
                     key: r.get(3)?,
+                    facts: serde_json::from_str(&r.get::<_, String>(7)?).ok(),
                     made: r.get(4)?,
                     used,
                     written: used,
@@ -166,10 +169,11 @@ impl Manager {
         let Some(g) = self.groups.get_mut(id) else {
             return false;
         };
+        let facts = serde_json::to_string(&g.facts).unwrap_or_default();
         let done = self.db.execute(
             "insert or replace into cache_groups(id,kind,owner,key,facts,made,used,pinned)
             values(?1,?2,?3,?4,?5,?6,?7,?8)",
-            params![id, g.kind, g.owner, g.key, "", g.made, g.used, g.pinned],
+            params![id, g.kind, g.owner, g.key, facts, g.made, g.used, g.pinned],
         );
         match done {
             Ok(_) => {
@@ -195,9 +199,45 @@ impl Manager {
         }
     }
 
-    pub fn open(&mut self, form: &Form, viewer: u64) -> Result<Opened, String> {
+    /// What is noted about the source of a group
+    pub fn facts(&self, id: &str) -> Option<Facts> {
+        self.groups.get(id)?.facts.clone()
+    }
+
+    /// A group's source may have changed since its pieces were made
+    fn check_source(&mut self, id: &str, now: Facts) -> Result<(), String> {
+        let Some(g) = self.groups.get_mut(id) else {
+            return Ok(());
+        };
+        match &g.facts {
+            Some(old) if now.same_file(old) => {
+                // Only the time may differ: noted, so that the parts need not be read again
+                let newer = *old != now;
+                g.facts = Some(now);
+                if newer && g.row {
+                    self.save(id);
+                }
+            }
+            _ => {
+                if !self.empty_group(id) {
+                    return Err("The old pieces of this film cannot be deleted.".into());
+                }
+                self.generations += 1;
+                if let Some(g) = self.groups.get_mut(id) {
+                    g.facts = Some(now);
+                    // A maker that still works on the old file is not listened to
+                    g.generation = self.generations;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn open(&mut self, form: &Form, facts: Facts, viewer: u64) -> Result<Opened, String> {
         let id = form.id();
-        if !self.groups.contains_key(&id) {
+        if self.groups.contains_key(&id) {
+            self.check_source(&id, facts)?;
+        } else {
             let now = self.now();
             self.generations += 1;
             // A folder without a row is what a power cut left: nothing is known about it
@@ -208,6 +248,7 @@ impl Manager {
                     kind: form.kind.to_string(),
                     owner: form.owner.clone(),
                     key: form.key.clone(),
+                    facts: Some(facts),
                     made: now,
                     used: now,
                     written: now,
