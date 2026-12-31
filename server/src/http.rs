@@ -279,19 +279,10 @@ pub async fn send_file(path: &Path, o: Send<'_>) -> Response {
     };
     send_open(f, path, o).await
 }
-/// Streams a file without holding it in memory.
-pub async fn send_open(mut f: tokio::fs::File, path: &Path, o: Send<'_>) -> Response {
-    let Ok(m) = f.metadata().await else {
-        return missing();
-    };
-    if !m.is_file() {
-        return missing();
-    }
-    let len = m.len();
-    let etag = format!(
-        "\"{:x}-{len:x}\"",
-        m.modified().map(crate::util::to_ticks).unwrap_or(0)
-    );
+/// The status and headers for something of `len` bytes, with what of it is to be sent: from and up
+/// to. None when nothing is: the app has it already, asked for what is not there, or wants to know
+/// about it only.
+fn head_of(etag: &str, len: u64, kind: &str, o: &Send<'_>) -> (Response, Option<(u64, u64)>) {
     let head = |k| o.headers.get(k).and_then(|v: &HeaderValue| v.to_str().ok());
     let mut r = Response::new(Body::empty());
     let set = |r: &mut Response, k: header::HeaderName, v: &str| {
@@ -299,21 +290,17 @@ pub async fn send_open(mut f: tokio::fs::File, path: &Path, o: Send<'_>) -> Resp
             r.headers_mut().insert(k, v);
         }
     };
-    set(&mut r, header::ETAG, &etag);
+    set(&mut r, header::ETAG, etag);
     set(&mut r, header::CACHE_CONTROL, o.cache);
     if head(header::IF_NONE_MATCH).is_some_and(|v| {
         v.split(',')
             .any(|v| v.trim().trim_start_matches("W/") == etag)
     }) {
         *r.status_mut() = StatusCode::NOT_MODIFIED;
-        return r;
+        return (r, None);
     }
     set(&mut r, header::ACCEPT_RANGES, "bytes");
-    set(
-        &mut r,
-        header::CONTENT_TYPE,
-        o.kind.unwrap_or_else(|| mime(path)),
-    );
+    set(&mut r, header::CONTENT_TYPE, kind);
     if let Some(n) = &o.download {
         set(
             &mut r,
@@ -329,7 +316,7 @@ pub async fn send_open(mut f: tokio::fs::File, path: &Path, o: Send<'_>) -> Resp
         Err(()) => {
             set(&mut r, header::CONTENT_RANGE, &format!("bytes */{len}"));
             *r.status_mut() = StatusCode::RANGE_NOT_SATISFIABLE;
-            return r;
+            return (r, None);
         }
         Ok(None) => (0, len),
         Ok(Some((a, b))) => {
@@ -343,9 +330,43 @@ pub async fn send_open(mut f: tokio::fs::File, path: &Path, o: Send<'_>) -> Resp
         }
     };
     set(&mut r, header::CONTENT_LENGTH, &(to - from).to_string());
-    if o.method == Method::HEAD {
-        return r;
+    let body = (o.method != Method::HEAD).then_some((from, to));
+    (r, body)
+}
+/// Sends what is held in memory, with the headers a file would have
+pub fn send_bytes(bytes: &[u8], o: Send<'_>) -> Response {
+    // A file's tag is made of its time and size. Here the content itself is at hand.
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    std::hash::Hasher::write(&mut hash, bytes);
+    let len = bytes.len() as u64;
+    let etag = format!("\"{:x}-{len:x}\"", std::hash::Hasher::finish(&hash));
+    let kind = o.kind.unwrap_or("application/octet-stream");
+    let (mut r, body) = head_of(&etag, len, kind, &o);
+    if let Some((from, to)) = body {
+        let part = Bytes::copy_from_slice(&bytes[from as usize..to as usize]);
+        crate::metrics::sent(part.len() as u64);
+        *r.body_mut() = Body::from(part);
     }
+    r
+}
+/// Streams a file without holding it in memory.
+pub async fn send_open(mut f: tokio::fs::File, path: &Path, o: Send<'_>) -> Response {
+    let Ok(m) = f.metadata().await else {
+        return missing();
+    };
+    if !m.is_file() {
+        return missing();
+    }
+    let len = m.len();
+    let etag = format!(
+        "\"{:x}-{len:x}\"",
+        m.modified().map(crate::util::to_ticks).unwrap_or(0)
+    );
+    let kind = o.kind.unwrap_or_else(|| mime(path));
+    let (mut r, body) = head_of(&etag, len, kind, &o);
+    let Some((from, to)) = body else {
+        return r;
+    };
     if from > 0 && f.seek(std::io::SeekFrom::Start(from)).await.is_err() {
         return empty(StatusCode::INTERNAL_SERVER_ERROR);
     }
