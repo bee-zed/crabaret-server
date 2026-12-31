@@ -61,6 +61,7 @@ impl Manager {
             self.cleanup_step()
         }
     }
+    #[cfg(test)]
     pub fn finish_cleanup(&mut self) {
         while self.cleaning() {
             self.cleanup_step()

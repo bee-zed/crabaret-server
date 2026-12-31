@@ -9,10 +9,6 @@
 //! What is cached comes in groups: everything for one thing in one form (one film in one quality).
 //! A group is a folder of pieces, and may have holes.
 
-// Stage 2 lets the converter hand pieces over, and removes this. Until then much of this module is
-// used by its tests only.
-#![allow(dead_code)]
-
 mod admin;
 #[cfg(test)]
 mod api_tests;
@@ -300,9 +296,6 @@ pub struct Viewer {
     opened: Opened,
 }
 impl Viewer {
-    pub fn group(&self) -> &str {
-        &self.opened.id
-    }
     /// The piece, if it is there. Also tells the manager where this viewer is. Answered from memory:
     /// it never waits for the disk, or for the manager.
     pub fn get(&self, name: &PieceName) -> Option<Piece> {
