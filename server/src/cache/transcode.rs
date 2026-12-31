@@ -36,6 +36,31 @@ pub fn form(item: &str, q: &Quality) -> Form {
     }
 }
 
+/// What a viewer can tell one form of a film from another by
+#[derive(Debug, PartialEq)]
+pub struct Seen {
+    pub width: u32,
+    pub height: u32,
+    /// Picture bits a second
+    pub bit_rate: u32,
+    pub sound: bool,
+}
+
+/// Reads this back out of a key that `form` wrote. None for any other text.
+pub fn seen(key: &str) -> Option<Seen> {
+    let word = |name: &str| key.split(' ').find_map(|w| w.strip_prefix(name));
+    let (width, height) = key.split(' ').find_map(|w| {
+        let (width, height) = w.split_once('x')?;
+        Some((width.parse().ok()?, height.parse().ok()?))
+    })?;
+    Some(Seen {
+        width,
+        height,
+        bit_rate: word("rate=")?.parse().ok()?,
+        sound: word("sound=")? != "none",
+    })
+}
+
 /// A converted film comes in pictures and sound, each in pieces of its own
 #[derive(Clone, Copy, Debug)]
 pub enum Track {
@@ -64,5 +89,34 @@ pub fn start(track: Track) -> PieceName {
     PieceName {
         file: format!("{}-start.mp4", track.letter()),
         at: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_key_says_what_a_viewer_sees() {
+        let mut quality = Quality {
+            maker: "chip".into(),
+            width: 1280,
+            height: 720,
+            bit_rate: 2_500_000,
+            codec: "h264".into(),
+            piece_length: 3.0,
+            sound: Some(1),
+            settings: 1,
+        };
+        let expected = Seen {
+            width: 1280,
+            height: 720,
+            bit_rate: 2_500_000,
+            sound: true,
+        };
+        assert_eq!(seen(&form("film", &quality).key), Some(expected));
+        quality.sound = None;
+        assert!(!seen(&form("film", &quality).key).unwrap().sound);
+        assert_eq!(seen("something else"), None);
     }
 }

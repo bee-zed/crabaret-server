@@ -3,7 +3,7 @@ use super::signed::Signed;
 use super::work::work;
 use super::{no, Ctx, Out};
 use crate::http::{done, empty, missing, ok, reply, Query};
-use crate::library::Kind;
+use crate::library::{Kind, Library};
 use crate::prepare;
 use crate::util::norm_id;
 use crate::{addon, cache, live, App};
@@ -161,11 +161,37 @@ pub(super) async fn pin_cached(r: &Signed<'_>, group: &str, pinned: bool) -> Out
     })
 }
 
+/// The cache's own report, with what only the rest of the server knows: which film each group is,
+/// what its quality is
 async fn cache_report(app: &App) -> Response {
-    match app.cache.report().await {
-        Some(report) => ok(json!(report)),
-        None => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    let Some(report) = app.cache.report().await else {
+        return empty(StatusCode::INTERNAL_SERVER_ERROR);
+    };
+    let library = app.library();
+    let mut all = json!(report);
+    for (group, told) in report.groups.iter().zip(
+        all["Groups"]
+            .as_array_mut()
+            .expect("the groups of a report are a list"),
+    ) {
+        told["Name"] = json!(film_name(&library, &group.owner));
+        let seen = cache::transcode::seen(&group.key);
+        told["Width"] = json!(seen.as_ref().map(|s| s.width));
+        told["Height"] = json!(seen.as_ref().map(|s| s.height));
+        told["BitRate"] = json!(seen.as_ref().map(|s| s.bit_rate));
+        told["HasSound"] = json!(seen.as_ref().map(|s| s.sound));
     }
+    ok(all)
+}
+
+/// The item's name, an episode's after its series'. None when it is no longer in the library.
+fn film_name(library: &Library, id: &str) -> Option<String> {
+    let item = library.get(id)?;
+    let series = item.series.as_deref().and_then(|s| library.get(s));
+    Some(match series {
+        Some(series) => format!("{} - {}", series.name, item.name),
+        None => item.name.clone(),
+    })
 }
 
 /// Anything that is not understood is refused: a slip must never empty more than was meant

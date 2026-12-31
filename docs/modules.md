@@ -231,7 +231,7 @@ A refusal is 400 with `{"error": "..."}`.
 | `Limits` | `TotalBytes`, `Days`, `SpareBytes` |
 | `Bytes`, `FreeBytes` | Used by stored pieces, and free on the storage |
 | `Kinds` | For each: `Kind`, `Bytes`, `LimitBytes` (what it may really use) |
-| `Groups` | `Id`, `Kind`, `Owner`, `Key`, `Bytes`, `Pieces` (stored files, start pieces included), `LastUsed` (Unix seconds), `Pinned`, `Open` (somebody watches it) |
+| `Groups` | `Id`, `Kind`, `Owner`, `Key`, `Bytes`, `Pieces` (stored files, start pieces included), `LastUsed` (Unix seconds), `Pinned`, `Open` (somebody watches it), `Name` (the film's; an episode's after its series'; `null` when it is no longer in the library), `Width`, `Height`, `BitRate` (picture bits a second), `HasSound` |
 
 ### Where the code is
 

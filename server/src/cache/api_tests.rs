@@ -124,6 +124,40 @@ async fn an_administrator_sees_what_the_cache_holds() {
 }
 
 #[tokio::test]
+async fn the_report_names_the_films_and_their_quality() {
+    let files = [
+        "films/One (2001).mp4",
+        "series/Show/Season 01/Show S01E02 Two.mp4",
+    ];
+    let libraries = [
+        ("Films", "movies", "films"),
+        ("Series", "tvshows", "series"),
+    ];
+    let server = Server::new(&files, &libraries).await;
+    let film = fill(&server, &item(&server, "One").await, 1);
+    let episodes = server
+        .get("/Items?includeItemTypes=Episode&recursive=true")
+        .await;
+    let episode = &episodes["Items"][0];
+    let text = |k: &str| episode[k].as_str().unwrap();
+    let episode_form = fill(&server, text("Id"), 1);
+    let gone = fill(&server, &"1".repeat(32), 1);
+
+    let r = server.get("/Crabaret/Cache").await;
+    let of = |form: &Form| group(&r, &form.id()).unwrap().clone();
+    let one = of(&film);
+    assert_eq!(one["Name"], "One");
+    assert_eq!(
+        [&one["Width"], &one["Height"], &one["BitRate"]],
+        [854, 480, 2_000_000]
+    );
+    assert_eq!(one["HasSound"], true);
+    let name = format!("{} - {}", text("SeriesName"), text("Name"));
+    assert_eq!(of(&episode_form)["Name"], name);
+    assert_eq!(of(&gone)["Name"], Value::Null);
+}
+
+#[tokio::test]
 async fn an_administrator_empties_the_cache_or_a_part_of_it() {
     let server = Server::new(&[], &[]).await;
     let (a, b) = ("a".repeat(32), "b".repeat(32));
