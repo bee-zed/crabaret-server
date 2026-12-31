@@ -247,6 +247,11 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("GET", ["crabaret", "update"]) => admin::update(&r)?,
         ("POST", ["crabaret", "update"]) => admin::check_update(&r).await?,
         ("DELETE", ["crabaret", "prepared"]) => admin::delete_prepared(&r).await?,
+        ("GET", ["crabaret", "cache"]) => admin::cache(&r).await?,
+        ("DELETE", ["crabaret", "cache"]) => admin::empty_cache(&r).await?,
+        ("POST" | "DELETE", ["crabaret", "cache", "pin", id]) => {
+            admin::pin_cached(&r, id, m == "POST").await?
+        }
         ("GET", ["localization", "cultures"]) => system::cultures()?,
         ("GET", ["localization", "options"]) => {
             ok(json!([{ "Name": "English", "Value": "en-US" }]))

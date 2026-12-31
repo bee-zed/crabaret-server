@@ -45,6 +45,10 @@ impl Query {
             .map(String::as_str)
             .filter(|v| !v.is_empty())
     }
+    /// The names given, in lower case
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.0.keys().map(String::as_str)
+    }
     pub fn set(&mut self, k: &str, v: String) {
         self.0.insert(k.into(), vec![v]);
     }

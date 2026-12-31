@@ -46,8 +46,8 @@ pub(super) struct Open {
 
 pub(super) struct Group {
     pub(super) kind: String,
-    owner: String,
-    key: String,
+    pub(super) owner: String,
+    pub(super) key: String,
     /// About the file it was made from
     facts: Option<Facts>,
     /// Unix seconds
@@ -56,7 +56,7 @@ pub(super) struct Group {
     /// `used` as the table has it
     written: i64,
     /// Whether the table has a row for it. It gets one with its first stored piece.
-    row: bool,
+    pub(super) row: bool,
     pub(super) pinned: bool,
     /// The stored pieces: their size together, and how many
     pub(super) bytes: u64,
@@ -165,7 +165,7 @@ impl Manager {
         self.folder.join(kind).join(id)
     }
     /// Writes a group's row
-    fn save(&mut self, id: &str) -> bool {
+    pub(super) fn save(&mut self, id: &str) -> bool {
         let Some(g) = self.groups.get_mut(id) else {
             return false;
         };
@@ -365,7 +365,7 @@ impl Manager {
 
     /// Takes away every piece of a group, stored and held. Somebody who watches it keeps watching.
     /// False when the files could not be deleted.
-    fn empty_group(&mut self, id: &str) -> bool {
+    pub(super) fn empty_group(&mut self, id: &str) -> bool {
         let folder = self.path(id);
         let Some(g) = self.groups.get_mut(id) else {
             return true;

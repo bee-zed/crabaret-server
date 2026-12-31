@@ -13,6 +13,7 @@
 // used by its tests only.
 #![allow(dead_code)]
 
+mod admin;
 #[cfg(test)]
 mod api_tests;
 mod clean;
@@ -23,6 +24,8 @@ mod source;
 #[cfg(test)]
 mod tests;
 pub mod transcode;
+
+pub use admin::{Filter, Report};
 
 use crate::config::Config;
 use manager::{Manager, Pieces, Slot};
@@ -152,6 +155,13 @@ enum Message {
     Limits(Limits),
     ForgetOwner(String),
     KeepOnly(HashSet<String>),
+    Report(oneshot::Sender<Report>),
+    Empty(Filter, oneshot::Sender<Result<(), String>>),
+    Pin {
+        group: String,
+        pinned: bool,
+        reply: oneshot::Sender<Result<(), String>>,
+    },
     /// Writes down what is only in memory, and ends the manager
     Stop(oneshot::Sender<()>),
     /// Answered when everything sent before has been done
@@ -240,6 +250,30 @@ impl Cache {
     pub fn keep_only(&self, owners: HashSet<String>) {
         self.send(Message::KeepOnly(owners))
     }
+    /// Sends a question and waits for the answer. None when the manager has stopped.
+    async fn ask<T>(&self, question: impl FnOnce(oneshot::Sender<T>) -> Message) -> Option<T> {
+        let (reply, answer) = oneshot::channel();
+        self.send(question(reply));
+        answer.await.ok()
+    }
+    /// What the cache holds
+    pub async fn report(&self) -> Option<Report> {
+        self.ask(Message::Report).await
+    }
+    /// Deletes the groups that the filter names
+    pub async fn empty(&self, filter: Filter) -> Result<(), String> {
+        let asked = self.ask(|reply| Message::Empty(filter, reply)).await;
+        asked.ok_or("The cache is not there.")?
+    }
+    pub async fn pin(&self, group: &str, pinned: bool) -> Result<(), String> {
+        let group = group.to_string();
+        let asked = self.ask(|reply| Message::Pin {
+            group,
+            pinned,
+            reply,
+        });
+        asked.await.ok_or("The cache is not there.")?
+    }
     /// Waits until the manager has done all it was told
     #[cfg(test)]
     pub fn settle(&self) {
@@ -250,9 +284,7 @@ impl Cache {
     }
     /// Writes down what is only in memory and ends the manager
     pub async fn stop(&self) {
-        let (reply, done) = oneshot::channel();
-        self.send(Message::Stop(reply));
-        let _ = done.await;
+        self.ask(Message::Stop).await;
     }
 }
 
@@ -398,6 +430,19 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
             Some(Message::Limits(limits)) => manager.set_limits(limits),
             Some(Message::ForgetOwner(owner)) => manager.forget(|o| o == owner),
             Some(Message::KeepOnly(owners)) => manager.forget(|o| !owners.contains(o)),
+            Some(Message::Report(reply)) => {
+                let _ = reply.send(manager.report());
+            }
+            Some(Message::Empty(filter, reply)) => {
+                let _ = reply.send(manager.empty(&filter));
+            }
+            Some(Message::Pin {
+                group,
+                pinned,
+                reply,
+            }) => {
+                let _ = reply.send(manager.pin(&group, pinned));
+            }
             Some(Message::Stop(reply)) => {
                 manager.flush();
                 let _ = reply.send(());

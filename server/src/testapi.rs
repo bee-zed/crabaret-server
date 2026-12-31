@@ -61,6 +61,20 @@ impl Server {
         server.token = v.1["AccessToken"].as_str().unwrap().into();
         server
     }
+    /// Signs in as an ordinary user, who is made for this
+    pub async fn become_ordinary(&mut self) {
+        self.app
+            .store
+            .add_user("kim", "", "", "pw1234", false)
+            .unwrap();
+        self.token.clear();
+        let sign_in = json!({ "Username": "kim", "Pw": "pw1234" });
+        let v = self.post("/Users/AuthenticateByName", sign_in).await;
+        self.token = v.1["AccessToken"].as_str().unwrap().into();
+    }
+    pub fn sign_out(&mut self) {
+        self.token.clear()
+    }
     pub fn scan(&self) {
         self.app.read_once(true);
     }

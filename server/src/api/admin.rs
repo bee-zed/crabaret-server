@@ -2,11 +2,11 @@
 use super::signed::Signed;
 use super::work::work;
 use super::{no, Ctx, Out};
-use crate::http::{done, empty, missing, ok, reply};
+use crate::http::{done, empty, missing, ok, reply, Query};
 use crate::library::Kind;
 use crate::prepare;
 use crate::util::norm_id;
-use crate::{addon, live, App};
+use crate::{addon, cache, live, App};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -132,6 +132,61 @@ fn refused(why: impl Into<String>) -> Response {
 
 fn converter_status(app: &App) -> Value {
     app.converter.status(cfg!(target_os = "android"))
+}
+
+/// What the cache holds
+pub(super) async fn cache(r: &Signed<'_>) -> Out {
+    r.admin()?;
+    Ok(cache_report(r.c.app).await)
+}
+
+/// Empties the cache, or the part of it that the address names: `kind`, `owner`, `group`
+pub(super) async fn empty_cache(r: &Signed<'_>) -> Out {
+    r.admin()?;
+    let filter = match cache_filter(&r.c.q) {
+        Ok(f) => f,
+        Err(why) => return no(refused(why)),
+    };
+    Ok(match r.c.app.cache.empty(filter).await {
+        Ok(()) => cache_report(r.c.app).await,
+        Err(why) => refused(why),
+    })
+}
+
+pub(super) async fn pin_cached(r: &Signed<'_>, group: &str, pinned: bool) -> Out {
+    r.admin()?;
+    Ok(match r.c.app.cache.pin(group, pinned).await {
+        Ok(()) => done(),
+        Err(why) => refused(why),
+    })
+}
+
+async fn cache_report(app: &App) -> Response {
+    match app.cache.report().await {
+        Some(report) => ok(json!(report)),
+        None => empty(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+/// Anything that is not understood is refused: a slip must never empty more than was meant
+fn cache_filter(q: &Query) -> Result<cache::Filter, String> {
+    let mut filter = cache::Filter::default();
+    for name in q.names() {
+        // The sign-in may come in the address too
+        if matches!(name, "apikey" | "api_key") {
+            continue;
+        }
+        let value = q.get(name).ok_or_else(|| format!("{name} is empty."))?;
+        let not_valid = || format!("{name} is not valid.");
+        match name {
+            "kind" if cache::KINDS.contains(&value) => filter.kind = Some(value.into()),
+            "owner" => filter.owner = Some(norm_id(value).ok_or_else(not_valid)?),
+            "group" => filter.group = Some(norm_id(value).ok_or_else(not_valid)?),
+            "kind" => return Err(not_valid()),
+            _ => return Err(format!("There is no {name} to empty by.")),
+        }
+    }
+    Ok(filter)
 }
 
 pub(super) fn update(r: &Signed) -> Out {
