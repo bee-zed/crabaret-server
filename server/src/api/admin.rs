@@ -162,7 +162,7 @@ pub(super) async fn pin_cached(r: &Signed<'_>, group: &str, pinned: bool) -> Out
 }
 
 /// The cache's own report, with what only the rest of the server knows: which film each group is,
-/// what its quality is
+/// in words what its quality is, and what fills the cache here
 async fn cache_report(app: &App) -> Response {
     let Some(report) = app.cache.report().await else {
         return empty(StatusCode::INTERNAL_SERVER_ERROR);
@@ -181,6 +181,9 @@ async fn cache_report(app: &App) -> Response {
         told["BitRate"] = json!(seen.as_ref().map(|s| s.bit_rate));
         told["HasSound"] = json!(seen.as_ref().map(|s| s.sound));
     }
+    // Only the phone's converting fills it so far. Whether the owner has that switched off is in
+    // the settings.
+    all["FilledBy"] = json!(app.control.is_some().then_some("phone"));
     ok(all)
 }
 

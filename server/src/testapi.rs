@@ -28,6 +28,17 @@ impl Server {
     /// Makes `files`, each of one byte, and reads them as the `libraries`: name, kind and folder.
     /// The first user is an administrator and is signed in.
     pub async fn new(files: &[&str], libraries: &[(&str, &str, &str)]) -> Server {
+        Server::started(files, libraries, Some(CONTROL)).await
+    }
+    /// The same, but run by no program: as on a computer, where no phone converts
+    pub async fn alone(files: &[&str], libraries: &[(&str, &str, &str)]) -> Server {
+        Server::started(files, libraries, None).await
+    }
+    async fn started(
+        files: &[&str],
+        libraries: &[(&str, &str, &str)],
+        control: Option<&str>,
+    ) -> Server {
         let dir = std::env::temp_dir().join(format!("api-{}", random_hex(8)));
         fs::create_dir_all(&dir).unwrap();
         let dir = crate::platform::plain(dir);
@@ -48,7 +59,7 @@ impl Server {
         let store = Store::open(&dir.join("data")).unwrap();
         store.add_user("boss", "", "", "pw1234", true).unwrap();
         let mut app = App::new(store, dir.join("data"), c, conf_path);
-        app.control = Some(CONTROL.into());
+        app.control = control.map(str::to_string);
         let app = Arc::new(app);
         let mut server = Server {
             app,

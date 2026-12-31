@@ -144,6 +144,7 @@ async fn the_report_names_the_films_and_their_quality() {
     let gone = fill(&server, &"1".repeat(32), 1);
 
     let r = server.get("/Crabaret/Cache").await;
+    assert_eq!(r["FilledBy"], "phone");
     let of = |form: &Form| group(&r, &form.id()).unwrap().clone();
     let one = of(&film);
     assert_eq!(one["Name"], "One");
@@ -155,6 +156,9 @@ async fn the_report_names_the_films_and_their_quality() {
     let name = format!("{} - {}", text("SeriesName"), text("Name"));
     assert_eq!(of(&episode_form)["Name"], name);
     assert_eq!(of(&gone)["Name"], Value::Null);
+
+    let server = Server::alone(&[], &[]).await;
+    assert_eq!(server.get("/Crabaret/Cache").await["FilledBy"], Value::Null);
 }
 
 #[tokio::test]
