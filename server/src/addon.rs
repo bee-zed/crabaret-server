@@ -1,6 +1,6 @@
 //! The "Converter (FFmpeg)" add-on: finding an FFmpeg on this computer and making sure that it can
-//! do the job. FFmpeg is not part of this program, and no film is handed to one that has not passed
-//! these checks.
+//! do the job. FFmpeg is not part of this program (the packages put one beside it), and no film is
+//! handed to one that has not passed these checks.
 use crate::{ffmpeg, install, live, platform, probe, util::*, App};
 use serde_json::{json, Value};
 use std::{
@@ -55,6 +55,8 @@ impl State {
 pub enum Source {
     /// Named in config.json, or found on the computer
     System,
+    /// Beside the server's program, put there by the package
+    Included,
     /// Downloaded by this server: see install.rs
     Added,
 }
@@ -62,6 +64,7 @@ impl Source {
     fn name(self) -> &'static str {
         match self {
             Source::System => "system",
+            Source::Included => "included",
             Source::Added => "added",
         }
     }
@@ -150,6 +153,8 @@ pub struct Converter {
     addons: PathBuf,
     state: Mutex<State>,
     job: Arc<Mutex<Option<Job>>>,
+    /// The folder of the server's program, where a package puts its FFmpeg
+    beside: Option<PathBuf>,
     /// What was wrong with those passed over, when another one is used
     passed_over: Mutex<String>,
     /// What this server may add on this computer, if there is such a thing
@@ -168,6 +173,9 @@ impl Converter {
             addons: data.join("addons"),
             state: Default::default(),
             job: Default::default(),
+            beside: std::env::current_exe()
+                .ok()
+                .and_then(|program| program.parent().map(Path::to_path_buf)),
             passed_over: Default::default(),
             build: install::ours(),
             failed: Default::default(),
@@ -187,7 +195,12 @@ impl Converter {
         }
     }
     pub fn can_install(&self) -> bool {
-        self.build.is_some()
+        self.build.is_some() && !self.uses_included()
+    }
+    /// Whether the FFmpeg that came with the server is the one in use: one that was added would
+    /// never be run
+    pub fn uses_included(&self) -> bool {
+        self.found().is_some_and(|f| f.source == Source::Included)
     }
     pub fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
@@ -220,6 +233,7 @@ impl Converter {
         let build = self.build.filter(|_| !phone);
         let passed_over = self.passed_over.lock().unwrap().clone();
         let failed = self.failed.lock().unwrap().clone();
+        let included = found.as_ref().is_some_and(|f| f.source == Source::Included);
         let (state, why) = match (&*self.state(), job) {
             _ if phone => ("unavailable", Some(PHONE.to_string())),
             (_, Some(Job::Downloading)) => ("downloading", None),
@@ -247,7 +261,7 @@ impl Converter {
                 Some(Job::Downloading) => self.done.load(Ordering::Relaxed),
                 _ => 0,
             },
-            "CanInstall": build.is_some(),
+            "CanInstall": build.is_some() && !included,
             // Whether there is something to remove, in use or not, working or not
             "Added": !phone && install::holds_one(&self.folder()),
             // Where the source code and licence of what would be downloaded are
@@ -310,6 +324,9 @@ impl Converter {
     ) -> Result<(), String> {
         if !install::holds_one(&self.folder()) {
             return Err(match self.found() {
+                Some(f) if f.source == Source::Included => {
+                    "It is not removed: this FFmpeg came with the server.".into()
+                }
                 Some(_) => {
                     "It is not ours to remove: this FFmpeg was on the computer already.".into()
                 }
@@ -332,8 +349,15 @@ impl Converter {
     /// Looks for an FFmpeg and writes down what it found. It runs other programs and waits for
     /// them: not for a thread that answers requests.
     fn detect(&self, configured: &str, path: Option<&OsStr>) {
-        let added = install::added(&self.folder(), self.build.as_ref());
-        let (state, passed_over) = look(configured, added, path, &self.addons, LIMIT);
+        let build = self.build.as_ref();
+        let own = Own {
+            included: self
+                .beside
+                .as_deref()
+                .and_then(|folder| install::included(folder, build)),
+            added: install::added(&self.folder(), build),
+        };
+        let (state, passed_over) = look(configured, own, path, &self.addons, LIMIT);
         *self.passed_over.lock().unwrap() = passed_over.join("; ");
         *self.state() = state;
         for why in passed_over {
@@ -388,22 +412,26 @@ pub fn add_one(app: &App, claim: Claim) {
 /// An FFmpeg to try, or what is said of one that is not to be run
 type Candidate = Result<(PathBuf, Source), String>;
 
-/// The FFmpegs to try, the best first: the one named in config.json, the added one, the one on the
-/// PATH
-fn candidates(
-    configured: &str,
+/// The server's own two FFmpegs, each if it has one: see install.rs
+#[derive(Default)]
+struct Own {
+    included: Option<Result<PathBuf, String>>,
     added: Option<Result<PathBuf, String>>,
-    path: Option<&OsStr>,
-) -> Vec<Candidate> {
+}
+
+/// The FFmpegs to try, the best first: the one named in config.json, the included one, the added one,
+/// the one on the PATH
+fn candidates(configured: &str, own: Own, path: Option<&OsStr>) -> Vec<Candidate> {
     let mut all = vec![];
     if !configured.is_empty() {
         all.push(Ok((PathBuf::from(configured), Source::System)));
     }
-    all.extend(added.map(|added| {
-        added
-            .map(|program| (program, Source::Added))
-            .map_err(|why| format!("the added FFmpeg: {why}"))
-    }));
+    for (one, source) in [(own.included, Source::Included), (own.added, Source::Added)] {
+        all.extend(one.map(|one| {
+            one.map(|program| (program, source))
+                .map_err(|why| format!("the {} FFmpeg: {why}", source.name()))
+        }));
+    }
     let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
     // The first on the PATH, as a shell would take it. A folder that is not written out in full
     // depends on where the server happens to be, and is passed over.
@@ -420,13 +448,13 @@ fn candidates(
 /// The first FFmpeg that passes, and why those before it did not
 fn look(
     configured: &str,
-    added: Option<Result<PathBuf, String>>,
+    own: Own,
     path: Option<&OsStr>,
     scratch: &Path,
     limit: Duration,
 ) -> (State, Vec<String>) {
     let mut wrong = vec![];
-    for candidate in candidates(configured, added, path) {
+    for candidate in candidates(configured, own, path) {
         let (program, source) = match candidate {
             Ok(candidate) => candidate,
             Err(why) => {
@@ -839,6 +867,141 @@ mod tests {
             assert!(began.elapsed() < Duration::from_secs(10));
         }
 
+        /// As little of an MP4 file as passes for a converted film
+        fn converted() -> Vec<u8> {
+            fn boxed(name: &str, parts: &[&[u8]]) -> Vec<u8> {
+                let inside = parts.concat();
+                let size = (inside.len() as u32 + 8).to_be_bytes();
+                [&size, name.as_bytes(), &inside].concat()
+            }
+            let track = |kind: &str, codec: &str| {
+                let handler = boxed("hdlr", &[&[0; 8], kind.as_bytes()]);
+                let units = 1000u32.to_be_bytes();
+                let times = boxed("mdhd", &[&[0; 12], &units, &[0; 8]]);
+                let list = boxed("stsd", &[&[0; 12], codec.as_bytes()]);
+                let tables = boxed("minf", &[&boxed("stbl", &[&list])]);
+                boxed("trak", &[&boxed("mdia", &[&handler, &times, &tables])])
+            };
+            let tracks = [track("vide", "avc1"), track("soun", "mp4a")];
+            [
+                boxed("ftyp", &[b"isom"]),
+                boxed("moov", &[&tracks[0], &tracks[1]]),
+                boxed("moof", &[]),
+                boxed("mdat", &[]),
+            ]
+            .concat()
+        }
+
+        /// A stand-in that passes all of `check`
+        fn passing(folder: &Folder) -> PathBuf {
+            let film = folder.0.join(format!("converted-{}.mp4", random_hex(4)));
+            std::fs::write(&film, converted()).unwrap();
+            stand_in(folder, None, &format!("cat '{}'", film.display()))
+        }
+
+        /// A build that says this file is the right one
+        fn build_of(program: &Path) -> install::Build {
+            let bytes = std::fs::read(program).unwrap();
+            let hash = ring::digest::digest(&ring::digest::SHA256, &bytes);
+            install::Build {
+                unpacked: bytes.len() as u64,
+                sha256: hex(hash.as_ref()).leak(),
+                ..install::BUILDS[0]
+            }
+        }
+
+        /// A converter that looks for the included one in `folder`, which holds a stand-in of
+        /// that version under its name, and takes it for the right one
+        fn with_included(folder: &Folder) -> (Converter, PathBuf) {
+            let program = folder.0.join(install::included_name());
+            std::fs::rename(passing(folder), &program).unwrap();
+            let mut converter = Converter::new(&folder.0);
+            converter.build = Some(build_of(&program));
+            converter.beside = Some(folder.0.clone());
+            (converter, program)
+        }
+
+        #[test]
+        fn the_order_they_are_tried_in() {
+            let one = |name: &str| Some(Ok(PathBuf::from(name)));
+            let path = Folder::new();
+            let on_path = passing(&path);
+            let name = path.0.join("ffmpeg");
+            std::fs::rename(on_path, &name).unwrap();
+            let own = Own {
+                included: one("/included"),
+                added: one("/added"),
+            };
+            let tried = candidates("/named", own, Some(path.0.as_os_str()));
+            assert_eq!(
+                tried,
+                [
+                    Ok((PathBuf::from("/named"), Source::System)),
+                    Ok((PathBuf::from("/included"), Source::Included)),
+                    Ok((PathBuf::from("/added"), Source::Added)),
+                    Ok((name, Source::System)),
+                ]
+            );
+        }
+
+        #[test]
+        fn the_included_one_is_used_before_an_added_one() {
+            let folder = Folder::new();
+            let (converter, program) = with_included(&folder);
+            // What an earlier version left: it is not looked into, and it is still there to remove
+            std::fs::create_dir_all(converter.folder().join("1.0")).unwrap();
+            converter.detect("", None);
+            let found = converter.found().expect("the included one passes");
+            assert_eq!(found.source, Source::Included);
+            assert_eq!(found.program, program);
+            let v = converter.status(false);
+            assert_eq!(v["State"], "ready");
+            assert_eq!(v["Source"], "included");
+            assert_eq!(v["Version"], "9.9");
+            assert_eq!(v["CanInstall"], false);
+            assert_eq!(v["Added"], true);
+            assert_eq!(v["Why"], Value::Null);
+            assert!(!converter.can_install());
+            // Remove takes the added one only, and then says that this one stays
+            converter.remove("", None, |_| {}).unwrap();
+            assert_eq!(converter.status(false)["Added"], false);
+            assert!(converter.uses_included() && program.is_file());
+            let said = converter.remove("", None, |_| {}).unwrap_err();
+            assert!(said.contains("came with the server"), "{said}");
+            // The one named in config.json goes first
+            let named = passing(&folder);
+            converter.detect(named.to_str().unwrap(), None);
+            let found = converter.found().unwrap();
+            assert!(found.configured && found.source == Source::System);
+            assert!(converter.can_install());
+        }
+
+        #[test]
+        fn another_file_beside_the_program_is_passed_over() {
+            let folder = Folder::new();
+            let (converter, program) = with_included(&folder);
+            // The same size, and one letter another
+            let changed = std::fs::read_to_string(&program)
+                .unwrap()
+                .replace("9.9", "9.8");
+            std::fs::write(&program, changed).unwrap();
+            let path = Folder::new();
+            std::fs::rename(passing(&path), path.0.join("ffmpeg")).unwrap();
+            converter.detect("", Some(path.0.as_os_str()));
+            let v = converter.status(false);
+            assert_eq!(v["Source"], "system");
+            assert_eq!(v["CanInstall"], true);
+            let why = v["Why"].as_str().unwrap();
+            assert!(why.starts_with("the included FFmpeg: it is not"), "{why}");
+            assert_reason(why);
+            // Nothing else there: that is why it does not work, and one can still be added
+            converter.detect("", None);
+            let v = converter.status(false);
+            assert_eq!(v["State"], "failed");
+            assert_eq!(v["CanInstall"], true);
+            assert_reason(v["Why"].as_str().unwrap());
+        }
+
         #[test]
         fn garbage_and_nothing() {
             let folder = Folder::new();
@@ -850,11 +1013,14 @@ mod tests {
             let said = check(&program, Source::System, &garbage, LIMIT).unwrap_err();
             assert!(said.contains("test file cannot be written"), "{said}");
             assert_reason(&said);
-            let none = |path: &str| look("", None, Some(OsStr::new(path)), &folder.0, LIMIT).0;
+            let none = |path: &str| {
+                let path = Some(OsStr::new(path));
+                look("", Own::default(), path, &folder.0, LIMIT).0
+            };
             assert!(matches!(none("/nowhere"), State::Absent));
             // A folder that is not written out in full is passed over
             assert!(matches!(none("."), State::Absent));
-            let named = look("ffmpeg", None, None, &folder.0, LIMIT).0;
+            let named = look("ffmpeg", Own::default(), None, &folder.0, LIMIT).0;
             let State::Failed(why) = named else {
                 panic!("{named:?}");
             };
@@ -867,23 +1033,29 @@ mod tests {
     fn the_computers_own_ffmpeg_passes() {
         let folder = Folder::new();
         let path = std::env::var_os("PATH");
-        let Some(Ok((program, source))) = candidates("", None, path.as_deref()).pop() else {
+        let Some(Ok((program, source))) = candidates("", Own::default(), path.as_deref()).pop()
+        else {
             eprintln!("note: skipped, there is no ffmpeg here");
             return;
         };
         let found = check(&program, source, &folder.0, LIMIT).unwrap();
         assert!(found.reads("ac3") && found.reads("aac"));
         // Whether it is in use because config.json names it
-        let named =
-            |configured: &str| match look(configured, None, path.as_deref(), &folder.0, LIMIT).0 {
+        let named = |configured: &str| {
+            let own = Own::default();
+            match look(configured, own, path.as_deref(), &folder.0, LIMIT).0 {
                 State::Ready(found) => found.configured,
                 state => panic!("{state:?}"),
-            };
+            }
+        };
         assert!(named(program.to_str().unwrap()));
         assert!(!named(""));
         // An added one that was changed is passed over for it, and that is said
-        let added = Some(Err("it has been changed".to_string()));
-        let (state, passed_over) = look("", added, path.as_deref(), &folder.0, LIMIT);
+        let own = Own {
+            added: Some(Err("it has been changed".to_string())),
+            ..Own::default()
+        };
+        let (state, passed_over) = look("", own, path.as_deref(), &folder.0, LIMIT);
         assert!(matches!(state, State::Ready(f) if f.source == Source::System));
         assert_eq!(passed_over, ["the added FFmpeg: it has been changed"]);
     }

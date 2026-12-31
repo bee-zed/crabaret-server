@@ -87,6 +87,11 @@ pub(super) fn install_converter(r: &Signed) -> Out {
     r.admin()?;
     let a = r.c.app.clone();
     let claim = claim_converter(&a, addon::Job::Downloading)?;
+    if a.converter.uses_included() {
+        return no(refused(
+            "The converter that came with the server is in use, so there is nothing to install.",
+        ));
+    }
     if !a.converter.can_install() {
         return no(refused(addon::sentence(addon::NO_BUILD)));
     }

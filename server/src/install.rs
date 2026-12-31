@@ -1,5 +1,6 @@
-//! The FFmpeg that this server adds for itself, when an administrator asks for it: what it has to
-//! be is compiled into the server, and nothing else is run.
+//! The FFmpeg that comes with the server's packages, or that it adds for itself when an
+//! administrator asks for it: what it has to be is compiled into the server, and nothing else is run
+//! as one of these two. packaging/ffmpeg.sh reads the same table.
 use crate::{platform, update, util::*};
 use ring::digest;
 use std::{
@@ -89,6 +90,28 @@ pub fn about(build: &Build) -> Option<String> {
 pub fn place(folder: &Path, build: &Build) -> PathBuf {
     let name = format!("ffmpeg{}", std::env::consts::EXE_SUFFIX);
     folder.join(build.version).join(name)
+}
+
+/// The name of the FFmpeg that the packages put beside the server's program
+pub fn included_name() -> String {
+    format!("crabaret-ffmpeg{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// The FFmpeg that came with the server, if the file in `folder` is this computer's build; or why it
+/// is not run. None: there is no such file.
+pub fn included(folder: &Path, build: Option<&Build>) -> Option<Result<PathBuf, String>> {
+    let program = folder.join(included_name());
+    if !program.exists() {
+        return None;
+    }
+    Some(match build {
+        Some(build) if is(&program, build.unpacked, build.sha256) => Ok(program),
+        Some(_) => Err(
+            "it is not the FFmpeg that this version of the server was made for, so it is not used"
+                .into(),
+        ),
+        None => Err("this server has no build to compare it with, so it is not used".into()),
+    })
 }
 
 /// Whether anything was added: each version has a folder of its own
