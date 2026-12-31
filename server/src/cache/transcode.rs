@@ -17,20 +17,21 @@ pub struct Quality {
     pub codec: String,
     /// Seconds of film in each piece
     pub piece_length: f64,
-    /// Which sound track of the film
-    pub sound: usize,
+    /// Which sound track of the film, or none: a film may be converted without sound
+    pub sound: Option<usize>,
     /// The maker's code raises this whenever its settings change in a way that changes what comes out
     pub settings: u32,
 }
 
 /// The group of one film in one quality. `item` is the film's id.
 pub fn form(item: &str, q: &Quality) -> Form {
+    let sound = q.sound.map_or("none".to_string(), |n| n.to_string());
     Form {
         kind: KIND,
         owner: item.to_string(),
         key: format!(
-            "by={} {}x{} rate={} codec={} piece={:.6} sound={} settings={}",
-            q.maker, q.width, q.height, q.bit_rate, q.codec, q.piece_length, q.sound, q.settings
+            "by={} {}x{} rate={} codec={} piece={:.6} sound={sound} settings={}",
+            q.maker, q.width, q.height, q.bit_rate, q.codec, q.piece_length, q.settings
         ),
     }
 }

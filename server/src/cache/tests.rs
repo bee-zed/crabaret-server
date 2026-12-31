@@ -162,7 +162,7 @@ fn film(item: &str) -> Form {
             bit_rate: 2_000_000,
             codec: "h264".into(),
             piece_length: 3.0,
-            sound: 1,
+            sound: Some(1),
             settings: 1,
         },
     )
@@ -189,6 +189,21 @@ fn a_form_has_one_id_and_everything_in_its_key_counts() {
         one.key,
         "by=chip 854x480 rate=2000000 codec=h264 piece=3.000000 sound=1 settings=1"
     );
+    let silent = form(
+        "a",
+        &Quality {
+            maker: "chip".into(),
+            width: 854,
+            height: 480,
+            bit_rate: 2_000_000,
+            codec: "h264".into(),
+            piece_length: 3.0,
+            sound: None,
+            settings: 1,
+        },
+    );
+    assert!(silent.key.contains(" sound=none "));
+    assert_ne!(silent.id(), one.id());
 }
 
 #[test]

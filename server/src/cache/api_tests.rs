@@ -17,7 +17,7 @@ fn film(item: &str) -> Form {
             bit_rate: 2_000_000,
             codec: "h264".into(),
             piece_length: 3.0,
-            sound: 1,
+            sound: Some(1),
             settings: 1,
         },
     )
