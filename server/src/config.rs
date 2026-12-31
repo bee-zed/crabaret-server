@@ -193,6 +193,15 @@ pub struct Config {
     /// found by itself. Set by hand in this file only: the settings pages do not take it, or a
     /// stolen administrator sign-in could run any program.
     pub ffmpeg_path: String,
+    /// The most the cache of converted pieces may take. 0 turns it off.
+    pub cache_gb: u64,
+    /// The most converted films may take of it, when they have a limit of their own. Never more
+    /// than `cache_gb`.
+    pub cache_transcode_gb: Option<u64>,
+    /// What nobody used for this many days goes from the cache
+    pub cache_days: u64,
+    /// Free space the cache leaves on the storage
+    pub cache_spare_gb: u64,
     /// The first administrator may be created from the web app or another device. Turns itself off
     /// once there is one.
     pub set_up_from_other_devices: bool,
@@ -227,6 +236,10 @@ impl Default for Config {
             prepare_gb: 10,
             convert_live: true,
             ffmpeg_path: String::new(),
+            cache_gb: 5,
+            cache_transcode_gb: None,
+            cache_days: 30,
+            cache_spare_gb: 2,
             set_up_from_other_devices: false,
             open_sign_up: false,
             sign_up_approval: true,

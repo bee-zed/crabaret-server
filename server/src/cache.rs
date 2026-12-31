@@ -22,6 +22,7 @@ mod source;
 mod tests;
 pub mod transcode;
 
+use crate::config::Config;
 use manager::{Manager, Pieces, Slot};
 use source::Facts;
 use std::{
@@ -60,6 +61,16 @@ pub struct Limits {
     pub spare: u64,
 }
 impl Limits {
+    /// The limits that the settings ask for
+    pub fn from_config(c: &Config) -> Limits {
+        let bytes = |gb: u64| gb.saturating_mul(1 << 30);
+        Limits {
+            total: bytes(c.cache_gb),
+            transcode: c.cache_transcode_gb.map(bytes),
+            days: c.cache_days,
+            spare: bytes(c.cache_spare_gb),
+        }
+    }
     /// What a kind may use: its own limit, but never more than the whole cache's
     pub fn of(&self, kind: &str) -> u64 {
         let own = match kind {

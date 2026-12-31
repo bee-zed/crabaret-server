@@ -120,6 +120,8 @@ pub struct App {
     pub watching: Mutex<Vec<live::Live>>,
     /// the FFmpeg that converts films' sound, if there is one
     pub converter: addon::Converter,
+    /// what was converted, kept for the next time
+    pub cache: cache::Cache,
     /// films the phone has turned out not to manage
     pub unfit: Mutex<std::collections::HashMap<String, String>>,
     pub changing: Mutex<()>,
@@ -144,6 +146,12 @@ impl App {
     /// A server that has read nothing yet. What the start options say is set by the caller.
     pub fn new(store: store::Store, dir: PathBuf, c: config::Config, conf_path: PathBuf) -> App {
         let converter = addon::Converter::new(&dir);
+        let cache = cache::Cache::start(
+            &dir.join("server.db"),
+            cache::folder(&dir),
+            cache::World::real(),
+            cache::Limits::from_config(&c),
+        );
         App {
             store,
             dir,
@@ -164,6 +172,7 @@ impl App {
             converting: Mutex::new(Value::Null),
             watching: Default::default(),
             converter,
+            cache,
             unfit: Default::default(),
             changing: Mutex::new(()),
             made: Default::default(),
@@ -220,6 +229,7 @@ impl App {
             address,
             ..config::Config::load(&self.conf_path)?
         };
+        self.cache.set_limits(cache::Limits::from_config(&new));
         *self.conf.write().unwrap() = new;
         self.forget_folders();
         self.scan();
@@ -619,4 +629,6 @@ async fn run(app: Arc<App>, parent: bool) {
     live::close(&app, |_| true);
     app.store.reading.stop();
     app.flush();
+    // Waited for, so that what the cache keeps in memory is written before the program ends
+    app.cache.stop().await;
 }
