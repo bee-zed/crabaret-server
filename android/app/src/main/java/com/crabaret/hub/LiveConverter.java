@@ -13,6 +13,7 @@ import org.json.*;
 /**
  * Converts a film while somebody watches it: from any piece on, picture and one sound side by side, only a little ahead of the viewer.
  * All pieces lie on one grid (piece n begins at n times the piece length), so pieces made in different runs fit together.
+ * Nothing is written to a file here: each finished piece is handed to the server, which decides what becomes of it.
  */
 final class LiveConverter {
     interface Watch {
@@ -22,16 +23,18 @@ final class LiveConverter {
         int until();
         /** Waits until something changes, or a little while */
         void rest() throws InterruptedException;
+        /** Hands over a finished piece, named as in the playlists. Returns when the server has taken it. */
+        void take(String name, byte[] piece) throws IOException;
     }
     /** With no new wish for this long, the chip is given back. A new run begins when the viewer needs more. */
     private static final long IDLE = 30_000;
     /** Chips write the asked key picture a few pictures too early or too late. A quarter of a second early still counts. */
     private static final long EARLY = Fmp4.VIDEO_SCALE / 4;
     private final JSONObject job;
-    private final File out;
     private final Watch watch;
     private final double piece, seconds;
-    private final int from, count;
+    /** The run makes pieces from `from` and stops before `endPiece`: the server has that one already, or the film has no more */
+    private final int from, endPiece, count;
     private volatile Exception wrong;
     private volatile boolean idle;
     String report = "";
@@ -39,16 +42,15 @@ final class LiveConverter {
     LiveConverter(JSONObject job, Watch watch) throws JSONException {
         this.job = job;
         this.watch = watch;
-        out = new File(job.getString("output"));
         piece = job.getDouble("pieceSeconds");
         seconds = job.getDouble("seconds");
         from = job.getInt("from");
+        endPiece = job.getInt("end");
         count = job.getInt("count");
     }
     private void check() { if (wrong != null || idle || watch.stop()) throw new CancellationException(); }
 
     void run() throws Exception {
-        if (!out.isDirectory() && !out.mkdirs()) throw new IOException("cannot write to " + out);
         JSONObject s = job.optJSONObject("audio");
         Thread t = null;
         if (s != null) {
@@ -69,16 +71,8 @@ final class LiveConverter {
         boolean full;
         Row(String name, int scale) { this.name = name; this.scale = scale; }
         long begin(int k) { return Math.round(k * piece * scale); }
-        File file(int k) { return new File(out, String.format(Locale.ROOT, "%s-%05d.m4s", name, k)); }
-        void put(File f, byte[] b) throws IOException {
-            File t = new File(out, name + ".new");
-            try (FileOutputStream o = new FileOutputStream(t)) { o.write(b); }
-            if (!t.renameTo(f)) throw new IOException("cannot save " + f.getName());
-        }
-        void start(byte[] init) throws IOException {
-            File f = new File(out, name + "-start.mp4");
-            if (!f.exists() || !Arrays.equals(java.nio.file.Files.readAllBytes(f.toPath()), init)) put(f, init);
-        }
+        String file(int k) { return String.format(Locale.ROOT, "%s-%05d.m4s", name, k); }
+        void start(byte[] init) throws IOException { watch.take(name + "-start.mp4", init); }
         /** Adds one sample. `slack`: how much earlier than the grid a piece may begin. */
         void add(Fmp4.Sample s, long slack) throws IOException, InterruptedException {
             if (!now.isEmpty()) {
@@ -89,17 +83,17 @@ final class LiveConverter {
                 if (s.key && n < count - 1 && s.at >= begin(n + 1) - slack) {
                     flush();
                     // After a late key picture one piece may have been jumped over; its time is in the one before
-                    while (n < count - 1 && s.at >= begin(n + 1) - slack) still(s);
-                    if (file(n).exists()) { full = true; return; }
+                    while (n < endPiece && n < count - 1 && s.at >= begin(n + 1) - slack) still(s);
+                    if (n >= endPiece) { full = true; return; }
                     long since = SystemClock.elapsedRealtime();
                     while (n > watch.until()) { check(); if (SystemClock.elapsedRealtime() - since > IDLE) { idle = true; check(); } watch.rest(); }
                 }
             }
             now.add(s);
         }
-        void flush() throws IOException { put(file(n++), Fmp4.piece(n, now)); now.clear(); }
+        void flush() throws IOException { watch.take(file(n++), Fmp4.piece(n, now)); now.clear(); }
         /** A piece that shows one picture, where the film has none */
-        void still(Fmp4.Sample key) throws IOException { put(file(n), Fmp4.piece(n + 1, Collections.singletonList(new Fmp4.Sample(key.data, begin(n), begin(n + 1) - begin(n), true)))); n++; }
+        void still(Fmp4.Sample key) throws IOException { watch.take(file(n), Fmp4.piece(n + 1, Collections.singletonList(new Fmp4.Sample(key.data, begin(n), begin(n + 1) - begin(n), true)))); n++; }
     }
 
     // ---- pictures
@@ -178,7 +172,7 @@ final class LiveConverter {
                         if (key == null) throw new Converter.Refused("the video chip cannot read this film");
                         if (!p.now.isEmpty()) { p.now.get(p.now.size() - 1).length = 2 * slack; p.flush(); }
                         // The sound may be longer than the picture
-                        while (p.n < count) { check(); p.still(key); }
+                        while (p.n < endPiece) { check(); p.still(key); }
                         say(dec, enc, began, first, p.n - from);
                         return;
                     }
@@ -332,31 +326,28 @@ final class LiveConverter {
         } finally { Converter.end(dec); Converter.end(enc); x.release(); }
     }
 
-    /** For trying it by hand: CLASSPATH=base.apk app_process / com.crabaret.hub.LiveConverter job.json [pieces] */
+    /** For trying it by hand: CLASSPATH=base.apk app_process / com.crabaret.hub.LiveConverter job.json [pieces]. The pieces are only timed and thrown away. */
     public static void main(String[] a) throws Exception {
         Looper.prepareMainLooper();
         JSONObject job = new JSONObject(new String(java.nio.file.Files.readAllBytes(new File(a[0]).toPath()), StandardCharsets.UTF_8));
         int until = a.length > 1 ? job.getInt("from") + Integer.parseInt(a[1]) - 1 : Integer.MAX_VALUE;
+        // The last piece that will be made, and how many tracks must hand it over
+        int last = Math.min(until, job.getInt("end") - 1), tracks = job.has("audio") ? 2 : 1;
+        String first = String.format(Locale.ROOT, "-%05d.m4s", job.getInt("from")), end = String.format(Locale.ROOT, "-%05d.m4s", last);
         boolean[] over = {false};
-        LiveConverter c = new LiveConverter(job, new Watch() { @Override public boolean stop() { return over[0]; } @Override public int until() { return until; } @Override public void rest() { SystemClock.sleep(20); } });
         long t = SystemClock.elapsedRealtime();
-        // Watches the files as the server does
-        Thread w = new Thread(() -> {
-            File d = new File(job.optString("output"));
-            boolean one = false;
-            while (!over[0]) {
-                SystemClock.sleep(20);
-                String n = String.format(Locale.ROOT, "-%05d.m4s", job.optInt("from")), m = String.format(Locale.ROOT, "-%05d.m4s", Math.min(until, job.optInt("count") - 1));
-                boolean s = job.has("audio");
-                if (!one && new File(d, "v" + n).exists() && (!s || new File(d, "a" + n).exists())) { one = true; System.out.println("first piece after " + (SystemClock.elapsedRealtime() - t) + " ms"); }
-                if (new File(d, "v" + m).exists() && (!s || new File(d, "a" + m).exists())) { System.out.println("all pieces after " + (SystemClock.elapsedRealtime() - t) + " ms"); over[0] = true; }
+        int[] firsts = {0}, ends = {0};
+        LiveConverter c = new LiveConverter(job, new Watch() {
+            @Override public boolean stop() { return over[0]; }
+            @Override public int until() { return until; }
+            @Override public void rest() { SystemClock.sleep(20); }
+            @Override public synchronized void take(String name, byte[] piece) {
+                if (name.endsWith(first) && ++firsts[0] == tracks) System.out.println("first piece after " + (SystemClock.elapsedRealtime() - t) + " ms");
+                if (name.endsWith(end) && ++ends[0] == tracks) { System.out.println("all pieces after " + (SystemClock.elapsedRealtime() - t) + " ms"); over[0] = true; }
             }
         });
-        w.setDaemon(true);
-        w.start();
         int code = 0;
         try { c.run(); System.out.println("ended " + c.report); } catch (Throwable e) { e.printStackTrace(System.out); code = 1; }
-        SystemClock.sleep(60);
         System.exit(code);
     }
 }

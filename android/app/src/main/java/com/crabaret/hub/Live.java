@@ -47,12 +47,15 @@ final class Live implements Runnable {
     }
     private void work(Module m, JSONObject job, long run) {
         JSONObject said = new JSONObject();
+        // The picture and the sound hand over their pieces one at a time. Not the lock of stop(), which must not wait for this.
+        Object handing = new Object();
         try {
             LiveConverter.Watch w = new LiveConverter.Watch() {
                 // Two threads ask, one of them for the sound
                 @Override public synchronized boolean stop() { look(); JSONObject j = now; return ended || !m.running() || j == null || j.optLong("run") != run; }
                 @Override public int until() { JSONObject j = now; return j == null ? -1 : j.optInt("until"); }
                 @Override public void rest() throws InterruptedException { synchronized (bell) { if (!rung && !ended) bell.wait(500); } }
+                @Override public void take(String name, byte[] piece) throws java.io.IOException { synchronized (handing) { m.give("/_module/live/" + run + "/" + name, piece); } }
             };
             LiveConverter c = new LiveConverter(job, w);
             try {

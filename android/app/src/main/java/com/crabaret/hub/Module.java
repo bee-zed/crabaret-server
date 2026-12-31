@@ -261,6 +261,11 @@ final class Module {
 
     /** Asks the running program something at its control address. */
     String ask(String method, String path, String body) throws IOException {
+        return send(method, path, body == null ? null : body.getBytes(StandardCharsets.UTF_8), "application/json");
+    }
+    /** Hands the running program bytes as they are, at its control address. Fails when it refuses them. */
+    void give(String path, byte[] body) throws IOException { send("POST", path, body, "application/octet-stream"); }
+    private String send(String method, String path, byte[] body, String type) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL("http://127.0.0.1:" + runningPort + path).openConnection();
         try {
             h.setConnectTimeout(2000);
@@ -269,8 +274,10 @@ final class Module {
             h.setRequestProperty("Authorization", "Bearer " + token);
             if (body != null) {
                 h.setDoOutput(true);
-                h.setRequestProperty("Content-Type", "application/json");
-                try (OutputStream o = h.getOutputStream()) { o.write(body.getBytes(StandardCharsets.UTF_8)); }
+                h.setRequestProperty("Content-Type", type);
+                // Sent as it is written, without another copy of a large body in memory
+                h.setFixedLengthStreamingMode(body.length);
+                try (OutputStream o = h.getOutputStream()) { o.write(body); }
             }
             int s = h.getResponseCode();
             InputStream in = s < 400 ? h.getInputStream() : h.getErrorStream();
