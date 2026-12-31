@@ -848,3 +848,28 @@ fn a_clock_set_back_does_not_stop_the_last_use_from_being_written() {
     rig.settle();
     assert_eq!(rig.written_use(&form), Some(BEGIN - 1000));
 }
+
+#[test]
+fn an_expired_group_goes_first_and_only_it_when_that_is_enough() {
+    let rig = Rig::with(Limits {
+        total: 600,
+        days: 1,
+        ..PLENTY
+    });
+    let expired = fill(&rig, "expired", 0..3);
+    rig.later(DAY / 2);
+    let other = fill(&rig, "other", 0..3);
+    // A day after the first was made it has not expired yet, and the daily cleanup runs now
+    rig.later(DAY / 2);
+    rig.settle();
+    rig.settle();
+    assert_eq!(rig.on_disk(), 600);
+    // A second later it has, and no cleanup is due
+    rig.later(1);
+    let viewer = rig.open(&film("new"));
+    viewer.writer().put(piece(Picture, 0), vec![0; 100]);
+    rig.settle();
+    assert!(!rig.group_folder(&expired).exists());
+    assert_eq!(rig.files(&other).len(), 3);
+    assert_eq!(rig.on_disk(), 400);
+}
