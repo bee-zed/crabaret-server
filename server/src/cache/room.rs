@@ -62,6 +62,9 @@ impl Manager {
     /// nothing is deleted, and the bytes are not to be written.
     pub(super) fn make_room(&mut self, id: &str, need: u64) -> bool {
         self.count_first();
+        if self.blind {
+            return false;
+        }
         let Some(kind) = self.groups.get(id).map(|g| g.kind.clone()) else {
             return false;
         };

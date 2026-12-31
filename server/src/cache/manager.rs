@@ -78,6 +78,9 @@ pub struct Manager {
     pub(super) cleaned: i64,
     /// Whether the sizes of all groups have been counted since the start
     pub(super) counted: bool,
+    /// The table could not be read. Nothing is then written or cleaned away, or every folder
+    /// would pass for one without a row.
+    pub(super) blind: bool,
 }
 
 /// The server's database, with the cache's table
@@ -101,10 +104,11 @@ impl Manager {
         world: super::World,
         limits: Limits,
     ) -> Manager {
-        // The server's database was opened before, so this fails only if something is badly wrong.
-        // The cache then knows nothing and forgets everything when the server stops.
+        // The server's database was opened before, so this fails only if something is badly wrong
+        let mut blind = false;
         let db = database(database_path).unwrap_or_else(|e| {
             log(format!("the cache cannot use the database: {e}"));
+            blind = true;
             database(Path::new(":memory:")).expect("a database in memory")
         });
         let mut manager = Manager {
@@ -117,9 +121,11 @@ impl Manager {
             to_clean: vec![],
             cleaned: 0,
             counted: false,
+            blind,
         };
         if let Err(e) = manager.load() {
-            log(format!("the cache cannot read its table: {e}"))
+            log(format!("the cache cannot read its table: {e}"));
+            manager.blind = true
         }
         manager
     }

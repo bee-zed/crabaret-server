@@ -806,3 +806,24 @@ fn everything_of_an_owner_can_be_forgotten() {
     assert!(viewer.get(&piece(Picture, 0)).is_none());
     assert_eq!(rig.files(&kept).len(), 2);
 }
+
+#[test]
+fn a_table_that_cannot_be_read_deletes_nothing() {
+    let mut rig = Rig::new();
+    let kept = fill(&rig, "a", 0..2);
+    rig.stop();
+    // A table of another shape, as if something went badly wrong
+    rusqlite::Connection::open(rig.dir.join("server.db"))
+        .unwrap()
+        .execute_batch("alter table cache_groups rename column pinned to other")
+        .unwrap();
+    rig.restart();
+    let viewer = rig.open(&film("b"));
+    viewer.writer().put(piece(Picture, 0), vec![0; 100]);
+    rig.settle();
+    assert_eq!(rig.files(&kept).len(), 2);
+    assert!(matches!(
+        viewer.get(&piece(Picture, 0)),
+        Some(Piece::Held(_))
+    ));
+}

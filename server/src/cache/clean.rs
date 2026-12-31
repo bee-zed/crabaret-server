@@ -16,6 +16,10 @@ impl Manager {
     /// Lists what there is to look at: the groups of the table and the folders
     pub fn start_cleanup(&mut self) {
         self.cleaned = self.now();
+        if self.blind {
+            self.counted = true;
+            return;
+        }
         self.to_clean = self
             .groups
             .iter()
