@@ -1,12 +1,14 @@
 #!/bin/bash
 # Makes the Linux packages from finished programs. usage: packaging/linux/build.sh <x86_64|aarch64> <folder with the two programs and THIRD-PARTY.txt> <web app from web-files.sh> <output folder>
+# FFmpeg comes from its release, or from the folder FFMPEG_DIR: see packaging/ffmpeg.sh.
 # Runs on x86_64, for either kind of processor. Needs curl and squashfs-free appimagetool's own files, which it downloads and checks.
-set -euo pipefail; ARCH=$1; BIN=$(realpath "$2"); WEB=$(realpath "$3"); mkdir -p "$4"; OUT=$(realpath "$4"); cd "$(dirname "$0")/../.."; . packaging/tools.env
+set -euo pipefail; ARCH=$1; BIN=$(realpath "$2"); WEB=$(realpath "$3"); mkdir -p "$4"; OUT=$(realpath "$4"); [ -z "${FFMPEG_DIR:-}" ] || export FFMPEG_DIR="$(realpath "$FFMPEG_DIR")"; cd "$(dirname "$0")/../.."; . packaging/tools.env
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml); case $ARCH in x86_64) DEB=amd64;; aarch64) DEB=arm64;; *) exit 2;; esac
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; export SOURCE_DATE_EPOCH; SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}
 get() { curl -fsSL --retry 3 -o "$2" "$1"; echo "$3  $2" | sha256sum -c --quiet; }
 # The program folder, the same in every package
 P=$T/program; mkdir -p "$P"; install -m755 "$BIN/media-server" "$P/"; cp -r "$WEB" "$P/web"; mkdir "$T/licences"; cp LICENSE LICENSE-GPL-3 "$BIN/THIRD-PARTY.txt" "$T/licences/"
+packaging/ffmpeg.sh linux "$ARCH" "$P/crabaret-ffmpeg" "$T/licences/ffmpeg"
 chmod -R u=rwX,go=rX "$T"
 
 # .tar.gz: unpack and start
