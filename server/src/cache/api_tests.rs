@@ -248,7 +248,7 @@ async fn an_administrator_pins_and_unpins_a_group() {
     let unknown = format!("/Crabaret/Cache/Pin/{}", "0".repeat(32));
     let (status, v) = server.post(&unknown, Value::Null).await;
     assert_eq!(status, 400, "{v}");
-    assert_eq!(v["error"], "There is no such group in the cache.");
+    assert_eq!(v["error"], "This is no longer in the cache.");
 }
 
 #[tokio::test]

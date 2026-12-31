@@ -288,25 +288,25 @@ pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
                 .ok_or_else(|| format!("{k} is not valid."))
         };
         // Gigabytes, where nothing is a fine number: it turns the cache off
-        let gb = || {
+        let gb = |what: &str| {
             v.as_u64()
                 .filter(|n| *n <= 2000)
-                .ok_or_else(|| format!("{k} must be between 0 and 2000 GB."))
+                .ok_or_else(|| format!("{what} must be a whole number of GB, from 0 to 2000."))
         };
         match k.as_str() {
-            "cacheGb" => c.cache_gb = gb()?,
+            "cacheGb" => c.cache_gb = gb("The most space for the cache")?,
             "cacheTranscodeGb" => {
                 c.cache_transcode_gb = match v {
                     Value::Null => None,
-                    _ => Some(gb()?),
+                    _ => Some(gb("The most space for converted films")?),
                 }
             }
-            "cacheSpareGb" => c.cache_spare_gb = gb()?,
+            "cacheSpareGb" => c.cache_spare_gb = gb("The space left free")?,
             "cacheDays" => {
                 c.cache_days = v
                     .as_u64()
                     .filter(|n| (1..=3650).contains(n))
-                    .ok_or("The days must be between 1 and 3650.")?
+                    .ok_or("The days must be a whole number from 1 to 3650.")?
             }
             "serverName" => {
                 c.server_name = Some(text(60)?)

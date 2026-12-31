@@ -103,7 +103,7 @@ impl Manager {
         }
         if let Some(group) = &filter.group {
             if !self.groups.contains_key(group) {
-                return Err("There is no such group in the cache.".into());
+                return Err("This is no longer in the cache.".into());
             }
         }
         self.count_first();
@@ -136,7 +136,7 @@ impl Manager {
         let g = self
             .groups
             .get_mut(id)
-            .ok_or("There is no such group in the cache.")?;
+            .ok_or("This is no longer in the cache.")?;
         g.pinned = pinned;
         // Without a row it is written with the first stored piece
         if g.row && !self.save(id) {
