@@ -362,6 +362,27 @@ impl Manager {
         }
     }
 
+    /// A viewer could not open a stored piece's file. When it is not there, it is counted no more.
+    /// An open group only: nobody else is told of files.
+    pub fn lost(&mut self, id: &str, name: &PieceName) {
+        let file = self.path(id).join(&name.file);
+        let Some(g) = self.groups.get_mut(id) else {
+            return;
+        };
+        let Some(open) = g.open.as_mut() else { return };
+        let mut pieces = open.pieces.lock().unwrap();
+        let Some(Slot::Stored(size)) = pieces.get(&name.file) else {
+            return;
+        };
+        if file.is_file() {
+            return;
+        }
+        g.bytes -= size;
+        g.count -= 1;
+        pieces.remove(&name.file);
+        open.starts.remove(&name.file);
+    }
+
     /// Deletes a group and its pieces. Only for groups that nobody has open.
     pub(super) fn remove_group(&mut self, id: &str) -> bool {
         let gone = self.empty_group(id);

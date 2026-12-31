@@ -152,6 +152,11 @@ enum Message {
         group: String,
         viewer: u64,
     },
+    /// A stored piece's file could not be opened
+    Lost {
+        group: String,
+        name: PieceName,
+    },
     Limits(Limits),
     ForgetOwner(String),
     KeepOnly(HashSet<String>),
@@ -314,6 +319,24 @@ impl Viewer {
         });
         found
     }
+    /// Whether the piece is there, without saying where this viewer is: for the program's own
+    /// questions, which may be about any piece. What the player asks for goes through `get`.
+    pub fn has(&self, name: &PieceName) -> bool {
+        self.opened.pieces.lock().unwrap().contains_key(&name.file)
+    }
+    /// Whether pieces that were handed over still wait for the manager: they are not seen by `has`
+    /// yet, but they are not gone either. To be certain, ask this before `has`.
+    pub fn behind(&self) -> bool {
+        self.cache.queued.load(Ordering::SeqCst) > 0
+    }
+    /// Says that a stored piece's file could not be opened. When it is indeed gone, the piece
+    /// counts as not there, and may be handed over again.
+    pub fn lost(&self, name: &PieceName) {
+        self.cache.send(Message::Lost {
+            group: self.opened.id.clone(),
+            name: name.clone(),
+        });
+    }
     /// For whoever makes the pieces of this group
     pub fn writer(&self) -> Writer {
         Writer {
@@ -417,8 +440,10 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
                 name,
                 bytes,
             }) => {
-                queued.fetch_sub(bytes.len(), Ordering::SeqCst);
+                let size = bytes.len();
                 manager.put(&group, generation, name, bytes);
+                // Only now, so that a piece is always seen as waiting or as there (`behind`)
+                queued.fetch_sub(size, Ordering::SeqCst);
             }
             Some(Message::Asked {
                 group,
@@ -427,6 +452,7 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
                 found,
             }) => manager.asked(&group, viewer, at, found),
             Some(Message::Close { group, viewer }) => manager.close(&group, viewer),
+            Some(Message::Lost { group, name }) => manager.lost(&group, &name),
             Some(Message::Limits(limits)) => manager.set_limits(limits),
             Some(Message::ForgetOwner(owner)) => manager.forget(|o| o == owner),
             Some(Message::KeepOnly(owners)) => manager.forget(|o| !owners.contains(o)),

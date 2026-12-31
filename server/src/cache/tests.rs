@@ -888,3 +888,45 @@ fn an_expired_group_goes_first_and_only_it_when_that_is_enough() {
     assert_eq!(rig.files(&other).len(), 3);
     assert_eq!(rig.on_disk(), 400);
 }
+
+/// What the program itself asks does not say where the viewer is: held pieces stay
+#[test]
+fn asking_whether_a_piece_is_there_does_not_move_the_viewer() {
+    let rig = Rig::with(at_most(0));
+    let form = film("a");
+    let viewer = rig.open(&form);
+    let writer = viewer.writer();
+    writer.put(piece(Picture, 0), vec![0; 10]);
+    rig.settle();
+    assert!(viewer.has(&piece(Picture, 0)));
+    assert!(!viewer.has(&piece(Picture, 1)));
+    assert!(!viewer.has(&piece(Picture, 50)));
+    rig.settle();
+    assert!(viewer.has(&piece(Picture, 0)));
+    // The player asking far ahead does move the viewer
+    assert!(viewer.get(&piece(Picture, 50)).is_none());
+    rig.settle();
+    assert!(!viewer.has(&piece(Picture, 0)));
+}
+
+#[test]
+fn a_stored_piece_whose_file_is_gone_can_be_handed_over_again() {
+    let rig = Rig::new();
+    let form = film("a");
+    let viewer = rig.open(&form);
+    let writer = viewer.writer();
+    writer.put(piece(Picture, 0), vec![0; 10]);
+    rig.settle();
+    // Still there: nothing changes
+    viewer.lost(&piece(Picture, 0));
+    rig.settle();
+    assert!(viewer.has(&piece(Picture, 0)));
+    fs::remove_file(rig.group_folder(&form).join("v-00000.m4s")).unwrap();
+    viewer.lost(&piece(Picture, 0));
+    rig.settle();
+    assert!(!viewer.has(&piece(Picture, 0)));
+    writer.put(piece(Picture, 0), vec![0; 10]);
+    rig.settle();
+    assert!(stored(viewer.get(&piece(Picture, 0))));
+    assert_eq!(rig.on_disk(), 10);
+}
