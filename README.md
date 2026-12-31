@@ -24,7 +24,7 @@ Crabaret is a separate project and is not made or endorsed by the Jellyfin team.
 - The audio and subtitles a person chose for each film and episode, also in the next episode
 - Films that are already cut into pieces: HLS (`.m3u8`) and DASH (`.mpd`, MP4 pieces). Nothing is converted. For DASH the server writes matching HLS lists, so apps made for Jellyfin play both. Put each film in its own folder, for example `Film (2020)/master.m3u8` or `Film (2020)/hls/master.m3u8`.
 - Converting a film while it is watched, with the phone's own video chip, when the player cannot play it as it is: 720p at most, for one viewer at a time. It starts at the point where the viewer is and stays a little ahead. It can be turned off.
-- On a computer or in a container, an optional add-on with FFmpeg that converts a film's sound only, for up to three viewers. See `docs/modules.md`.
+- On a computer or in a container, FFmpeg converts a film's sound only, for up to three viewers. The Docker image and the Windows and Linux packages bring FFmpeg 8.1.4 (LGPL), about 2 MB more to download; nothing needs to be installed. An FFmpeg named in `config.json` still goes first. The Android apps do not use FFmpeg. See `docs/modules.md`.
 - One set of settings: folders, users, posters and prepared films are changed in the web app's Settings, from any device. The phone app opens the same Settings, and keeps only what belongs to the phone.
 - Playing in another app (such as MX Player or VLC) from the Jellyfin app: the link opens that one film without a sign-in, for twelve hours or until the device that made it signs out
 - Finding the server on the home network, and live updates in open apps

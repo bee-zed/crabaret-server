@@ -86,7 +86,7 @@ Where no phone app is there to convert (a computer or a container), FFmpeg can m
 
 ## Converting with FFmpeg (the converter)
 
-An optional add-on, not a module: the server itself runs FFmpeg. It converts a film's sound to stereo AAC and copies the picture, into MP4 pieces. It is used only where the server is not run by the phone app (`sound_able` in `live.rs`: no `MODULE_TOKEN`), converting while watching is on, and an FFmpeg passed the checks. On Android there is none.
+Not a module: the server itself runs FFmpeg. It converts a film's sound to stereo AAC and copies the picture, into MP4 pieces. It is used only where the server is not run by the phone app (`sound_able` in `live.rs`: no `MODULE_TOKEN`), converting while watching is on, and an FFmpeg passed the checks. On Android there is none.
 
 ### Where the code is
 
@@ -95,7 +95,7 @@ All in `server/src/`.
 | File | What is in it |
 | --- | --- |
 | `addon.rs` | Finding an FFmpeg and checking it (what it can read and write, and a test on `assets/converter-selftest.mkv`), the state, and the jobs behind the API |
-| `install.rs` | The table `BUILDS`, download, size and SHA-256 checks, where the program is kept |
+| `install.rs` | The table `BUILDS`, download, size and SHA-256 checks, where the program is kept, and the one that came with a package |
 | `ffmpeg.rs` | The command line, and taking FFmpeg's output apart into the start piece and timed fragments |
 | `keyframes.rs` | Keyframe times from the index of an MKV or MP4, where the pieces start, and which sound is which |
 | `running.rs` | One FFmpeg run over a film: writing pieces, waiting while far enough ahead, stopping |
@@ -104,7 +104,9 @@ All in `server/src/`.
 
 `api/playback_info.rs` chooses the way to play, and `api/admin.rs` answers the API below.
 
-The server looks for FFmpeg in this order: `ffmpegPath` in `config.json`, the added one, the first on the `PATH`. The first that passes is used. It does so at the start and when asked to test. `ffmpegPath` is read from the file only: the settings pages do not take it, or a stolen administrator sign-in could run any program. An added FFmpeg is run only if its size and SHA-256 are those in `BUILDS`. It is kept in `addons/ffmpeg/<version>/` in the data folder.
+The server looks for FFmpeg in this order: `ffmpegPath` in `config.json`, the included one, the added one, the first on the `PATH`. The first that passes is used. It does so at the start and when asked to test. `ffmpegPath` is read from the file only: the settings pages do not take it, or a stolen administrator sign-in could run any program. An added FFmpeg is run only if its size and SHA-256 are those in `BUILDS`. It is kept in `addons/ffmpeg/<version>/` in the data folder.
+
+The included one is the file `crabaret-ffmpeg` (`crabaret-ffmpeg.exe` on Windows) in the folder of the server's own program. The Docker image and the Windows and Linux packages bring it; the Android apps do not. It too is run only with the size and SHA-256 of `BUILDS`; another file there is passed over and the reason is told. `packaging/ffmpeg.sh` puts it into a package, with the licences of its release in a folder `ffmpeg` and a `NOTICE.txt`, and checks a finished package (`ffmpeg.sh check`). It takes the build from `BUILDS`, from the release or from the folder `FFMPEG_DIR`.
 
 The pieces go into `watching/` in the data folder. Three viewers at once (`WITH_FFMPEG`). One viewer needs 600 MB of free space, and each further one 400 MB more. A film is refused when its longest piece, at the film's average bitrate, would be over 128 MB. Only MKV, MP4 and MOV.
 
@@ -117,17 +119,17 @@ For administrators. Every address answers with the status below. `POST` returns 
 | `GET /Crabaret/Converter` | The status |
 | `POST /Crabaret/Converter/Install` | Downloads this computer's build, tries it, and only then keeps it |
 | `POST /Crabaret/Converter/Test` | Looks for an FFmpeg again and tries it |
-| `DELETE /Crabaret/Converter` | Removes what the server added. It stops those who watch with it |
+| `DELETE /Crabaret/Converter` | Removes what the server added. It stops those who watch with it. The included one stays |
 
 | Field | Meaning |
 | --- | --- |
 | `State` | `unavailable` (the phone app), `absent`, `downloading`, `testing` (also the look at the start, and removing), `ready`, `failed` |
-| `Source` | `system`, `added`, or `null` when no usable FFmpeg is known. It and `Version` can be set during a job, beside a working FFmpeg |
+| `Source` | `system`, `included`, `added`, or `null` when no usable FFmpeg is known. It and `Version` can be set during a job, beside a working FFmpeg |
 | `Version` | What that FFmpeg says of itself, or `null` |
 | `Configured` | The one in use is the one that `ffmpegPath` names |
 | `DownloadBytes`, `InstalledBytes` | Of the build for this computer, or `null` without one |
 | `Done` | Bytes downloaded, 0 unless `downloading` |
-| `CanInstall` | There is a build for this computer |
+| `CanInstall` | There is a build for this computer, and the included FFmpeg is not the one in use. `POST .../Install` is refused while it is |
 | `Added` | There is something in the add-on's folder, working or not |
 | `About` | The release page with the source and licences, or `null` |
 | `Why` | Why it failed, or `null`. It can be set while `State` is `ready` |
@@ -136,11 +138,11 @@ For administrators. Every address answers with the status below. `POST` returns 
 
 ### A new FFmpeg
 
-It is built by `scripts/ffmpeg` in the [main repository](https://github.com/bee-zed/crabaret/tree/main/scripts/ffmpeg), and published as a release of its own there. The release holds `server-table.txt`, with a `Build { ... }` line for each system. Copy those lines into `BUILDS` in `install.rs`. Take them from the very files that were published: another build can give other bytes. Each published build needs a `version` of its own, because it names the folder. `url` must be an address that `update::may_ask` allows. After an update of the server with new lines, an added copy of the old build is not used until it is installed again. After publishing, try **Install** against the real release once. Then check the settings page, the docs and the web app's text for the old version number and address.
+It is built by `scripts/ffmpeg` in the [main repository](https://github.com/bee-zed/crabaret/tree/main/scripts/ffmpeg), and published as a release of its own there. The release holds `server-table.txt`, with a `Build { ... }` line for each system. Copy those lines into `BUILDS` in `install.rs`, and set `SUMS_SHA` in `packaging/ffmpeg.sh` to the SHA-256 of the release's `SHA256SUMS`. A newer FFmpeg reaches the packages with a new version of Crabaret. Take them from the very files that were published: another build can give other bytes. Each published build needs a `version` of its own, because it names the folder. `url` must be an address that `update::may_ask` allows. After an update of the server with new lines, an added copy of the old build is not used until it is installed again. After publishing, try **Install** against the real release once, on a server without an included one. Then check the settings page, the docs and the web app's text for the old version number and address.
 
 ### Differences from Jellyfin
 
-- FFmpeg is an optional add-on with its own `/Crabaret/Converter` addresses. Jellyfin ships with its own FFmpeg.
+- FFmpeg has its own `/Crabaret/Converter` addresses. The included FFmpeg is a small one that converts sound only; Jellyfin ships with a full one of its own.
 - Only the sound is converted, always to stereo AAC. Jellyfin also converts the picture, and keeps more channels when the player takes them.
 - The address is `/Videos/{id}/live/{ticket}/main.m3u8`, which is itself the list of pieces. Its only query parameter is `PlaySessionId`.
 - Fields of our own: `ErrorText`, `CanConvert`, `SoundOnly`. There is no `TranscodeReasons` or `TranscodingInfo`, so apps may show "Transcoding" where Jellyfin would show a remux.
