@@ -419,6 +419,9 @@ pub fn open(
             },
         },
     )?;
+    // Also when everything wanted is in the cache and nothing is to be made: the phone then still
+    // knows that somebody watches, and converting in advance waits
+    ring();
     log(format!(
         "converting {} while it is watched, {width}x{height}",
         i.name
