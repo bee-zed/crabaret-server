@@ -157,6 +157,90 @@ It is built by `scripts/ffmpeg` in the [main repository](https://github.com/bee-
 
 In early experiments, starting in the middle of a film moved the player's clock by about 60 to 220 ms. Picture and sound move together, but subtitles from separate files would be that far off. It has not been measured again since.
 
+## The cache
+
+The server keeps what it has converted, so that a second viewing does not convert again. Its first kind, `transcode`, holds converted pieces of films, for each film and quality. **Nothing fills it yet:** the converter still writes into `watching/`, as above. Jellyfin has no lasting cache of converted pieces: this goes beyond Jellyfin.
+
+### How it works
+
+- One manager, on a thread of its own, is the only code that writes, renames or deletes in the cache folder and that reads or writes the table. Everything else talks to it through a channel. Whether a piece is there is answered from memory.
+- A **group** is everything cached for one thing in one form: one film in one quality. It may have holes. Its id is a hash of the kind, the item's id and the key, which says everything that changes the bytes: who converted, size, bit rate, codec, piece length, sound track and the maker's settings version.
+- A **piece** is a file, `<cache folder>/<kind>/<group id>/<name>`. It is written under a temporary name and renamed when it is whole.
+- A start piece that differs from the stored one empties the group: the other pieces would not play with it.
+- Pieces are never replaced. One made twice is kept as it was first.
+
+### Limits and making room
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `cacheGb` | 5 | The most the whole cache may take. 0 turns it off |
+| `cacheTranscodeGb` | `null` | The most converted films may take, when they have a limit of their own. Never more than `cacheGb`. 0 turns this kind off |
+| `cacheDays` | 30 | A group that nobody read or wrote for this long goes |
+| `cacheSpareGb` | 2 | Free space the cache leaves on the storage |
+
+They are in `config.json`, and `GET` and `POST /Crabaret/Settings` show and change them. A change counts from the next piece on; a lower limit makes room at once.
+
+Whether a piece can be stored is decided before a byte is written, and what has to go is deleted first, so the files never add up to more than the limit. Whole groups go, the least recently used first; the expired ones are the oldest. A group that somebody watches, or that is pinned, never goes. When that leaves no room, nothing is deleted and the piece is **not stored**: it is held in memory for those who watch (48 MB a group at most, and dropped when all viewers are 5 pieces past it).
+
+Reading or writing any piece counts for the whole group, so all its pieces expire together. The time is kept in memory and written to the database at most every 5 minutes, when the last viewer leaves, and when the server stops. A pinned group does not expire.
+
+### A film that changed
+
+When a group is opened, the film's size and time of change are compared with those noted when the pieces were made. Both the same: trusted. Another size: the pieces are deleted. The same size at another time: a hash of 64 KB from the start, the middle and the end decides. A whole film is never read for this. After a scan that could read every folder, the cache also forgets the films that are gone or of another size.
+
+### Cleaning up
+
+At the start and then once a day: folders without a row, rows without a folder, half-written files and expired groups are deleted, and the sizes are counted again from the files, one group at a time. If the table cannot be read, nothing is written or deleted.
+
+### The table
+
+`cache_groups` in the server's database, one row for each group that has stored pieces:
+
+| Column | Meaning |
+| --- | --- |
+| `id` | The group, and the name of its folder |
+| `kind` | `transcode` |
+| `owner` | The item's id |
+| `key` | The form, as readable text |
+| `facts` | About the source file: size, time of change, hash of three parts (JSON) |
+| `made`, `used` | Unix seconds: when it was made, and last read or written |
+| `pinned` | 1: never expires and never goes to make room |
+
+There are no sizes: they are counted from the files.
+
+### The API for administrators
+
+| Address | What it does |
+| --- | --- |
+| `GET /Crabaret/Cache` | The state, below |
+| `DELETE /Crabaret/Cache` | Empties it, also pinned and watched groups; who watches goes on. `?kind=`, `?owner=` (an item's id) and `?group=` empty a part; given together, all must fit. Answers with the state. Anything else in the address is refused and empties nothing |
+| `POST /Crabaret/Cache/Pin/{id}` | Pins a group |
+| `DELETE /Crabaret/Cache/Pin/{id}` | Unpins it |
+
+A refusal is 400 with `{"error": "..."}`.
+
+| Field | Meaning |
+| --- | --- |
+| `Limits` | `TotalBytes`, `Days`, `SpareBytes` |
+| `Bytes`, `FreeBytes` | Used by stored pieces, and free on the storage |
+| `Kinds` | For each: `Kind`, `Bytes`, `LimitBytes` (what it may really use) |
+| `Groups` | `Id`, `Kind`, `Owner`, `Key`, `Bytes`, `Pieces` (stored files, start pieces included), `LastUsed` (Unix seconds), `Pinned`, `Open` (somebody watches it) |
+
+### Where the code is
+
+All in `server/src/`.
+
+| File | What is in it |
+| --- | --- |
+| `cache.rs` | What the rest of the program uses: the handle, a viewer, a writer, the limits, and the manager's thread |
+| `cache/manager.rs` | The groups: opening, taking in pieces, holding in memory, closing, forgetting, the table |
+| `cache/room.rs` | Making room |
+| `cache/clean.rs` | Cleaning up and expiry |
+| `cache/source.rs` | What is noted about the converted file |
+| `cache/disk.rs` | Writing, listing and deleting files |
+| `cache/admin.rs` | What the API asks for |
+| `cache/transcode.rs` | The first kind: what its groups and pieces are called |
+
 ## Accounts without anybody signed in
 
 A setting with `"people": "first"` in `module.json` is a switch under Phone options, Users, as long as there is no administrator (`administrator` in `status`). After that the page Users has the people, those who wait, and the switches for sign-up. `status` has what it needs: `waiting` (a number), `signUp` (`open`, `approval`, `allFolders`, `folders`) and in `libraries` each library's `id`, `name`, `kind`, `path` (its first folder), `paths` (all of them) and `items`.
