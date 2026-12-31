@@ -1,0 +1,310 @@
+//! The cache that lasts: what was once converted is kept, so that it need not be converted again.
+//! See docs/modules.md, "The cache".
+//!
+//! One manager owns the cache folder and its table in the database. It runs on a thread of its own
+//! and is told what to do through a channel, one message after another, so that no two changes ever
+//! run at the same time. This file is what the rest of the program sees of it: cheap handles. The
+//! manager itself is in cache/manager.rs.
+//!
+//! What is cached comes in groups: everything for one thing in one form (one film in one quality).
+//! A group is a folder of pieces, and may have holes.
+
+// Stage 2 lets the converter hand pieces over, and removes this. Until then much of this module is
+// used by its tests only.
+#![allow(dead_code)]
+
+mod disk;
+mod manager;
+#[cfg(test)]
+mod tests;
+pub mod transcode;
+
+use manager::{Manager, Pieces, Slot};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering},
+        mpsc::{self, RecvTimeoutError},
+        Arc,
+    },
+    time::Duration,
+};
+use tokio::sync::oneshot;
+
+/// The kinds of cache there are. A group's folder is `<cache folder>/<kind>/<group id>`.
+pub const KINDS: [&str; 1] = [transcode::KIND];
+
+/// Bytes handed over that the manager has not looked at yet, at most. A piece that would go beyond
+/// is dropped: it is then missing, and made again.
+const QUEUE_MOST: usize = 128 << 20;
+
+/// Where the cache is. One place only, so that a setting can move it later.
+pub fn folder(data: &Path) -> PathBuf {
+    data.join("cache")
+}
+
+/// What one group holds: which kind of cache, whose it is, and in which form
+#[derive(Clone, Debug)]
+pub struct Form {
+    pub kind: &'static str,
+    /// The item's id
+    pub owner: String,
+    /// Readable text that says what form it is. Everything that changes the bytes is in it.
+    pub key: String,
+}
+impl Form {
+    /// The group's name, and its folder's: the same form always gives the same one
+    pub fn id(&self) -> String {
+        crate::util::md5_hex(&format!("{}\n{}\n{}", self.kind, self.owner, self.key))
+    }
+}
+
+/// The name of a piece in its group. Only the kind modules make these, so that no name from outside
+/// ever becomes a path.
+#[derive(Clone, Debug)]
+pub struct PieceName {
+    file: String,
+    /// Which piece of the film it is. None for a start piece, which all others need.
+    at: Option<usize>,
+}
+
+/// A piece that was asked for and is there
+#[derive(Debug)]
+pub enum Piece {
+    /// Stored: the file. An administrator may empty the cache at any time, so a file that cannot be
+    /// opened counts as not there.
+    File(PathBuf),
+    /// Not stored, because there was no room: held in memory for those who watch
+    Held(Arc<Vec<u8>>),
+}
+
+/// What the manager is told
+enum Message {
+    Open {
+        form: Form,
+        viewer: u64,
+        reply: mpsc::Sender<Result<Opened, String>>,
+    },
+    Put {
+        group: String,
+        generation: u64,
+        name: PieceName,
+        bytes: Vec<u8>,
+    },
+    /// A viewer asked for a piece
+    Asked {
+        group: String,
+        viewer: u64,
+        at: Option<usize>,
+        found: bool,
+    },
+    Close {
+        group: String,
+        viewer: u64,
+    },
+    /// Writes down what is only in memory, and ends the manager
+    Stop(oneshot::Sender<()>),
+    /// Answered when everything sent before has been done
+    #[cfg(test)]
+    Settle(oneshot::Sender<()>),
+}
+
+/// What a viewer gets when a group is opened
+struct Opened {
+    id: String,
+    generation: u64,
+    folder: PathBuf,
+    pieces: Pieces,
+}
+
+/// The handle on the manager. Cheap to clone; all clones talk to the same manager.
+#[derive(Clone)]
+pub struct Cache {
+    to: mpsc::Sender<Message>,
+    queued: Arc<AtomicUsize>,
+    viewers: Arc<AtomicU64>,
+}
+impl Cache {
+    /// Starts the manager. `database` is the server's own database, `folder` where the pieces go.
+    pub fn start(database: &Path, folder: PathBuf, world: World) -> Cache {
+        let (to, from) = mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let manager = Manager::new(database, folder, world);
+        let waiting = queued.clone();
+        std::thread::spawn(move || run(manager, from, waiting));
+        Cache {
+            to,
+            queued,
+            viewers: Arc::new(AtomicU64::new(1)),
+        }
+    }
+    fn send(&self, m: Message) {
+        // Fails only when the manager has stopped, and then there is nothing left to do
+        let _ = self.to.send(m);
+    }
+    /// Somebody begins to watch. While the handle lives, the group is open: none of its pieces is
+    /// taken away to make room. Waits for the manager, so it is called from a thread that may wait,
+    /// not from a request handler.
+    pub fn open(&self, form: &Form) -> Result<Viewer, String> {
+        let viewer = self.viewers.fetch_add(1, Ordering::Relaxed);
+        let (reply, answer) = mpsc::channel();
+        self.send(Message::Open {
+            form: form.clone(),
+            viewer,
+            reply,
+        });
+        let opened = answer
+            .recv()
+            .map_err(|_| "The cache is not there.".to_string())??;
+        Ok(Viewer {
+            cache: self.clone(),
+            viewer,
+            opened,
+        })
+    }
+    /// Writes down what is only in memory and ends the manager
+    pub async fn stop(&self) {
+        let (reply, done) = oneshot::channel();
+        self.send(Message::Stop(reply));
+        let _ = done.await;
+    }
+}
+
+/// One person watching one group. Dropping it says that they left.
+pub struct Viewer {
+    cache: Cache,
+    viewer: u64,
+    opened: Opened,
+}
+impl Viewer {
+    pub fn group(&self) -> &str {
+        &self.opened.id
+    }
+    /// The piece, if it is there. Also tells the manager where this viewer is. Answered from memory:
+    /// it never waits for the disk, or for the manager.
+    pub fn get(&self, name: &PieceName) -> Option<Piece> {
+        let found = match self.opened.pieces.lock().unwrap().get(&name.file) {
+            Some(Slot::Stored(_)) => Some(Piece::File(self.opened.folder.join(&name.file))),
+            Some(Slot::Held(held)) => Some(Piece::Held(held.bytes.clone())),
+            None => None,
+        };
+        self.cache.send(Message::Asked {
+            group: self.opened.id.clone(),
+            viewer: self.viewer,
+            at: name.at,
+            found: found.is_some(),
+        });
+        found
+    }
+    /// For whoever makes the pieces of this group
+    pub fn writer(&self) -> Writer {
+        Writer {
+            cache: self.cache.clone(),
+            group: self.opened.id.clone(),
+            generation: self.opened.generation,
+        }
+    }
+}
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        self.cache.send(Message::Close {
+            group: self.opened.id.clone(),
+            viewer: self.viewer,
+        });
+    }
+}
+
+/// Where a maker puts its finished pieces
+#[derive(Clone)]
+pub struct Writer {
+    cache: Cache,
+    group: String,
+    /// Which state of the group this maker works for. Pieces made for an earlier one are dropped.
+    generation: u64,
+}
+impl Writer {
+    /// Hands a finished piece over and forgets it: never waits, and there is no answer. Whether it
+    /// is stored, held in memory or dropped is the manager's business.
+    pub fn put(&self, name: PieceName, bytes: Vec<u8>) {
+        let size = bytes.len();
+        let queued = &self.cache.queued;
+        if queued.fetch_add(size, Ordering::SeqCst) + size > QUEUE_MOST {
+            queued.fetch_sub(size, Ordering::SeqCst);
+            crate::util::log("the cache is behind, so a piece was dropped");
+            return;
+        }
+        self.cache.send(Message::Put {
+            group: self.group.clone(),
+            generation: self.generation,
+            name,
+            bytes,
+        });
+    }
+}
+
+/// What the manager asks of the world around it. Tests give their own, so that no test has to wait
+/// or to fill a disk.
+pub struct World {
+    /// Unix time in seconds
+    pub now: Box<dyn Fn() -> i64 + Send>,
+}
+impl World {
+    pub fn real() -> World {
+        World {
+            now: Box::new(|| {
+                std::time::UNIX_EPOCH
+                    .elapsed()
+                    .map_or(0, |d| d.as_secs() as i64)
+            }),
+        }
+    }
+}
+
+/// The manager's thread
+fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUsize>) {
+    loop {
+        let message = match from.recv_timeout(Duration::from_secs(60)) {
+            Ok(m) => Some(m),
+            Err(RecvTimeoutError::Timeout) => None,
+            // Every handle is gone
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        match message {
+            Some(Message::Open {
+                form,
+                viewer,
+                reply,
+            }) => {
+                let _ = reply.send(manager.open(&form, viewer));
+            }
+            Some(Message::Put {
+                group,
+                generation,
+                name,
+                bytes,
+            }) => {
+                queued.fetch_sub(bytes.len(), Ordering::SeqCst);
+                manager.put(&group, generation, name, bytes);
+            }
+            Some(Message::Asked {
+                group,
+                viewer,
+                at,
+                found,
+            }) => manager.asked(&group, viewer, at, found),
+            Some(Message::Close { group, viewer }) => manager.close(&group, viewer),
+            Some(Message::Stop(reply)) => {
+                manager.flush();
+                let _ = reply.send(());
+                return;
+            }
+            #[cfg(test)]
+            Some(Message::Settle(reply)) => {
+                let _ = reply.send(());
+            }
+            None => {}
+        }
+        manager.tick();
+    }
+    manager.flush();
+}

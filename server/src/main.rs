@@ -8,6 +8,7 @@ mod avi;
 mod blurhash;
 mod blurring;
 mod brand;
+mod cache;
 mod charsets;
 mod config;
 mod connections;
