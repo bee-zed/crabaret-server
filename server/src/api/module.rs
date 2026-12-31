@@ -9,10 +9,31 @@ use crate::library::Kind;
 use crate::platform::memory;
 use crate::store::{good_password, hash, OWN_APP};
 use crate::util::{norm_id, now, TICKS};
-use crate::{brand, dto, prepare};
-use axum::http::StatusCode;
+use crate::{brand, dto, prepare, App};
+use axum::http::request::Parts;
+use axum::http::{header, StatusCode};
 use axum::response::Response;
 use serde_json::{json, Value};
+use std::net::SocketAddr;
+
+/// Whether this request comes from the program that runs this module: from the same device, with
+/// the token it was given
+pub(super) fn allowed(app: &App, parts: &Parts, addr: SocketAddr) -> bool {
+    let given = parts
+        .headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .unwrap_or("");
+    let fits = app.control.as_ref().is_some_and(|t| {
+        t.len() == given.len()
+            && t.bytes()
+                .zip(given.bytes())
+                .fold(0, |a, (x, y)| a | (x ^ y))
+                == 0
+    });
+    addr.ip().to_canonical().is_loopback() && fits
+}
 
 // Handlers: each answers one line of the route table in api.rs
 
@@ -177,6 +198,14 @@ pub(super) fn live_report(c: &Ctx, n: &str) -> Response {
         crate::live::ended(c.app, n, &c.body)
     }
     done()
+}
+
+/// A piece of the film that somebody watches, which the phone app has made. `n`: the number of the
+/// run; the body is the piece.
+pub(super) fn take_piece(c: &Ctx, n: &str, name: &str) -> Response {
+    let run = n.parse().map_err(|_| "This run is over.");
+    let taken = run.and_then(|n| crate::live::take(c.app, n, name, c.sent.to_vec()));
+    say(taken.map_err(String::from))
 }
 
 /// How far the conversion in the background has come

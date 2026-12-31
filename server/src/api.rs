@@ -22,7 +22,7 @@ use crate::{access::Seen, brand, http::*, joining::What, store::*, util::*, App}
 use accounts::{join, sign_in};
 use admin::{apply, identify};
 use axum::{
-    http::{header, request::Parts, StatusCode},
+    http::{request::Parts, StatusCode},
     response::Response,
 };
 use playback_info::playback_info;
@@ -268,21 +268,7 @@ async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
     if s == ["health"] {
         return ok(json!({ "ok": true }));
     }
-    let given = c
-        .parts
-        .headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-        .unwrap_or("");
-    let fits = app.control.as_ref().is_some_and(|t| {
-        t.len() == given.len()
-            && t.bytes()
-                .zip(given.bytes())
-                .fold(0, |a, (x, y)| a | (x ^ y))
-                == 0
-    });
-    if !c.addr.ip().to_canonical().is_loopback() || !fits {
+    if !module::allowed(app, c.parts, c.addr) {
         return missing();
     }
     match (m, s) {
@@ -298,6 +284,7 @@ async fn module(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Response {
         ("GET", ["convert", "next"]) => module::look(c, true).await,
         ("GET", ["live"]) => ok(crate::live::work(app)),
         ("POST", ["live", n]) => module::live_report(c, n),
+        ("POST", ["live", n, _]) => module::take_piece(c, n, &raw[2]),
         ("POST", ["convert", "now"]) => module::converting(c),
         // The phone app shows the web app's settings to whoever holds the phone, as the first
         // administrator

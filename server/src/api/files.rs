@@ -3,7 +3,9 @@ use super::tickets::{new_ticket, ticket_fits};
 use super::work::work;
 use super::Ctx;
 use crate::disc;
-use crate::http::{empty, mime, missing, reply, send_file, send_open, unauthorized, Send};
+use crate::http::{
+    empty, mime, missing, reply, send_bytes, send_file, send_open, unauthorized, Send,
+};
 use crate::library::{ext, Item};
 use crate::util::{dashed, log, norm_id, tick};
 use crate::{pack, prepare, subtitles, App};
@@ -299,6 +301,17 @@ pub(super) async fn pack_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[Strin
     }
 }
 
+/// How a piece of a converted film is sent, wherever it comes from
+fn as_piece<'a>(c: &'a Ctx<'_>) -> Send<'a> {
+    Send {
+        method: &c.parts.method,
+        headers: &c.parts.headers,
+        cache: "no-store",
+        kind: Some("video/mp4"),
+        download: None,
+        still: None,
+    }
+}
 /// A list or a piece of a film that is converted while it is watched:
 /// /Videos/{id}/live/{ticket}/...
 pub(super) async fn live_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[String]) -> Response {
@@ -309,20 +322,9 @@ pub(super) async fn live_piece(c: &Ctx<'_>, method: &str, id: &str, raw: &[Strin
     }
     match crate::live::get(c.app, &raw[3], &raw[4]).await {
         crate::live::Answer::List(t) => reply(StatusCode::OK, "application/vnd.apple.mpegurl", t),
-        crate::live::Answer::File(p) => {
-            send_file(
-                &p,
-                Send {
-                    method: &c.parts.method,
-                    headers: &c.parts.headers,
-                    cache: "no-store",
-                    kind: Some("video/mp4"),
-                    download: None,
-                    still: None,
-                },
-            )
-            .await
-        }
+        crate::live::Answer::File(p) => send_file(&p, as_piece(c)).await,
+        crate::live::Answer::Stored(file, p) => send_open(file, &p, as_piece(c)).await,
+        crate::live::Answer::Held(bytes) => send_bytes(&bytes, as_piece(c)),
         crate::live::Answer::Missing => missing(),
         crate::live::Answer::Late => empty(StatusCode::SERVICE_UNAVAILABLE),
         crate::live::Answer::Broken => empty(StatusCode::INTERNAL_SERVER_ERROR),

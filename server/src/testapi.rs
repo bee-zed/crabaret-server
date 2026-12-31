@@ -110,6 +110,23 @@ impl Server {
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
         )
     }
+    /// Sends a body as it is, with this Authorization header: the status of the answer
+    pub async fn send_raw(&self, path: &str, authorization: &str, body: Vec<u8>) -> u16 {
+        let req = Request::builder()
+            .method("POST")
+            .uri(path)
+            .header("Authorization", authorization)
+            .header("Content-Type", "application/octet-stream")
+            .body(Body::from(body))
+            .unwrap();
+        let peer = ConnectInfo("127.0.0.1:50000".parse().unwrap());
+        let r = crate::api::handle(State(self.app.clone()), peer, req).await;
+        r.status().as_u16()
+    }
+    /// What the program that runs the server signs its requests with
+    pub fn control(&self) -> String {
+        format!("Bearer {CONTROL}")
+    }
     pub async fn get(&self, path: &str) -> Value {
         let (status, v) = self.send("GET", path, Value::Null).await;
         assert_eq!(status, 200, "{path}: {v}");

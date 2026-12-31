@@ -23,6 +23,9 @@ use tokio::sync::Semaphore;
 
 /// The most that is read of a picture sent as base64 text: enough for `portraits::MOST`
 const MOST_UPLOAD: usize = 7 << 20;
+/// The largest piece of a converted film that the phone app may hand over. The most it is asked to
+/// make is about 1 MB of picture and sound a piece, so this leaves much room.
+const MOST_PIECE: usize = 16 << 20;
 
 pub async fn handle(
     State(app): State<Arc<App>>,
@@ -215,6 +218,12 @@ pub(super) async fn route(
     if upload && me.is_none() {
         return unauthorized();
     }
+    // The phone app hands over a piece of a converted film as it is: large, and not JSON. Who it is
+    // is checked before any of it is read.
+    let piece = method == "POST" && matches!(seg[..], ["_module", "live", _, _]);
+    if piece && !module::allowed(app, parts, addr) {
+        return missing();
+    }
     // The turn comes before the body, so that those who wait hold no memory
     if let Some(v) = visit.filter(|_| !who.is_empty()) {
         if !v.known(&who).await {
@@ -234,6 +243,8 @@ pub(super) async fn route(
     // What strangers may send is small, and it has to arrive in time
     let most = if upload {
         MOST_UPLOAD
+    } else if piece {
+        MOST_PIECE
     } else if me.is_some() || !app.config().media_sign_in && low[0] == "videos" {
         2 << 20
     } else {
@@ -246,7 +257,7 @@ pub(super) async fn route(
             Ok(Err(_)) => return empty(StatusCode::PAYLOAD_TOO_LARGE),
             Err(_) => return empty(StatusCode::REQUEST_TIMEOUT),
         };
-    let (bytes, sent) = if upload {
+    let (bytes, sent) = if upload || piece {
         (Bytes::new(), bytes)
     } else {
         (bytes, Bytes::new())
