@@ -167,7 +167,7 @@ AV1 films work too on phones that have no chip for AV1, if Android on them can r
 
 It can also prepare smaller versions in advance, while the phone is charging.
 
-On a computer or in a container it is different (from 0.5.4). Jellyfin ships its own FFmpeg and converts picture and sound. Crabaret brings a small FFmpeg with its Docker image and its Windows and Linux packages (after 0.6.2; before, an administrator adds it), about 2 MB more to download, that converts the **sound** only, to stereo AAC, for up to three viewers. It was tried in Chromium and Firefox on one Linux laptop, with test films of our own.
+On a computer or in a container it is different (from 0.5.4). Jellyfin ships its own FFmpeg and converts picture and sound. Crabaret brings a small FFmpeg with its Docker image and its Windows and Linux packages (from 0.6.3; before, an administrator adds it), about 2 MB more to download, that converts the **sound** only, to stereo AAC, for up to three viewers. It was tried in Chromium and Firefox on one Linux laptop, with test films of our own.
 
 ### 5. It looks after the phone
 - It pauses when the phone gets too hot (45 °C, unless you choose another limit or none) or the battery is nearly empty (8%), and goes on when it is safe again.

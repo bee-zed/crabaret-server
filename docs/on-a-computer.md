@@ -4,7 +4,7 @@ For Windows 10 or 11 (64-bit Intel or AMD) and for Linux (64-bit Intel, AMD or A
 
 A server on a computer sends files as they are, so the picture of a film must be of a kind that the player knows. Converting the picture is done by the phone's video chip, through the phone app.
 
-The **converter** is a small FFmpeg of our own that converts a film's **sound** only, so that browsers can play Dolby and DTS films. After version 0.6.2 the Docker image and the Windows and Linux packages bring it (FFmpeg 8.1.4, LGPL, about 2 MB more to download): the file `crabaret-ffmpeg` beside the server's program, with its licences in a folder `ffmpeg` beside the other licences. Nothing needs to be installed, and a newer FFmpeg comes with a new version of Crabaret. An FFmpeg named in `config.json` still goes first. From 0.5.4 to 0.6.2 an administrator adds it under Settings, Converting films. See the [user's page about it](https://github.com/bee-zed/crabaret/blob/main/docs/converter.md), and `modules.md` for how it works.
+The **converter** is a small FFmpeg of our own that converts a film's **sound** only, so that browsers can play Dolby and DTS films. From version 0.6.3 the Docker image and the Windows and Linux packages bring it (FFmpeg 8.1.4, LGPL, about 2 MB more to download): the file `crabaret-ffmpeg` beside the server's program, with its licences in a folder `ffmpeg` beside the other licences. Nothing needs to be installed, and a newer FFmpeg comes with a new version of Crabaret. An FFmpeg named in `config.json` still goes first. From 0.5.4 to 0.6.2 an administrator adds it under Settings, Converting films. See the [user's page about it](https://github.com/bee-zed/crabaret/blob/main/docs/converter.md), and `modules.md` for how it works.
 
 ## Which file?
 
