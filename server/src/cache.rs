@@ -13,6 +13,8 @@
 // used by its tests only.
 #![allow(dead_code)]
 
+#[cfg(test)]
+mod api_tests;
 mod clean;
 mod disk;
 mod manager;
@@ -26,6 +28,7 @@ use crate::config::Config;
 use manager::{Manager, Pieces, Slot};
 use source::Facts;
 use std::{
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -147,6 +150,8 @@ enum Message {
         viewer: u64,
     },
     Limits(Limits),
+    ForgetOwner(String),
+    KeepOnly(HashSet<String>),
     /// Writes down what is only in memory, and ends the manager
     Stop(oneshot::Sender<()>),
     /// Answered when everything sent before has been done
@@ -225,6 +230,23 @@ impl Cache {
     /// Takes new limits. They count from the next piece on, and lower ones make room at once.
     pub fn set_limits(&self, limits: Limits) {
         self.send(Message::Limits(limits))
+    }
+    /// Forgets everything of this owner: its file has changed, or it is gone
+    pub fn forget_owner(&self, owner: &str) {
+        self.send(Message::ForgetOwner(owner.to_string()))
+    }
+    /// Forgets everything of all owners but these: the items there are now. Also finds what was
+    /// deleted while the server was not running.
+    pub fn keep_only(&self, owners: HashSet<String>) {
+        self.send(Message::KeepOnly(owners))
+    }
+    /// Waits until the manager has done all it was told
+    #[cfg(test)]
+    pub fn settle(&self) {
+        let (reply, done) = oneshot::channel();
+        self.send(Message::Settle(reply));
+        // Also from a test that runs in the async runtime, where a plain wait is not allowed
+        std::thread::scope(|s| s.spawn(|| done.blocking_recv().unwrap()).join().unwrap())
     }
     /// Writes down what is only in memory and ends the manager
     pub async fn stop(&self) {
@@ -374,6 +396,8 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
             }) => manager.asked(&group, viewer, at, found),
             Some(Message::Close { group, viewer }) => manager.close(&group, viewer),
             Some(Message::Limits(limits)) => manager.set_limits(limits),
+            Some(Message::ForgetOwner(owner)) => manager.forget(|o| o == owner),
+            Some(Message::KeepOnly(owners)) => manager.forget(|o| !owners.contains(o)),
             Some(Message::Stop(reply)) => {
                 manager.flush();
                 let _ = reply.send(());

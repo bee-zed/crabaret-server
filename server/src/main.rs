@@ -321,7 +321,8 @@ impl App {
                 if l.problems.is_empty() {
                     embedded::tidy(&self.dir, |id| l.get(id).is_some());
                     prepare::tidy(&self.dir, &l);
-                    blurring::tidy(&self.store, &l)
+                    blurring::tidy(&self.store, &l);
+                    self.tidy_cache(&old, &l)
                 }
                 let views: Vec<_> = l.views().map(|v| v.id.clone()).collect();
                 // For whom each change is, as not everybody may see every folder. Taken out again
@@ -368,6 +369,22 @@ impl App {
                 );
                 false
             }
+        }
+    }
+    /// Forgets what the cache has of films that are gone or have changed. Only after a scan that
+    /// could read every folder.
+    fn tidy_cache(&self, old: &library::Library, new: &library::Library) {
+        // Of another size, so it is not the same file. A file of which only the time changed is
+        // left to the cache, which looks into it when it is next watched.
+        for i in new.items() {
+            if old.get(&i.id).is_some_and(|o| o.size != i.size) {
+                self.cache.forget_owner(&i.id)
+            }
+        }
+        // While some files are still to be read, the list may not be whole
+        if !new.later {
+            let items = new.items().map(|i| i.id.clone()).collect();
+            self.cache.keep_only(items)
         }
     }
     /// Looks online for what the folders do not say. One search at a time.

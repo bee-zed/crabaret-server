@@ -81,11 +81,8 @@ impl Rig {
         self.cache.send(Message::Stop(reply));
         done.blocking_recv().unwrap();
     }
-    /// Waits until the manager has done all it was told
     fn settle(&self) {
-        let (reply, done) = oneshot::channel();
-        self.cache.send(Message::Settle(reply));
-        done.blocking_recv().unwrap();
+        self.cache.settle()
     }
     fn later(&self, seconds: i64) {
         self.clock.fetch_add(seconds, Ordering::SeqCst);
@@ -789,4 +786,23 @@ fn the_limits_of_the_settings() {
     c.cache_gb = 3;
     c.cache_transcode_gb = Some(5);
     assert_eq!(Limits::from_config(&c).of(transcode::KIND), 3 * gb);
+}
+
+#[test]
+fn everything_of_an_owner_can_be_forgotten() {
+    let rig = Rig::new();
+    let gone = fill(&rig, "gone", 0..2);
+    let watched = fill(&rig, "watched", 0..2);
+    let kept = fill(&rig, "kept", 0..2);
+    let viewer = rig.open(&watched);
+    rig.cache.forget_owner("gone");
+    rig.settle();
+    assert!(!rig.group_folder(&gone).exists());
+    assert_eq!(rig.written_use(&gone), None);
+    assert_eq!(rig.files(&kept).len(), 2);
+    rig.cache.keep_only(["kept".to_string()].into());
+    rig.settle();
+    assert!(!rig.group_folder(&watched).exists());
+    assert!(viewer.get(&piece(Picture, 0)).is_none());
+    assert_eq!(rig.files(&kept).len(), 2);
 }

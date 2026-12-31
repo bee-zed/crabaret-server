@@ -391,6 +391,25 @@ impl Manager {
         gone
     }
 
+    /// Deletes the groups of the owners that `which` names, also pinned ones: their pieces are of
+    /// no use any more. A group that somebody watches is emptied; it keeps what was noted about the
+    /// old file, so that what its maker still hands over is dropped the next time it is opened.
+    pub fn forget(&mut self, which: impl Fn(&str) -> bool) {
+        let named: Vec<(String, bool)> = self
+            .groups
+            .iter()
+            .filter(|(_, g)| which(&g.owner))
+            .map(|(id, g)| (id.clone(), g.open.is_some()))
+            .collect();
+        for (id, watched) in named {
+            if watched {
+                self.empty_group(&id);
+            } else {
+                self.remove_group(&id);
+            }
+        }
+    }
+
     /// Takes a finished piece: stores it, holds it in memory, or drops it
     pub fn put(&mut self, id: &str, generation: u64, name: PieceName, bytes: Vec<u8>) {
         self.count_first();
