@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc,
+        Arc, LazyLock,
     },
     time::{Duration, Instant},
 };
@@ -34,7 +34,9 @@ const SPARE_FOR_FFMPEG: u64 = 600 << 20;
 /// A piece is held in memory while it is made. A film whose pieces would take more than this, going
 /// by its average size, is not converted: a phone-sized computer has to manage it.
 const LARGEST_PIECE: f64 = (128 << 20) as f64;
-static RUN: AtomicU64 = AtomicU64::new(1);
+/// The number of the next run. It begins with the time, so that a phone that still works on a run
+/// from before the server was started again is never taken for the one that works on a new run.
+static RUN: LazyLock<AtomicU64> = LazyLock::new(|| AtomicU64::new((now() / (TICKS / 1000)) as u64));
 const LOST: Duration = Duration::from_secs(30);
 
 /// Who makes the pieces
