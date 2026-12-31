@@ -15,6 +15,7 @@
 
 mod disk;
 mod manager;
+mod room;
 #[cfg(test)]
 mod tests;
 pub mod transcode;
@@ -41,6 +42,29 @@ const QUEUE_MOST: usize = 128 << 20;
 /// Where the cache is. One place only, so that a setting can move it later.
 pub fn folder(data: &Path) -> PathBuf {
     data.join("cache")
+}
+
+/// How large the cache may be, in bytes, and how long it keeps what nobody uses
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limits {
+    /// The whole cache
+    pub total: u64,
+    /// The transcode kind, when it has a limit of its own
+    pub transcode: Option<u64>,
+    /// Days without a read or a write after which a group goes
+    pub days: u64,
+    /// Free space that the cache leaves on the storage
+    pub spare: u64,
+}
+impl Limits {
+    /// What a kind may use: its own limit, but never more than the whole cache's
+    pub fn of(&self, kind: &str) -> u64 {
+        let own = match kind {
+            transcode::KIND => self.transcode,
+            _ => None,
+        };
+        own.map_or(self.total, |own| own.min(self.total))
+    }
 }
 
 /// What one group holds: which kind of cache, whose it is, and in which form
@@ -102,6 +126,7 @@ enum Message {
         group: String,
         viewer: u64,
     },
+    Limits(Limits),
     /// Writes down what is only in memory, and ends the manager
     Stop(oneshot::Sender<()>),
     /// Answered when everything sent before has been done
@@ -126,12 +151,16 @@ pub struct Cache {
 }
 impl Cache {
     /// Starts the manager. `database` is the server's own database, `folder` where the pieces go.
-    pub fn start(database: &Path, folder: PathBuf, world: World) -> Cache {
+    pub fn start(database: &Path, folder: PathBuf, world: World, limits: Limits) -> Cache {
         let (to, from) = mpsc::channel();
         let queued = Arc::new(AtomicUsize::new(0));
-        let manager = Manager::new(database, folder, world);
+        let database = database.to_path_buf();
         let waiting = queued.clone();
-        std::thread::spawn(move || run(manager, from, waiting));
+        // The manager reads its folder on its own thread, so that nobody waits for that
+        std::thread::spawn(move || {
+            let manager = Manager::new(&database, folder, world, limits);
+            run(manager, from, waiting)
+        });
         Cache {
             to,
             queued,
@@ -161,6 +190,10 @@ impl Cache {
             viewer,
             opened,
         })
+    }
+    /// Takes new limits. They count from the next piece on, and lower ones make room at once.
+    pub fn set_limits(&self, limits: Limits) {
+        self.send(Message::Limits(limits))
     }
     /// Writes down what is only in memory and ends the manager
     pub async fn stop(&self) {
@@ -247,6 +280,8 @@ impl Writer {
 pub struct World {
     /// Unix time in seconds
     pub now: Box<dyn Fn() -> i64 + Send>,
+    /// Free bytes on the storage that a folder is on
+    pub free: Box<dyn Fn(&Path) -> u64 + Send>,
 }
 impl World {
     pub fn real() -> World {
@@ -256,6 +291,7 @@ impl World {
                     .elapsed()
                     .map_or(0, |d| d.as_secs() as i64)
             }),
+            free: Box::new(crate::prepare::free),
         }
     }
 }
@@ -293,6 +329,7 @@ fn run(mut manager: Manager, from: mpsc::Receiver<Message>, queued: Arc<AtomicUs
                 found,
             }) => manager.asked(&group, viewer, at, found),
             Some(Message::Close { group, viewer }) => manager.close(&group, viewer),
+            Some(Message::Limits(limits)) => manager.set_limits(limits),
             Some(Message::Stop(reply)) => {
                 manager.flush();
                 let _ = reply.send(());

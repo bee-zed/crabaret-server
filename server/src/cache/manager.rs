@@ -1,6 +1,6 @@
 //! The owner of the cache: its folder, its table and everything known about its groups. It runs on
 //! one thread, see `cache.rs`, so nothing here waits for a lock that a request holds for long.
-use super::{disk, Form, Opened, PieceName};
+use super::{disk, Form, Limits, Opened, PieceName};
 use crate::util::log;
 use rusqlite::{params, Connection};
 use std::{
@@ -34,7 +34,7 @@ pub struct Held {
 }
 
 /// What is held only while somebody watches
-struct Open {
+pub(super) struct Open {
     /// Each viewer's handle, and the piece they asked for last
     viewers: HashMap<u64, Option<usize>>,
     pieces: Pieces,
@@ -44,30 +44,31 @@ struct Open {
     held: usize,
 }
 
-struct Group {
-    kind: String,
+pub(super) struct Group {
+    pub(super) kind: String,
     owner: String,
     key: String,
     /// Unix seconds
     made: i64,
-    used: i64,
+    pub(super) used: i64,
     /// `used` as the table has it
     written: i64,
     /// Whether the table has a row for it. It gets one with its first stored piece.
     row: bool,
-    pinned: bool,
+    pub(super) pinned: bool,
     /// The stored pieces: their size together, and how many
-    bytes: u64,
+    pub(super) bytes: u64,
     count: usize,
-    open: Option<Open>,
+    pub(super) open: Option<Open>,
     generation: u64,
 }
 
 pub struct Manager {
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     db: Connection,
-    world: super::World,
-    groups: HashMap<String, Group>,
+    pub(super) world: super::World,
+    pub(super) limits: Limits,
+    pub(super) groups: HashMap<String, Group>,
     generations: u64,
 }
 
@@ -86,7 +87,12 @@ fn database(path: &Path) -> rusqlite::Result<Connection> {
 }
 
 impl Manager {
-    pub fn new(database_path: &Path, folder: PathBuf, world: super::World) -> Manager {
+    pub fn new(
+        database_path: &Path,
+        folder: PathBuf,
+        world: super::World,
+        limits: Limits,
+    ) -> Manager {
         // The server's database was opened before, so this fails only if something is badly wrong.
         // The cache then knows nothing and forgets everything when the server stops.
         let db = database(database_path).unwrap_or_else(|e| {
@@ -97,6 +103,7 @@ impl Manager {
             folder,
             db,
             world,
+            limits,
             groups: HashMap::new(),
             generations: 0,
         };
@@ -287,6 +294,15 @@ impl Manager {
         }
     }
 
+    /// Deletes a group and its pieces. Only for groups that nobody has open.
+    pub(super) fn remove_group(&mut self, id: &str) -> bool {
+        let gone = self.empty_group(id);
+        if gone {
+            self.groups.remove(id);
+        }
+        gone
+    }
+
     /// A group with nothing stored that nobody watches is nothing at all
     fn forget_if_empty(&mut self, id: &str) {
         if self
@@ -380,8 +396,8 @@ impl Manager {
         }
     }
 
-    /// Writes a piece to the disk, and with it any start piece that is only held in memory: stored
-    /// pieces are of no use without it
+    /// Writes a piece to the disk if there is room, and with it any start piece that is only held
+    /// in memory: stored pieces are of no use without it
     fn store(&mut self, id: &str, name: &PieceName, bytes: &[u8]) -> bool {
         let mut starts: Vec<(String, Arc<Vec<u8>>)> = vec![];
         if let Some(open) = self.groups.get(id).and_then(|g| g.open.as_ref()) {
@@ -392,6 +408,10 @@ impl Manager {
                     }
                 }
             }
+        }
+        let need = bytes.len() + starts.iter().map(|s| s.1.len()).sum::<usize>();
+        if !self.make_room(id, need as u64) {
+            return false;
         }
         // The row comes first: a power cut then leaves a row without a folder, which is tidied away
         if !self.groups.get(id).is_some_and(|g| g.row) && !self.save(id) {
@@ -406,6 +426,8 @@ impl Manager {
     /// Writes one file and counts it
     fn write(&mut self, id: &str, name: &str, is_start: bool, bytes: &[u8]) -> bool {
         let folder = self.path(id);
+        #[cfg(test)]
+        self.check_before_write(bytes.len() as u64);
         if let Err(e) = disk::write(&folder, name, bytes) {
             log(format!("the cache could not write a piece: {e}"));
             return false;
