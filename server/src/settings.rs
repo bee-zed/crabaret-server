@@ -129,6 +129,10 @@ pub fn show(app: &App) -> Value {
             "prepare": c.prepare,
             "prepareGb": c.prepare_gb,
             "convertLive": c.convert_live,
+            "cacheGb": c.cache_gb,
+            "cacheTranscodeGb": c.cache_transcode_gb,
+            "cacheDays": c.cache_days,
+            "cacheSpareGb": c.cache_spare_gb,
             "openSignUp": c.open_sign_up,
             "signUpApproval": c.sign_up_approval,
             "signUpAllFolders": c.sign_up_all_folders,
@@ -283,7 +287,27 @@ pub fn change(app: &Arc<App>, b: &Value) -> Result<Value, String> {
                 .filter(|s| s.chars().count() <= most && !s.chars().any(char::is_control))
                 .ok_or_else(|| format!("{k} is not valid."))
         };
+        // Gigabytes, where nothing is a fine number: it turns the cache off
+        let gb = || {
+            v.as_u64()
+                .filter(|n| *n <= 2000)
+                .ok_or_else(|| format!("{k} must be between 0 and 2000 GB."))
+        };
         match k.as_str() {
+            "cacheGb" => c.cache_gb = gb()?,
+            "cacheTranscodeGb" => {
+                c.cache_transcode_gb = match v {
+                    Value::Null => None,
+                    _ => Some(gb()?),
+                }
+            }
+            "cacheSpareGb" => c.cache_spare_gb = gb()?,
+            "cacheDays" => {
+                c.cache_days = v
+                    .as_u64()
+                    .filter(|n| (1..=3650).contains(n))
+                    .ok_or("The days must be between 1 and 3650.")?
+            }
             "serverName" => {
                 c.server_name = Some(text(60)?)
                     .filter(|s| !s.is_empty())

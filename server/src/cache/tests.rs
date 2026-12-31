@@ -770,3 +770,23 @@ fn a_maker_of_the_old_film_is_not_listened_to() {
     assert_eq!(rig.files(&form), ["v-00002.m4s"]);
     assert!(old.get(&piece(Picture, 0)).is_none());
 }
+
+#[test]
+fn the_limits_of_the_settings() {
+    let mut c = crate::config::Config::default();
+    let gb = 1 << 30;
+    let limits = Limits::from_config(&c);
+    assert_eq!(
+        limits,
+        Limits {
+            total: 5 * gb,
+            transcode: None,
+            days: 30,
+            spare: 2 * gb
+        }
+    );
+    assert_eq!(limits.of(transcode::KIND), 5 * gb);
+    c.cache_gb = 3;
+    c.cache_transcode_gb = Some(5);
+    assert_eq!(Limits::from_config(&c).of(transcode::KIND), 3 * gb);
+}
