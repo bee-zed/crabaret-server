@@ -81,6 +81,9 @@ if STEP == "first":
     s, j, _ = ask("POST", "/Crabaret/SetUp", who, **c, **web); ok("the first user", s == 200 and j["IsAdministrator"], j)
     ok("only once", ask("POST", "/Crabaret/SetUp", {**who, "Username": "eve"}, **c, **web)[0] == 403)
 token = sign_in()
+# The package brings FFmpeg: the server has it ready by itself, and nothing was downloaded
+def looked(): c = ask("GET", "/Crabaret/Converter", token=token)[1]; return c if c["State"] != "testing" else None
+c = until(looked, 60) or {}; ok("the converter is ready, with the included FFmpeg", c.get("State") == "ready" and c.get("Source") == "included" and c.get("CanInstall") is False, c)
 s, j, _ = ask("GET", "/web/"); ok("the web app", s == 200 and b"<html" in j.lower(), j)
 main = re.search(rb'src="([^"]*\.js[^"]*)"', j).group(1).decode(); ok("and its files", ask("GET", "/web/" + main.lstrip("/"))[0] == 200, main)
 out = ["/web/C:/Windows/win.ini", "/web/C:%5CWindows%5Cwin.ini", "/web/..%5C..%5Cdata%5Cconfig.json", "/web/../../data/config.json", "/web/%5C%5C127.0.0.1%5CC$%5CWindows%5Cwin.ini", "/web/index.html::$DATA", "/web/index.html:x", "/web/NUL", "/web/CON", "/web/com1.js", "/web//C:/Windows/win.ini"]

@@ -35,9 +35,15 @@ def stop(p):
 def sign_in():
     global token
     token = ""; s, j = ask("/Users/AuthenticateByName", {"Username": "anna", "Pw": "pw1234"}); ok("signs in", s == 200, j); token = j["AccessToken"]
+def converter():
+    # The package brings FFmpeg: the server has it ready by itself, and nothing was downloaded
+    def looked():
+        c = ask("/Crabaret/Converter")[1]
+        return c if c["State"] != "testing" else None
+    c = until(looked) or {}; ok("the converter is ready, with the included FFmpeg", c.get("State") == "ready" and c.get("Source") == "included" and c.get("CanInstall") is False, c)
 clip = pathlib.Path(__file__).parent / "clip.mp4"; d = HERE / "Films" / "Größe 映画 (2001)"; d.mkdir(parents=True); shutil.copy(clip, d / "Größe 映画 (2001).mp4")
 r = subprocess.run(ADD, shell=True, input=b"pw1234\n", timeout=60); ok("the first user", r.returncode == 0)
-p = start(); sign_in(); s, j = ask("/Crabaret/Settings", {"libraries": [{"name": "Films", "kind": "movies", "path": f"{THERE}/Films"}]}); ok("adds a folder", s == 200, j)
+p = start(); sign_in(); converter(); s, j = ask("/Crabaret/Settings", {"libraries": [{"name": "Films", "kind": "movies", "path": f"{THERE}/Films"}]}); ok("adds a folder", s == 200, j)
 f = until(lambda: films()[0]); ok("finds the film", f and f["Name"] == "Größe 映画", f)
 def plays():
     u = f"/Videos/{f['Id']}/stream.mp4?static=true&api_key={urllib.parse.quote(token)}"; whole = clip.read_bytes()
