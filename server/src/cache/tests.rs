@@ -818,10 +818,17 @@ fn a_table_that_cannot_be_read_deletes_nothing() {
         .execute_batch("alter table cache_groups rename column pinned to other")
         .unwrap();
     rig.restart();
+    // Also the film that has files is opened, gets two different start pieces and is left
+    let again = rig.open(&kept);
+    assert!(again.get(&piece(Picture, 0)).is_none());
+    again.writer().put(start(Picture), b"one".to_vec());
+    again.writer().put(start(Picture), b"two".to_vec());
+    drop(again);
+    rig.cache.forget_owner("a");
     let viewer = rig.open(&film("b"));
     viewer.writer().put(piece(Picture, 0), vec![0; 100]);
     rig.settle();
-    assert_eq!(rig.files(&kept).len(), 2);
+    assert_eq!(rig.files(&kept), ["v-00000.m4s", "v-00001.m4s"]);
     assert!(matches!(
         viewer.get(&piece(Picture, 0)),
         Some(Piece::Held(_))

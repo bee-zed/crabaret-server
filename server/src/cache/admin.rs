@@ -98,6 +98,9 @@ impl Manager {
     /// Deletes what the filter names, pinned and watched groups too: the administrator asked for
     /// it. Who watches goes on, and the pieces are made again.
     pub fn empty(&mut self, filter: &Filter) -> Result<(), String> {
+        if self.blind {
+            return Err("The cache's table cannot be read, so nothing is deleted.".into());
+        }
         if let Some(group) = &filter.group {
             if !self.groups.contains_key(group) {
                 return Err("There is no such group in the cache.".into());

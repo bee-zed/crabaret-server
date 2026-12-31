@@ -125,7 +125,9 @@ impl Manager {
         };
         if let Err(e) = manager.load() {
             log(format!("the cache cannot read its table: {e}"));
-            manager.blind = true
+            manager.blind = true;
+            // Also those that were read before it failed
+            manager.groups.clear()
         }
         manager
     }
@@ -170,6 +172,11 @@ impl Manager {
         let kind = self.groups.get(id).map_or("", |g| &g.kind);
         self.folder.join(kind).join(id)
     }
+    /// Deletes a group's folder. Not when the table could not be read: what is there is then
+    /// unknown, and is left alone.
+    fn delete_folder(&self, folder: &Path) -> bool {
+        !self.blind && disk::remove(folder)
+    }
     /// Writes a group's row
     pub(super) fn save(&mut self, id: &str) -> bool {
         let Some(g) = self.groups.get_mut(id) else {
@@ -194,7 +201,7 @@ impl Manager {
         }
     }
     fn delete_row(&mut self, id: &str) {
-        if self.groups.get(id).is_some_and(|g| !g.row) {
+        if self.blind || self.groups.get(id).is_some_and(|g| !g.row) {
             return;
         }
         if let Err(e) = self
@@ -250,7 +257,7 @@ impl Manager {
             let now = self.now();
             self.generations += 1;
             // A folder without a row is what a power cut left: nothing is known about it
-            disk::remove(&self.folder.join(form.kind).join(&id));
+            self.delete_folder(&self.folder.join(form.kind).join(&id));
             self.groups.insert(
                 id.clone(),
                 Group {
@@ -273,8 +280,12 @@ impl Manager {
         let folder = self.path(&id);
         let group = self.groups.get_mut(&id).ok_or("The group is gone.")?;
         if group.open.is_none() {
-            // The list of pieces is read once, now
-            let listed = disk::list(&folder);
+            // The list of pieces is read once, now. Without the table nothing is known about what
+            // is there, so none of it is served.
+            let listed = match self.blind {
+                true => vec![],
+                false => disk::list(&folder),
+            };
             group.bytes = listed.iter().map(|p| p.1).sum();
             group.count = listed.len();
             let starts = listed
@@ -367,7 +378,7 @@ impl Manager {
             .get(id)
             .is_some_and(|g| g.count == 0 && g.open.is_none())
         {
-            disk::remove(&self.path(id));
+            self.delete_folder(&self.path(id));
             self.delete_row(id);
             self.groups.remove(id);
         }
@@ -377,6 +388,7 @@ impl Manager {
     /// False when the files could not be deleted.
     pub(super) fn empty_group(&mut self, id: &str) -> bool {
         let folder = self.path(id);
+        let blind = self.blind;
         let Some(g) = self.groups.get_mut(id) else {
             return true;
         };
@@ -386,7 +398,8 @@ impl Manager {
             open.starts.clear();
             open.held = 0;
         }
-        let gone = disk::remove(&folder);
+        // Without the table only what is in memory goes
+        let gone = blind || disk::remove(&folder);
         // What could not be deleted still takes its space
         let left = if gone { vec![] } else { disk::list(&folder) };
         g.bytes = left.iter().map(|p| p.1).sum();
