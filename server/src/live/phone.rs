@@ -155,23 +155,51 @@ impl Live {
     pub(super) fn end(&self) -> usize {
         self.phone().map_or(0, |p| p.end)
     }
+    /// The tracks this film is converted into
+    fn tracks(&self) -> &'static [char] {
+        if self.sound {
+            &KINDS
+        } else {
+            &KINDS[..1]
+        }
+    }
+    /// Whether the present run is still going to make what piece `k` lacks. It goes piece by piece,
+    /// though one track may be far ahead of the other.
+    fn brings(&self, k: usize) -> bool {
+        let Some(p) = self.phone() else { return false };
+        let ahead = |t: &char| self.there(*t, k) || p.next[index(*t)] <= k;
+        self.busy && k < p.end && self.tracks().iter().all(ahead)
+    }
+    /// Whether the present run has only its last few pieces left, of which the slower track may
+    /// still need some
+    fn finishing(&self) -> bool {
+        let Some(p) = self.phone() else { return false };
+        let slower = self.tracks().iter().map(|t| p.next[index(*t)]).min();
+        self.busy && slower.is_some_and(|next| next + 3 >= p.end)
+    }
     /// Makes sure that the phone's piece `n` is on its way, or there
     pub(super) fn want_of_phone(&mut self, kind: char, n: usize) {
         let until = (n + super::AHEAD).min(self.count() - 1);
         if self.there(kind, n) {
             // Go on early enough that the viewer does not notice, but not for every single piece
-            if !self.busy {
-                let soon = (n + super::AHEAD / 2).min(self.count() - 1);
-                if let Some(next) = (n..=soon).find(|k| !self.whole(*k)) {
+            let soon = (n + super::AHEAD / 2).min(self.count() - 1);
+            // The viewer is past what the present run covers, in what was there before
+            let beyond = n >= self.end();
+            if let Some(next) = (n..=soon).find(|k| !self.whole(*k)) {
+                if !self.brings(next) && !(beyond && self.finishing()) {
                     self.begin(next, until);
                     return;
                 }
             }
+            // Then the run is not told to go on: it would convert for a viewer who is elsewhere
+            if self.busy && beyond {
+                return;
+            }
         } else {
             let Some(p) = self.phone() else { return };
             let (next, end) = (p.next[index(kind)], p.end);
-            // A run that has made nothing for so long is lost, whatever became of its report
-            if self.busy && self.begun.elapsed() > super::LOST && p.next == [self.from; 2] {
+            // A run that has made no picture for so long is lost, whatever became of its report
+            if self.busy && self.begun.elapsed() > super::LOST && p.next[0] == self.from {
                 self.busy = false
             }
             // It is coming. The other kind may ask for the piece before the first one: that is a

@@ -401,3 +401,73 @@ async fn pieces_on_their_way_into_the_cache_are_not_made_again() {
     assert_eq!(work(rig.app())["run"].as_u64(), Some(run));
     assert_eq!(work(rig.app())["busy"], false);
 }
+
+/// A jump into what is cached, while a run fills the hole before it: the hole is not converted on
+/// for a viewer who is elsewhere, and what comes after the cached stretch is begun in time
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_into_the_cache_does_not_drive_the_run_on() {
+    let mut rig = Rig::new().await;
+    rig.open(30);
+    rig.play(30..31).await;
+    rig.leave();
+    rig.chip.made.clear();
+    rig.open(0);
+    rig.play(0..1).await;
+    rig.play(31..32).await;
+    assert!(rig.chip.made.iter().all(|n| *n < 12), "{:?}", rig.chip.made);
+    rig.play(32..36).await;
+    // Piece 39 is the first that is missing: it is on its way before the player asks for it
+    assert_eq!(work(rig.app())["from"], 39);
+    assert!(rig.chip.made.contains(&39));
+    assert!(rig.chip.made.iter().all(|n| *n < 12 || *n >= 39));
+}
+
+/// A jump back into what is cached, with a hole soon after: the run goes there
+#[tokio::test(flavor = "multi_thread")]
+async fn a_jump_back_takes_the_run_to_the_next_hole() {
+    let mut rig = Rig::new().await;
+    rig.open(0);
+    rig.play(0..1).await;
+    rig.leave();
+    rig.open(50);
+    rig.play(50..51).await;
+    assert_eq!(work(rig.app())["busy"], true);
+    rig.play(6..7).await;
+    assert_eq!(work(rig.app())["from"], 9);
+}
+
+/// Sound is converted far faster than the picture. A run whose tracks are apart is left alone,
+/// until the picture itself makes nothing for too long.
+#[tokio::test(flavor = "multi_thread")]
+async fn tracks_that_are_apart_do_not_start_the_run_again() {
+    let rig = Rig::new().await;
+    rig.open(0);
+    get(rig.app(), "ticket", "main.m3u8").await;
+    let run = work(rig.app())["run"].as_u64();
+    let hand = |name: String| take(rig.app(), run.unwrap(), &name, content(&name)).unwrap();
+    hand("v-start.mp4".into());
+    hand("a-start.mp4".into());
+    hand(Live::name('v', 0));
+    for n in 0..9 {
+        hand(Live::name('a', n));
+    }
+    rig.app().cache.settle();
+    get(rig.app(), "ticket", &Live::name('a', 5)).await;
+    assert_eq!(work(rig.app())["run"].as_u64(), run);
+}
+
+/// A run whose picture makes nothing is lost, even when its sound has come
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_without_picture_is_given_up() {
+    let rig = Rig::new().await;
+    rig.open(0);
+    get(rig.app(), "ticket", "main.m3u8").await;
+    let run = work(rig.app())["run"].as_u64().unwrap();
+    take(rig.app(), run, "a-00000.m4s", vec![1]).unwrap();
+    {
+        let mut all = rig.app().watching.lock().unwrap();
+        all[0].begun = Instant::now() - 2 * LOST;
+        all[0].want('v', 0);
+    }
+    assert_ne!(work(rig.app())["run"].as_u64(), Some(run));
+}
