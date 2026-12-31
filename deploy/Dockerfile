@@ -1,9 +1,11 @@
 # The Crabaret server with its web app, in a small image. Build it with scripts/build-image.sh, which prepares the web app.
 #
 # Two folders matter: /data (users, progress, settings; must be writable) and /media (your films and series; read only is enough).
-# The image has no FFmpeg. An administrator can add the converter in Settings, which puts it in /data and converts the sound
-# of films only; the picture of a film can be converted by the phone app alone. MODULE_TOKEN stays unset on purpose: with it
-# the server would tell players that the phone app converts, nothing would answer, and the converter would not be used.
+# The image brings FFmpeg (LGPL), the converter, as /usr/local/bin/crabaret-ffmpeg beside the server: nothing has to be
+# installed. It converts the sound of films only; the picture of a film can be converted by the phone app alone. The build
+# takes it from its release on GitHub, or from a folder that is mounted and named with the build argument FFMPEG_DIR: see
+# packaging/ffmpeg.sh. MODULE_TOKEN stays unset on purpose: with it the server would tell players that the phone app
+# converts, nothing would answer, and the converter would not be used.
 
 # Runs on the machine that builds, whatever the image is for, so an arm64 image needs no emulator
 FROM --platform=$BUILDPLATFORM docker.io/tonistiigi/xx:1.6.1 AS xx
@@ -14,7 +16,16 @@ ARG TARGETPLATFORM
 RUN xx-apk add --no-cache musl-dev gcc
 # For xx-verify, which makes sure that the program fits the processor and needs no other files
 RUN apk add --no-cache file python3
+RUN apk add --no-cache curl
 WORKDIR /src
+# The FFmpeg for the processor that the image is for, checked against the server's own table. Before the program is built,
+# so that a change to the program does not fetch it again
+COPY packaging/ffmpeg.sh ./packaging/
+COPY server/src/install.rs ./server/src/
+ARG TARGETARCH
+ARG FFMPEG_DIR
+RUN case "$TARGETARCH" in amd64) arch=x86_64;; arm64) arch=aarch64;; *) echo "there is no FFmpeg for $TARGETARCH"; exit 1;; esac \
+ && sh packaging/ffmpeg.sh linux "$arch" /out/usr/local/bin/crabaret-ffmpeg /out/usr/share/licenses/crabaret/ffmpeg
 COPY Cargo.toml Cargo.lock ./
 COPY server ./server
 # Not built here, but it belongs to the same workspace
@@ -34,10 +45,12 @@ LABEL org.opencontainers.image.title="Crabaret server" \
       org.opencontainers.image.source="https://github.com/bee-zed/crabaret" \
       org.opencontainers.image.licenses="GPL-3.0-or-later"
 COPY --from=build /out/usr/local/bin/media-server /usr/local/bin/media-server
+COPY --from=build /out/usr/local/bin/crabaret-ffmpeg /usr/local/bin/crabaret-ffmpeg
 COPY --from=build --chown=1000:1000 /out/data /data
 COPY --from=build /out/media /media
 COPY LICENSE LICENSE-GPL-3 /usr/share/licenses/crabaret/
 COPY --from=build /out/THIRD-PARTY.txt /usr/share/licenses/crabaret/
+COPY --from=build /out/usr/share/licenses/crabaret/ffmpeg /usr/share/licenses/crabaret/ffmpeg
 COPY deploy/web /usr/share/crabaret/web
 # Folders can be chosen only inside /media
 ENV MODULE_ROOTS=/media

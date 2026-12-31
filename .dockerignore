@@ -6,5 +6,6 @@
 !server
 !desktop
 !packaging/licences.py
+!packaging/ffmpeg.sh
 !packaging/INTER-LICENSE.txt
 !deploy/web
