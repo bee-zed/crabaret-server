@@ -22,7 +22,9 @@ Try-It 'needs no other files' {
     foreach ($f in 'Crabaret Server.exe', 'program/media-server.exe') { $n = & $d /nologo /dependents "target/windows/Crabaret Server/$f" | Select-String '\.dll'; "$f`: $($n -join ' ')"; if (-not $n -or $n -match 'vcruntime|msvcp|api-ms-win-crt|ucrtbase') { throw 'needs the C library' } }
 }
 Try-It 'portable' {
-    Expand-Archive $zip "$HOME/My programs ü"; python -I packaging/test/check.py "$a/Crabaret Server.exe" "$a/data" "$HOME/Portable films"; if ($LASTEXITCODE) { throw 'check.py' }
+    Expand-Archive $zip "$HOME/My programs ü"
+    & "$env:ProgramFiles/Git/bin/bash.exe" packaging/ffmpeg.sh check windows x86_64 "$a/program/crabaret-ffmpeg.exe" "$a/licences/ffmpeg"; if ($LASTEXITCODE) { throw 'FFmpeg' }
+    python -I packaging/test/check.py "$a/Crabaret Server.exe" "$a/data" "$HOME/Portable films"; if ($LASTEXITCODE) { throw 'check.py' }
     if (Test-Path "$env:LOCALAPPDATA/Crabaret Server") { throw 'it wrote outside its folder' }; (Get-Item "$a/Crabaret Server.exe").VersionInfo | Format-List ProductName, FileVersion; & "$a/program/media-server.exe" --version
 }
 Try-It 'icon near the clock' { ./packaging/test/icon.ps1 $a $Pictures }
