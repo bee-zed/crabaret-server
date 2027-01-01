@@ -39,6 +39,15 @@ const PATIENCE: Duration = Duration::from_millis(9_000);
 const GONE: Duration = Duration::from_secs(75);
 /// How many watch at once with FFmpeg. Copying a picture and converting a sound is little work.
 const WITH_FFMPEG: usize = 3;
+/// How many conversions of a picture there are at once. One takes nearly every core of a phone, and
+/// about seven of eight on a laptop, so there is one for up to 8 logical processors and one more for
+/// each further 8. Conversions of sound alone are little work and are counted apart.
+fn picture_places(processors: usize) -> usize {
+    processors.div_ceil(8).max(1)
+}
+fn processors() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get())
+}
 /// Free space wanted before FFmpeg begins: its pieces are the film's own size
 const SPARE_FOR_FFMPEG: u64 = 600 << 20;
 /// A piece is held in memory while it is made. A film whose pieces would take more than this, going
@@ -660,7 +669,7 @@ fn take_place(app: &Arc<App>, new: Live) -> Result<String, No> {
     let places = match new.maker {
         Maker::Phone(_) => 1,
         Maker::Ffmpeg { .. } => WITH_FFMPEG,
-        Maker::Picture(_) => 1,
+        Maker::Picture(_) => picture_places(processors()),
     };
     let mut all = app.watching.lock().unwrap();
     // Somebody else, who is still there, keeps their place. This viewer's own earlier one, and one
@@ -975,6 +984,12 @@ pub fn ended(app: &App, run: u64, b: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_conversion_of_the_picture_for_each_eight_processors() {
+        let places = [0, 1, 4, 8, 9, 16, 17, 64].map(picture_places);
+        assert_eq!(places, [1, 1, 1, 1, 2, 2, 3, 8]);
+    }
+
     #[test]
     fn pieces_hold_whole_pictures() {
         assert_eq!(piece_length(24.0), 3.0);
