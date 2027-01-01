@@ -1,6 +1,6 @@
 # Crabaret
 
-Turns a phone you no longer use into a media server. It serves films, series, home videos and music videos to any app made for [Jellyfin](https://jellyfin.org).
+A small, modern media server, written in Rust. It runs on Windows and Linux, in a container, and on Android as an app like any other, also on a phone you no longer use. It serves films, series, home videos and music videos to its own apps and to any app made for [Jellyfin](https://jellyfin.org).
 
 Crabaret is a separate project and is not made or endorsed by the Jellyfin team. It uses a changed version of Jellyfin Web, and the media server follows the Jellyfin API. 
 
