@@ -31,8 +31,8 @@ async function ask(method, q, who, body) {
 const signIn = async name => ({ name, token: (await (await fetch(U + '/Users/AuthenticateByName', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `${CLIENT}, DeviceId="${name}"` }, body: JSON.stringify({ Username: name, Pw: PW }) })).json()).AccessToken });
 
 const C = '/Crabaret/Converter';
-const ROUTES = [['GET', C], ['POST', C + '/Test'], ['POST', C + '/Install'], ['DELETE', C]];
-const KEYS = 'About,Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Pictures,PicturesWhy,Source,State,Version,Why';
+const ROUTES = [['GET', C], ['POST', C + '/Test'], ['POST', C + '/Install'], ['DELETE', C], ['DELETE', C + '/Speeds']];
+const KEYS = 'About,Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Pictures,PicturesWhy,Source,Speeds,State,Version,Why';
 let boss;
 /** The status, once nothing is being done any more */
 async function settled() { for (let i = 0; i < 200; i++) { const r = await ask('GET', C, boss); if (r.j?.State !== 'testing') return r.j; await rest(100); } throw new Error('it stays testing'); }

@@ -6,7 +6,7 @@ use crate::http::{done, empty, missing, ok, reply, Query};
 use crate::library::{Kind, Library};
 use crate::prepare;
 use crate::util::norm_id;
-use crate::{addon, cache, live, App};
+use crate::{addon, cache, live, speeds, App};
 use axum::http::StatusCode;
 use axum::response::Response;
 use serde_json::{json, Value};
@@ -117,6 +117,13 @@ pub(super) async fn remove_converter(r: &Signed<'_>) -> Out {
     Ok(answer(removed.await))
 }
 
+/// Forgets how fast pictures were converted, so that every size is tried again
+pub(super) fn forget_speeds(r: &Signed) -> Out {
+    r.admin()?;
+    r.c.app.speeds.forget();
+    Ok(ok(converter_status(r.c.app)))
+}
+
 /// Takes the converter's work, or says why that cannot be had
 fn claim_converter(app: &App, job: addon::Job) -> Result<addon::Claim, Option<Response>> {
     if cfg!(target_os = "android") {
@@ -131,7 +138,23 @@ fn refused(why: impl Into<String>) -> Response {
 }
 
 fn converter_status(app: &App) -> Value {
-    app.converter.status(cfg!(target_os = "android"))
+    let mut status = app.converter.status(cfg!(target_os = "android"));
+    // How fast this computer has converted pictures, by the height of their size
+    let measured = app.converter.found().map_or_else(Vec::new, |found| {
+        app.speeds.list(&found.identity, speeds::now_in_seconds())
+    });
+    status["Speeds"] = measured
+        .into_iter()
+        .map(|(height, speed, at, slow)| {
+            json!({
+                "Height": height,
+                "Speed": (speed * 100.0).round() / 100.0,
+                "Measured": at,
+                "TooSlow": slow,
+            })
+        })
+        .collect();
+    status
 }
 
 /// What the cache holds

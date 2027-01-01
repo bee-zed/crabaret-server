@@ -243,6 +243,7 @@ async fn signed_in(c: &Ctx<'_>, m: &str, s: &[&str], raw: &[String]) -> Out {
         ("GET", ["crabaret", "converter"]) => admin::converter(&r)?,
         ("POST", ["crabaret", "converter", "test"]) => admin::test_converter(&r)?,
         ("DELETE", ["crabaret", "converter"]) => admin::remove_converter(&r).await?,
+        ("DELETE", ["crabaret", "converter", "speeds"]) => admin::forget_speeds(&r)?,
         ("POST", ["crabaret", "converter", "install"]) => admin::install_converter(&r)?,
         ("GET", ["crabaret", "update"]) => admin::update(&r)?,
         ("POST", ["crabaret", "update"]) => admin::check_update(&r).await?,
