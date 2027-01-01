@@ -141,6 +141,7 @@ impl Speeds {
             film: 0.0,
             work: 0.0,
             pieces: 0,
+            kept_film: 0.0,
         };
         meter.converting(true);
         meter
@@ -160,6 +161,8 @@ pub struct Meter {
     film: f64,
     work: f64,
     pieces: usize,
+    /// The film that the measure last written down was taken over
+    kept_film: f64,
 }
 impl Meter {
     fn converting(&mut self, converting: bool) {
@@ -198,13 +201,19 @@ impl Meter {
     fn speed(&self) -> Option<f64> {
         (self.work > 0.0).then(|| self.film / self.work)
     }
-    fn keep(&self, now: i64) {
+    fn keep(&mut self, now: i64) {
         // Another conversion at the same time would make this one look slower than the computer is
-        if self.film < LEAST_FILM || self.speeds.crowded.load(Ordering::SeqCst) != self.crowded {
+        // Nor is the file written again when nothing was measured since: a run that keeps pace with
+        // its viewer waits after every piece
+        if self.film < LEAST_FILM
+            || self.film <= self.kept_film
+            || self.speeds.crowded.load(Ordering::SeqCst) != self.crowded
+        {
             return;
         }
         if let Some(speed) = self.speed() {
             self.speeds.keep(&self.ffmpeg, self.size, speed, now);
+            self.kept_film = self.film;
         }
     }
 }
