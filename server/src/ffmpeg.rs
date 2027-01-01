@@ -193,6 +193,9 @@ fn add_picture(all: &mut Vec<OsString>, picture: &Picture) {
     let most = picture.bit_rate.to_string();
     let buffer = (u64::from(picture.bit_rate) * 2).to_string();
     add(&["-maxrate", &most, "-bufsize", &buffer]);
+    // The film's own times. Left to itself FFmpeg rounds them to whole frames of the usual rate,
+    // which moves a picture that starts late or comes at uneven times.
+    add(&["-enc_time_base:v", "1/90000"]);
     // No key pictures of x264's own, neither by count nor at a change of scene
     add(&["-g", "100000", "-sc_threshold", "0", "-forced-idr", "1"]);
     let keys: Vec<String> = picture
@@ -878,6 +881,7 @@ pub(crate) mod tests {
         assert!(all.contains("-ss 2.500000 -i file:"), "{all}");
         assert!(all.contains("-c:v libx264 -preset veryfast -crf 23 -maxrate 1200000"));
         assert!(all.contains("-bufsize 2400000"));
+        assert!(all.contains("-enc_time_base:v 1/90000"));
         assert!(all.contains("-force_key_frames 5.998500,8.998500"));
         assert!(all.contains("format=yuv420p"));
         assert!(!all.contains("copy ") && !all.contains("hvc1"));
