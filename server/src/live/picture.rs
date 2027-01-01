@@ -85,13 +85,19 @@ pub(super) fn suits(found: &addon::Found, i: &Item) -> Result<(u32, u32, u64), N
     // probe does not yet read what would tell them apart.
     let (width, height, bits) =
         prepare::fit_with(i, i64::MAX, true).map_err(|e| No::Never(e.into()))?;
-    if !["h264", "hevc"].contains(&video.codec.as_str()) || !found.reads(&video.codec) {
+    let codec = video.codec.to_uppercase();
+    if !["h264", "hevc"].contains(&video.codec.as_str()) {
         return Err(No::Never(
             format!(
-                "the FFmpeg on this computer cannot read its {} picture",
-                video.codec.to_uppercase()
+                "it can only convert the sound of such a film: pictures are converted from \
+                H.264 and HEVC, not {codec}"
             )
             .into(),
+        ));
+    }
+    if !found.reads(&video.codec) {
+        return Err(No::Never(
+            format!("the FFmpeg on this computer cannot read its {codec} picture").into(),
         ));
     }
     Ok((width, height, bits))
