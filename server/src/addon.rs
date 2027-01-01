@@ -562,8 +562,9 @@ fn self_test(program: &Path, scratch: &Path, limit: Duration) -> Result<(), Stri
         input: &film,
         container: ffmpeg::Container::Matroska,
         start: 0.0,
-        sound: 0,
+        sound: Some(0),
         video: "h264",
+        picture: None,
     });
     let out = run(program, &args, limit);
     let _ = std::fs::remove_file(&film);

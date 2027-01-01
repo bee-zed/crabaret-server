@@ -133,8 +133,9 @@ impl Run {
                 } else {
                     ffmpeg::start_for(previous.copied(), cut)
                 },
-                sound: film.sound,
+                sound: Some(film.sound),
                 video: &film.video,
+                picture: None,
             }))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

@@ -1,5 +1,6 @@
-//! Converting a film's sound with FFmpeg: what to ask it for, and how to take apart what it writes.
-//! The picture is copied as it is.
+//! Converting a film with FFmpeg: what to ask it for, and how to take apart what it writes. Either
+//! the sound alone is converted and the picture is copied as it is, or both are converted, the
+//! picture to a smaller H.264 one with x264 (see `Picture`).
 //!
 //! FFmpeg writes a fragmented MP4 to its standard output. Its times are those of the film, moved
 //! `SHIFT` seconds later, and do not start again at zero after a seek.
@@ -25,12 +26,58 @@ pub enum Container {
 pub struct Job<'a> {
     pub input: &'a Path,
     pub container: Container,
-    /// Where to start, in seconds of the film; see `start_for`
+    /// Where to start, in seconds of the film; see `start_for`, and `start_of_picture` when the
+    /// picture is converted
     pub start: f64,
-    /// Which sound, counting the sound tracks only, from 0
-    pub sound: usize,
+    /// Which sound, counting the sound tracks only, from 0. None for a film without sound.
+    pub sound: Option<usize>,
     /// The picture's codec, as the probe names it
     pub video: &'a str,
+    /// What the picture is converted into. None: it is copied as it is.
+    pub picture: Option<&'a Picture>,
+}
+
+/// The settings that a converted picture is made with, as a number in the cache's key. Raise it
+/// whenever `arguments` changes what the pieces hold for the same film and size: the preset, the crf,
+/// the key pictures, the sound's format. Otherwise old pieces would be served beside new ones.
+pub const PICTURE_SETTINGS: u32 = 1;
+
+/// A smaller H.264 picture made by x264
+#[derive(Debug)]
+pub struct Picture {
+    /// The size the film's picture gets, as it is stored in the file. A film that is turned on its
+    /// side by a note in the file is turned by FFmpeg, and gets these two swapped.
+    pub width: u32,
+    pub height: u32,
+    /// The most picture bits a second
+    pub bit_rate: u32,
+    /// Where key pictures go, in seconds of the film, rising: the starts of the pieces. There are
+    /// no others, so that every fragment FFmpeg writes is one piece. The first picture of a run is
+    /// a key picture in any case.
+    pub keys: Vec<f64>,
+}
+
+/// How far before its first piece a run that converts the picture begins, in seconds. The sound's
+/// encoder needs a run-up, and what is made of this stretch is dropped.
+const RUN_UP: f64 = 0.5;
+/// How much earlier than a piece's start a key picture is asked for: files keep times to the
+/// thousandth of a second, and a picture must not miss its piece by a rounding
+const KEY_SLACK: f64 = 0.0015;
+
+/// Where to tell a run that converts the picture to start, so that it makes everything from `cut`
+/// on. FFmpeg seeks exactly then. The AAC encoder puts 1024 samples in a frame: starting on a whole
+/// number of frames gives every run the same ones, so pieces of two runs join without a gap or an
+/// overlap in the sound. `rate`: the sound's samples a second, 0 when there is none or it is not known.
+pub fn start_of_picture(cut: f64, rate: u32) -> f64 {
+    let start = cut - RUN_UP;
+    if start <= 0.0 {
+        return 0.0;
+    }
+    if rate == 0 {
+        return start;
+    }
+    let frame = 1024.0 / f64::from(rate);
+    (start / frame).floor() * frame
 }
 
 /// Where to tell a run to start so that it makes everything from the keyframe at `cut` on.
@@ -85,21 +132,35 @@ pub fn arguments(job: &Job) -> Vec<OsString> {
     // From the beginning means not seeking at all: "seek to 0" loses the first sound of some films
     if job.start > 0.0 {
         let start = format!("{:.6}", job.start);
-        add(&mut all, &["-ss", &start, "-noaccurate_seek"]);
+        add(&mut all, &["-ss", &start]);
+        // A copied picture can only begin at one of its key pictures
+        if job.picture.is_none() {
+            add(&mut all, &["-noaccurate_seek"]);
+        }
     }
     let mut input = OsString::from("file:");
     input.push(std::path::absolute(job.input).unwrap_or_else(|_| job.input.into()));
     add(&mut all, &["-i"]);
     all.push(input);
-    let sound = format!("0:a:{}", job.sound);
-    add(&mut all, &["-map", "0:V:0", "-map", &sound, "-sn", "-dn"]);
-    add(&mut all, &["-map_metadata", "-1", "-map_chapters", "-1"]);
-    add(&mut all, &["-c:v", "copy"]);
-    // The name for HEVC that Apple's players and browsers ask for
-    if job.video == "hevc" {
-        add(&mut all, &["-tag:v", "hvc1"]);
+    add(&mut all, &["-map", "0:V:0"]);
+    if let Some(sound) = job.sound {
+        add(&mut all, &["-map", &format!("0:a:{sound}")]);
     }
-    add(&mut all, &["-c:a", "aac", "-ac", "2", "-b:a", "192k"]);
+    add(&mut all, &["-sn", "-dn"]);
+    add(&mut all, &["-map_metadata", "-1", "-map_chapters", "-1"]);
+    match job.picture {
+        Some(picture) => add_picture(&mut all, picture),
+        None => {
+            add(&mut all, &["-c:v", "copy"]);
+            // The name for HEVC that Apple's players and browsers ask for
+            if job.video == "hevc" {
+                add(&mut all, &["-tag:v", "hvc1"]);
+            }
+        }
+    }
+    if job.sound.is_some() {
+        add(&mut all, &["-c:a", "aac", "-ac", "2", "-b:a", "192k"]);
+    }
     // Keep the film's own times
     add(&mut all, &["-copyts", "-start_at_zero"]);
     add(&mut all, &["-avoid_negative_ts", "disabled"]);
@@ -113,6 +174,35 @@ pub fn arguments(job: &Job) -> Vec<OsString> {
     );
     add(&mut all, &["pipe:1"]);
     all
+}
+
+/// How the picture is converted
+fn add_picture(all: &mut Vec<OsString>, picture: &Picture) {
+    let mut add = |some: &[&str]| all.extend(some.iter().map(OsString::from));
+    let (width, height) = (picture.width, picture.height);
+    // `iw` and `ih` are the picture's size as it arrives here: swapped, when it was turned
+    let kept = format!("eq(gt(iw,ih),gt({width},{height}))");
+    // The scaler keeps the film's shape: where the numbers do not fit it exactly, it says so in the
+    // output. `yuv420p` is what every player shows; also a 10-bit film gets 8 bits.
+    let filter = format!(
+        "scale=w='if({kept},{width},{height})':h='if({kept},{height},{width})',format=yuv420p"
+    );
+    add(&["-vf", &filter]);
+    // The preset and quality that Jellyfin uses, held to the size's bit rate as Jellyfin does it
+    add(&["-c:v", "libx264", "-preset", "veryfast", "-crf", "23"]);
+    let most = picture.bit_rate.to_string();
+    let buffer = (u64::from(picture.bit_rate) * 2).to_string();
+    add(&["-maxrate", &most, "-bufsize", &buffer]);
+    // No key pictures of x264's own, neither by count nor at a change of scene
+    add(&["-g", "100000", "-sc_threshold", "0", "-forced-idr", "1"]);
+    let keys: Vec<String> = picture
+        .keys
+        .iter()
+        .map(|key| format!("{:.6}", (key - KEY_SLACK).max(0.0)))
+        .collect();
+    if !keys.is_empty() {
+        add(&["-force_key_frames", &keys.join(",")]);
+    }
 }
 
 /// Far above any real start piece and description of a fragment
@@ -368,8 +458,9 @@ pub(crate) mod tests {
             input,
             container: Container::Matroska,
             start,
-            sound: 1,
+            sound: Some(1),
             video,
+            picture: None,
         }
     }
     fn words(job: &Job) -> String {
@@ -592,8 +683,9 @@ pub(crate) mod tests {
             input: film,
             container,
             start,
-            sound: 0,
+            sound: Some(0),
             video,
+            picture: None,
         };
         let done = std::process::Command::new("ffmpeg")
             .args(arguments(&job))
@@ -730,6 +822,131 @@ pub(crate) mod tests {
                     (heard - hertz).abs() < hertz * 0.05,
                     "{name}: {heard} {hertz}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn what_ffmpeg_is_asked_for_a_picture() {
+        let film = Path::new("/films/a.mkv");
+        let picture = Picture {
+            width: 854,
+            height: 356,
+            bit_rate: 1_200_000,
+            keys: vec![6.0, 9.0],
+        };
+        let mut job = job(film, 2.5, "hevc");
+        job.picture = Some(&picture);
+        let all = words(&job);
+        assert!(all.contains("-ss 2.500000 -i file:"), "{all}");
+        assert!(all.contains("-c:v libx264 -preset veryfast -crf 23 -maxrate 1200000"));
+        assert!(all.contains("-bufsize 2400000"));
+        assert!(all.contains("-force_key_frames 5.998500,8.998500"));
+        assert!(all.contains("format=yuv420p"));
+        assert!(!all.contains("copy ") && !all.contains("hvc1"));
+        job.sound = None;
+        let all = words(&job);
+        assert!(!all.contains("0:a:") && !all.contains("-c:a"), "{all}");
+        assert!(all.contains("-map 0:V:0 -sn -dn"));
+    }
+
+    #[test]
+    fn a_picture_run_starts_on_the_sounds_own_frames() {
+        assert_eq!(start_of_picture(0.0, 48_000), 0.0);
+        assert_eq!(start_of_picture(0.5, 48_000), 0.0);
+        let start = start_of_picture(60.0, 44_100);
+        let frames = start * 44_100.0 / 1024.0;
+        assert!((frames - frames.round()).abs() < 1e-6);
+        assert!(start <= 59.5 && start > 59.4, "{start}");
+        assert_eq!(start_of_picture(60.0, 0), 59.5);
+    }
+
+    /// The pieces of one run that converts the picture, from piece `first` on: for each, when its
+    /// picture is first shown and when its sound is first decoded, both in seconds of the film
+    fn pictured(film: &Path, cuts: &[f64], first: usize) -> (Vec<u8>, Vec<(f64, f64)>) {
+        let picture = Picture {
+            width: 160,
+            height: 90,
+            bit_rate: 300_000,
+            keys: cuts[first.max(1)..].to_vec(),
+        };
+        let start = match first {
+            0 => 0.0,
+            n => start_of_picture(cuts[n], 48_000),
+        };
+        let job = Job {
+            input: film,
+            container: Container::Matroska,
+            start,
+            sound: Some(0),
+            video: "h264",
+            picture: Some(&picture),
+        };
+        let done = std::process::Command::new("ffmpeg")
+            .args(arguments(&job))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&done.stderr);
+        assert!(done.status.success(), "from {start}: {said}");
+        let (start_piece, fragments) = taken_apart(&done.stdout).unwrap();
+        let pieces = fragments.iter().filter_map(|f| {
+            let moof = boxes(&f.bytes)
+                .into_iter()
+                .find(|(name, _)| *name == b"moof")?
+                .1;
+            let sound = boxes(moof).into_iter().find(|(name, traf)| {
+                *name == b"traf"
+                    && find(traf, &[b"tfhd"]).and_then(|h| h.get(4..8)).map(be) == Some(2)
+            })?;
+            let sound = decode_time(sound.1)? as f64 / 48_000.0 - SHIFT;
+            // The run-up before the first piece is dropped by `Pieces`
+            f.at.filter(|at| *at > cuts[first] - NEAR)
+                .map(|at| (at, sound))
+        });
+        (start_piece, pieces.collect())
+    }
+
+    /// Runs from the start and from the middle make pieces that fit each other: one fragment for
+    /// each piece, the same start piece, the same times
+    #[test]
+    fn converted_pictures_join() {
+        let Some(films) = Films::new("ffmpeg-pictures") else {
+            return;
+        };
+        if !has("encoder", "libx264") {
+            eprintln!("note: skipped, this FFmpeg has no libx264");
+            return;
+        }
+        for rate in ["24", "30000/1001"] {
+            let film = films.long("pictures.mkv", rate, 12);
+            let fps = if rate == "24" {
+                24.0
+            } else {
+                30_000.0 / 1001.0
+            };
+            let length = f64::round(fps) * 2.0 / fps;
+            let cuts: Vec<f64> = (0..5).map(|n| f64::from(n) * length).collect();
+            let (start, whole) = pictured(&film, &cuts, 0);
+            // The film goes on past the last cut: its last piece is all the rest
+            assert_eq!(whole.len(), cuts.len(), "{rate}: {whole:?}");
+            for (n, (picture, _)) in whole.iter().enumerate() {
+                assert!((picture - cuts[n]).abs() < NEAR, "{rate}: {whole:?}");
+            }
+            for first in [1, 3] {
+                let (again, later) = pictured(&film, &cuts, first);
+                assert_eq!(again, start, "{rate}: the start piece from {first}");
+                assert_eq!(later.len(), cuts.len() - first, "{rate}: {later:?}");
+                for (a, b) in later.iter().zip(&whole[first..]) {
+                    assert!(
+                        (a.0 - b.0).abs() < NEAR,
+                        "{rate} {first}: {later:?} {whole:?}"
+                    );
+                    // Never more than one frame of sound apart
+                    assert!(
+                        (a.1 - b.1).abs() <= 1024.0 / 48_000.0 + NEAR,
+                        "{rate} {first}: {later:?} {whole:?}"
+                    );
+                }
             }
         }
     }

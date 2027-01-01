@@ -57,6 +57,19 @@ impl Films {
             .arg(&path));
         path
     }
+    /// A longer film with H.264 picture and AC3 sound, `rate` pictures a second. Needs an FFmpeg
+    /// with libx264.
+    pub fn long(&self, name: &str, rate: &str, seconds: u32) -> PathBuf {
+        let path = self.dir.join(name);
+        let picture = format!("testsrc2=s=320x180:r={rate}:d={seconds}");
+        let sound = format!("sine=f=440:r=48000:d={seconds}");
+        run(Command::new("ffmpeg")
+            .args(["-v", "error", "-y", "-f", "lavfi", "-i", &picture])
+            .args(["-f", "lavfi", "-i", &sound])
+            .args(["-c:v", "libx264", "-preset", "ultrafast", "-c:a", "ac3"])
+            .arg(&path));
+        path
+    }
     /// The same streams in a new file; `from` goes before the input
     pub fn copy(&self, name: &str, film: &Path, from: &[&str]) -> PathBuf {
         let path = self.dir.join(name);
