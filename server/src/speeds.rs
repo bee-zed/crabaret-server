@@ -190,7 +190,11 @@ impl Meter {
     /// The run waits, being far enough ahead. What it has measured is kept, as it may be stopped
     /// without ever going on.
     pub fn wait(&mut self) {
-        self.keep(now_in_seconds());
+        // A run that keeps pace with its viewer waits after every piece: the file is written again
+        // only when twice as much film is measured as last time
+        if self.film >= 2.0 * self.kept_film {
+            self.keep(now_in_seconds());
+        }
         self.converting(false);
         self.last = None;
     }
@@ -203,8 +207,6 @@ impl Meter {
     }
     fn keep(&mut self, now: i64) {
         // Another conversion at the same time would make this one look slower than the computer is
-        // Nor is the file written again when nothing was measured since: a run that keeps pace with
-        // its viewer waits after every piece
         if self.film < LEAST_FILM
             || self.film <= self.kept_film
             || self.speeds.crowded.load(Ordering::SeqCst) != self.crowded
@@ -220,10 +222,8 @@ impl Meter {
 impl Drop for Meter {
     /// The run is over, however it ended: its measure is kept and its speed said
     fn drop(&mut self) {
-        // A wait has already kept it, and a run that ends while waiting has measured no more
-        if self.converting {
-            self.keep(now_in_seconds());
-        }
+        // The last word, over all that was measured
+        self.keep(now_in_seconds());
         self.converting(false);
         let pieces = self.pieces;
         match self.speed() {
@@ -325,5 +325,28 @@ mod tests {
         drop(second);
         assert!(measured(720));
         drop(first);
+    }
+
+    #[test]
+    fn a_run_that_waits_after_every_piece_seldom_writes_its_speed() {
+        let folder = Folder::new();
+        let speeds = Arc::new(Speeds::new(&folder.0));
+        let mut meter = speeds.meter("f", 480);
+        let mut written = vec![];
+        // Two hours of film
+        for _ in 0..2400 {
+            meter.took(3.0, 1.0);
+            meter.wait();
+            if written.last() != Some(&meter.kept_film) {
+                written.push(meter.kept_film);
+            }
+            meter.go_on();
+        }
+        // Not yet enough at first, then after 21, 42, 84 ... 5376 seconds of film
+        assert_eq!(written.len(), 1 + 9, "{written:?}");
+        assert_eq!((written[1], written[9]), (21.0, 5376.0));
+        // The end of the run writes what was measured since
+        drop(meter);
+        assert!(speeds.list("f", 0).iter().any(|m| m.0 == 480));
     }
 }
