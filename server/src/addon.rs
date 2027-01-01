@@ -78,6 +78,9 @@ pub struct Found {
     /// It is the one that config.json names
     pub configured: bool,
     pub version: String,
+    /// Tells this program from any other put in its place: its path, version, size and time. A
+    /// new build may well call itself by the same version.
+    pub identity: String,
     /// The kinds of sound and picture it can read, by its own names
     decoders: HashSet<String>,
     /// Whether it can convert a film's picture too, and why not
@@ -356,6 +359,7 @@ impl Converter {
             source: Source::System,
             configured: false,
             version: "stand-in".into(),
+            identity: "stand-in".into(),
             decoders: ["h264", "hevc", "aac", "ac3"].map(String::from).into(),
             pictures: Ok(()),
         }));
@@ -398,6 +402,9 @@ pub fn look_for_one(app: &App, _claim: Claim) {
     }
     // What could not be converted before may be now
     app.unfit.lock().unwrap().clear();
+    if let Some(found) = app.converter.found() {
+        app.speeds.using(&found.identity);
+    }
     match &*app.converter.state() {
         State::Ready(found) => {
             let lacks = found.lacks();
@@ -429,6 +436,9 @@ pub fn add_one(app: &App, claim: Claim) {
     app.converter
         .install(&claim, &configured, path.as_deref(), close);
     app.unfit.lock().unwrap().clear();
+    if let Some(found) = app.converter.found() {
+        app.speeds.using(&found.identity);
+    }
 }
 
 /// An FFmpeg to try, or what is said of one that is not to be run
@@ -550,10 +560,21 @@ fn check(program: &Path, source: Source, scratch: &Path, limit: Duration) -> Res
         program: program.into(),
         source,
         configured: false,
+        identity: identity(program, &version),
         version,
         decoders: listed(&decoders, None),
         pictures,
     })
+}
+
+/// See `Found::identity`
+fn identity(program: &Path, version: &str) -> String {
+    let file = std::fs::metadata(program).ok();
+    let size = file.as_ref().map_or(0, |f| f.len());
+    let time = file.and_then(|f| f.modified().ok());
+    let time = time.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+    let time = time.map_or(0, |t| t.as_secs());
+    format!("{} {version} {size} {time}", program.display())
 }
 
 /// Whether this FFmpeg can convert a film's picture as well, and why not
@@ -828,6 +849,7 @@ mod tests {
             source: Source::System,
             configured: false,
             version: "1".into(),
+            identity: "1".into(),
             decoders: ["ac3", "dca", "libopus", "pcm_s16le"]
                 .map(String::from)
                 .into(),

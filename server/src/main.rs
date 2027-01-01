@@ -44,6 +44,7 @@ mod seasons;
 mod settings;
 mod skipped;
 mod socket;
+mod speeds;
 mod store;
 mod subtitles;
 mod tags;
@@ -120,6 +121,8 @@ pub struct App {
     pub watching: Mutex<Vec<live::Live>>,
     /// the FFmpeg that converts films' sound, if there is one
     pub converter: addon::Converter,
+    /// How fast pictures are converted here, by their size
+    pub speeds: Arc<speeds::Speeds>,
     /// what was converted, kept for the next time
     pub cache: cache::Cache,
     /// films the phone has turned out not to manage
@@ -146,6 +149,7 @@ impl App {
     /// A server that has read nothing yet. What the start options say is set by the caller.
     pub fn new(store: store::Store, dir: PathBuf, c: config::Config, conf_path: PathBuf) -> App {
         let converter = addon::Converter::new(&dir);
+        let speeds = Arc::new(speeds::Speeds::new(&dir));
         let cache = cache::Cache::start(
             &dir.join("server.db"),
             cache::folder(&dir),
@@ -172,6 +176,7 @@ impl App {
             converting: Mutex::new(Value::Null),
             watching: Default::default(),
             converter,
+            speeds,
             cache,
             unfit: Default::default(),
             changing: Mutex::new(()),
