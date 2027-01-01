@@ -86,6 +86,10 @@ fn need(i: &Item) -> Need {
 }
 /// The size a film gets when it is converted, for a connection that manages `most` bits a second
 pub fn fit(i: &Item, most: i64) -> Result<(u32, u32, u64), &'static str> {
+    fit_with(i, most, false)
+}
+/// The same for a converter that takes more than 8 bit, as FFmpeg does; the phone's chip does not
+pub fn fit_with(i: &Item, most: i64, deep: bool) -> Result<(u32, u32, u64), &'static str> {
     // The converter is told names as text; one that is not text would open another file or none
     if i.path.to_str().is_none() {
         return Err("its file name is not readable text; rename the file and scan again");
@@ -109,7 +113,7 @@ pub fn fit(i: &Item, most: i64) -> Result<(u32, u32, u64), &'static str> {
     if i.probe.seconds < 1.0 {
         return Err("its length is not known");
     }
-    if v.bit_depth > 8 {
+    if v.bit_depth > 8 && !deep {
         return Err("10-bit and HDR films cannot be converted yet");
     }
     if !matches!(
