@@ -78,11 +78,13 @@ pub struct Found {
     /// It is the one that config.json names
     pub configured: bool,
     pub version: String,
-    /// The kinds of sound it can read, by its own names
+    /// The kinds of sound and picture it can read, by its own names
     decoders: HashSet<String>,
+    /// Whether it can convert a film's picture too, and why not
+    pub pictures: Result<(), String>,
 }
 impl Found {
-    /// Whether it can read a sound of this kind, as the probe names it
+    /// Whether it can read a sound or picture of this kind, as the probe names it
     pub fn reads(&self, codec: &str) -> bool {
         let has = |name: &str| self.decoders.contains(name);
         match codec {
@@ -254,6 +256,9 @@ impl Converter {
             "State": state,
             "Source": found.as_ref().map(|f| f.source.name()),
             "Version": found.as_ref().map(|f| &f.version),
+            // Whether it converts a film's picture too, not only its sound, and why not
+            "Pictures": found.as_ref().is_some_and(|f| f.pictures.is_ok()),
+            "PicturesWhy": found.as_ref().and_then(|f| f.pictures.as_ref().err()),
             "Configured": found.as_ref().is_some_and(|f| f.configured),
             "DownloadBytes": build.map(|b| b.packed),
             "InstalledBytes": build.map(|b| b.unpacked),
@@ -384,9 +389,13 @@ pub fn look_for_one(app: &App, _claim: Claim) {
         State::Ready(found) => {
             let lacks = found.lacks();
             log(format!(
-                "the converter is ready: FFmpeg {} ({}){}",
+                "the converter is ready: FFmpeg {} ({}){}{}",
                 found.version,
                 found.program.display(),
+                match &found.pictures {
+                    Ok(()) => "; it converts pictures too".to_string(),
+                    Err(why) => format!("; it converts sound only: {why}"),
+                },
                 if lacks.is_empty() {
                     String::new()
                 } else {
@@ -493,12 +502,13 @@ fn check(program: &Path, source: Source, scratch: &Path, limit: Duration) -> Res
         .and_then(|rest| rest.split_whitespace().next())
         .map(String::from)
         .ok_or("it is not FFmpeg")?;
-    let decoders: HashSet<String> = listed(&ask("-decoders")?, Some('A'));
+    let decoders = ask("-decoders")?;
     // What every FFmpeg has unless it was left out on purpose, and what the self-test needs
-    if !decoders.contains("ac3") {
+    if !listed(&decoders, Some('A')).contains("ac3") {
         return Err("it has no decoder for AC3 sound".into());
     }
-    if !listed(&ask("-encoders")?, Some('A')).contains("aac") {
+    let encoders = ask("-encoders")?;
+    if !listed(&encoders, Some('A')).contains("aac") {
         return Err("it has no AAC encoder".into());
     }
     if !listed(&ask("-muxers")?, None).contains("mp4") {
@@ -520,14 +530,46 @@ fn check(program: &Path, source: Source, scratch: &Path, limit: Duration) -> Res
     if !writes.split_whitespace().any(|p| p == "pipe") {
         return Err("it cannot write to a pipe (no \"pipe\" protocol)".into());
     }
-    self_test(program, scratch, limit)?;
+    self_test(program, scratch, None, limit)?;
+    // Not a reason to refuse it: without these it still converts sound
+    let pictures = can_convert_pictures(program, scratch, &encoders, limit);
     Ok(Found {
         program: program.into(),
         source,
         configured: false,
         version,
-        decoders,
+        decoders: listed(&decoders, None),
+        pictures,
     })
+}
+
+/// Whether this FFmpeg can convert a film's picture as well, and why not
+fn can_convert_pictures(
+    program: &Path,
+    scratch: &Path,
+    encoders: &str,
+    limit: Duration,
+) -> Result<(), String> {
+    if !listed(encoders, Some('V')).contains("libx264") {
+        return Err("it has no x264 encoder (libx264)".into());
+    }
+    let args = ["-hide_banner".into(), "-filters".into()];
+    // A list without a line of dashes: each line has flags, then the name
+    let filters = String::from_utf8_lossy(&run(program, &args, limit)?).into_owned();
+    if !filters
+        .lines()
+        .any(|line| line.split_whitespace().nth(1) == Some("scale"))
+    {
+        return Err("it has no scaler (the scale filter)".into());
+    }
+    let picture = ffmpeg::Picture {
+        width: 64,
+        height: 64,
+        bit_rate: 500_000,
+        keys: vec![],
+    };
+    self_test(program, scratch, Some(&picture), limit)
+        .map_err(|why| format!("its test conversion of a picture did not work: {why}"))
 }
 
 /// The names in one of FFmpeg's lists. Each line after the line of dashes has its flags, then the
@@ -552,8 +594,14 @@ fn listed(list: &str, kind: Option<char>) -> HashSet<String> {
         .collect()
 }
 
-/// Converts the sample as a film would be converted, and looks at what comes out
-fn self_test(program: &Path, scratch: &Path, limit: Duration) -> Result<(), String> {
+/// Converts the sample as a film would be converted, and looks at what comes out. `picture`: what
+/// the picture is converted into, or none when only the sound is converted.
+fn self_test(
+    program: &Path,
+    scratch: &Path,
+    picture: Option<&ffmpeg::Picture>,
+    limit: Duration,
+) -> Result<(), String> {
     let film = scratch.join(format!("selftest-{}.mkv", random_hex(4)));
     std::fs::create_dir_all(scratch)
         .and_then(|()| std::fs::write(&film, SAMPLE))
@@ -564,7 +612,7 @@ fn self_test(program: &Path, scratch: &Path, limit: Duration) -> Result<(), Stri
         start: 0.0,
         sound: Some(0),
         video: "h264",
-        picture: None,
+        picture,
     });
     let out = run(program, &args, limit);
     let _ = std::fs::remove_file(&film);
@@ -770,6 +818,7 @@ mod tests {
             decoders: ["ac3", "dca", "libopus", "pcm_s16le"]
                 .map(String::from)
                 .into(),
+            pictures: Ok(()),
         };
         for codec in ["ac3", "dts", "opus", "pcm"] {
             assert!(found.reads(codec), "{codec}");
@@ -920,6 +969,37 @@ mod tests {
             converter.build = Some(build_of(&program));
             converter.beside = Some(folder.0.clone());
             (converter, program)
+        }
+
+        /// An FFmpeg without what converting pictures takes converts sound as before, and says why
+        /// it does no more
+        #[test]
+        fn whether_it_converts_pictures() {
+            let folder = Folder::new();
+            let film = folder.0.join("converted.mp4");
+            std::fs::write(&film, converted()).unwrap();
+            let x264 = ("-encoders", " ------\n A....D aac x\n V....D libx264 x");
+            let scale = "echo ' .. scale V->V x'";
+            for (encoders, filters, why) in [
+                (None, scale, Some("no x264 encoder")),
+                (Some(x264), "echo ' .. crop V->V x'", Some("no scaler")),
+                (Some(x264), scale, None),
+            ] {
+                let then = format!(
+                    "case \"$2\" in -filters) {filters};; *) cat '{}';; esac",
+                    film.display()
+                );
+                let program = stand_in(&folder, encoders, &then);
+                let found = check(&program, Source::System, &folder.0, LIMIT).unwrap();
+                match (why, &found.pictures) {
+                    (None, Ok(())) => {}
+                    (Some(why), Err(said)) => {
+                        assert!(said.contains(why), "{said}");
+                        assert_reason(said);
+                    }
+                    other => panic!("{other:?}"),
+                }
+            }
         }
 
         #[test]
