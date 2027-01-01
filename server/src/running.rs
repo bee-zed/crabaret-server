@@ -12,6 +12,7 @@ use crate::{
         Writer,
     },
     ffmpeg, platform,
+    speeds::{self, Meter, Speeds},
     util::*,
 };
 use std::{
@@ -73,6 +74,9 @@ pub struct ToCache {
     pub bit_rate: u32,
     /// The sound's samples a second, or 0
     pub sound_rate: u32,
+    /// Where the measure of this run's speed goes, and what it is a measure of
+    pub speeds: Arc<Speeds>,
+    pub ffmpeg: String,
 }
 
 struct State {
@@ -360,6 +364,10 @@ fn make(
     };
     // Only an FFmpeg that says it reached the end has made the last piece whole
     end_of(shared, errors)?;
+    // One that was killed because the run was stopped has not
+    if shared.lock().stop {
+        return Ok(());
+    }
     // The film's very last piece may have nothing in it: a film that says it is a little longer
     // than its picture is
     let only_the_last = matches!(film.out, Out::Cache(_)) && first + 1 == film.cuts.len();
@@ -464,7 +472,10 @@ fn take_apart_for_the_cache(
     to.writer.put(start_name.clone(), start.clone());
     shared.lock().start = Some(start.clone());
     let mut pieces = ffmpeg::Pieces::new(film.cuts.clone(), first).exact();
-    let mut speed = Speed::default();
+    // Says how fast it went, and keeps that, when the run is over
+    let mut speed = to
+        .speeds
+        .meter(&to.ffmpeg, speeds::size_of(to.width, to.height));
     while let Some(fragment) = fragments.next()? {
         let mut done = pieces.add(fragment)?;
         done.extend(pieces.hand_over());
@@ -483,56 +494,16 @@ fn take_apart_for_the_cache(
             };
             // Also when somebody else has made the next one meanwhile
             if end && n + 1 < film.cuts.len() || to.writer.has(&piece(n + 1)) {
-                speed.say();
                 shared.end_child();
                 return Ok(None);
             }
-            match wait_while_far_ahead_of_the_cache(shared, film, n + 1) {
-                Wait::Not => {}
-                Wait::Waited => speed.waited(),
-                Wait::Stop => {
-                    speed.say();
-                    shared.end_child();
-                    return Ok(None);
-                }
+            if !wait_while_far_ahead_of_the_cache(shared, film, n + 1, &mut speed) {
+                shared.end_child();
+                return Ok(None);
             }
         }
     }
-    speed.say();
     Ok(Some(pieces))
-}
-
-/// How fast a run goes: seconds of film made for each second of work. The first piece is not
-/// counted, as FFmpeg's start and seek are in it, nor one that was partly made while the run waited.
-#[derive(Default)]
-struct Speed {
-    last: Option<Instant>,
-    film: f64,
-    work: f64,
-    pieces: usize,
-}
-impl Speed {
-    fn made(&mut self, seconds: f64) {
-        self.pieces += 1;
-        if let Some(last) = self.last.replace(Instant::now()) {
-            self.film += seconds;
-            self.work += last.elapsed().as_secs_f64();
-        }
-    }
-    fn waited(&mut self) {
-        self.last = None;
-    }
-    fn say(&self) {
-        let pieces = self.pieces;
-        if self.work > 0.0 {
-            let times = self.film / self.work;
-            log(format!(
-                "converted while watched: {pieces} pieces, {times:.1} times as fast as they play"
-            ));
-        } else if pieces > 0 {
-            log(format!("converted while watched: {pieces} pieces"));
-        }
-    }
 }
 
 fn piece(n: usize) -> crate::cache::PieceName {
@@ -637,20 +608,22 @@ fn wait_while_far_ahead(shared: &Shared, film: &Film, dir: &Path, next: usize) -
     !state.stop && state.end_of_run.is_none()
 }
 
-enum Wait {
-    Not,
-    Waited,
-    /// The run is not wanted any more
-    Stop,
-}
-
 /// The same for pieces that go to the cache, by their length alone: they are small. The viewer may
-/// also have gone past where the run ends, into pieces that were there: then it is not wanted.
-fn wait_while_far_ahead_of_the_cache(shared: &Shared, film: &Film, next: usize) -> Wait {
-    let mut waited = Wait::Not;
+/// also have gone past where the run ends, into pieces that were there: then it is not wanted, and
+/// the answer is no. The time waited is no part of the run's `speed`.
+fn wait_while_far_ahead_of_the_cache(
+    shared: &Shared,
+    film: &Film,
+    next: usize,
+    speed: &mut Meter,
+) -> bool {
+    let mut waited = false;
     let mut state = shared.lock();
     while !state.stop && state.at < state.end && far_enough(&film.cuts, &[], state.at, next) {
-        waited = Wait::Waited;
+        if !waited {
+            waited = true;
+            speed.wait();
+        }
         state.reading = None;
         state = shared
             .changed
@@ -658,11 +631,11 @@ fn wait_while_far_ahead_of_the_cache(shared: &Shared, film: &Film, next: usize) 
             .unwrap_or_else(|e| e.into_inner());
     }
     state.reading = Some(Instant::now());
-    if state.stop || state.end_of_run.is_some() || state.at >= state.end {
-        Wait::Stop
-    } else {
-        waited
+    let wanted = !state.stop && state.end_of_run.is_none() && state.at < state.end;
+    if waited && wanted {
+        speed.go_on();
     }
+    wanted
 }
 
 #[cfg(test)]

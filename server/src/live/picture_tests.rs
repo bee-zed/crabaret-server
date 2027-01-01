@@ -211,6 +211,43 @@ async fn without_a_cache_a_converted_film_plays_from_memory() {
     assert_eq!(rig.files(), 0);
 }
 
+/// A size that this computer converts too slowly gives way to the next smaller one, until a week
+/// has passed or the measures are forgotten
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_size_that_is_too_slow_gives_way_to_a_smaller_one() {
+    let rig = Rig::new().await;
+    let speeds = &rig.app().speeds;
+    let now = crate::speeds::now_in_seconds();
+    let heights = || {
+        rig.open(0);
+        let all = rig.app().watching.lock().unwrap();
+        let Maker::Picture(p) = &all[0].maker else {
+            panic!("no picture")
+        };
+        let running::Out::Cache(to) = &p.film.out else {
+            panic!("not for the cache")
+        };
+        to.height
+    };
+    assert_eq!(heights(), 720);
+    speeds.keep("stand-in", 720, 0.9, now);
+    assert_eq!(heights(), 480);
+    speeds.keep("stand-in", 480, 0.9, now);
+    assert_eq!(heights(), 360);
+    // There is nothing below the smallest
+    speeds.keep("stand-in", 360, 0.5, now);
+    assert_eq!(heights(), 360);
+    speeds.forget();
+    assert_eq!(heights(), 720);
+    // After a week it is tried again
+    speeds.keep("stand-in", 720, 0.9, now - 8 * 24 * 60 * 60);
+    assert_eq!(heights(), 720);
+    // Another FFmpeg knows nothing of it
+    speeds.keep("another", 720, 0.9, now);
+    assert_eq!(heights(), 720);
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_second_viewer_finds_no_place_for_a_picture() {

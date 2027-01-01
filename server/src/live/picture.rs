@@ -15,7 +15,7 @@ use crate::{
     },
     ffmpeg,
     library::*,
-    prepare, probe, running,
+    prepare, probe, running, speeds,
     util::*,
     App,
 };
@@ -103,6 +103,24 @@ pub(super) fn suits(found: &addon::Found, i: &Item) -> Result<(u32, u32, u64), N
     Ok((width, height, bits))
 }
 
+/// The size for a connection that manages `most` bits a second, as the phone's way gives it, unless
+/// this computer is too slow for it: then the next smaller one that it is not too slow for. The
+/// smallest is given even when it is too slow, as there is nothing below it.
+fn fit(app: &App, found: &addon::Found, i: &Item, most: i64) -> Result<(u32, u32, u64), No> {
+    let mut most = most;
+    let now = speeds::now_in_seconds();
+    loop {
+        let (width, height, bits) =
+            prepare::fit_with(i, most, true).map_err(|e| No::Never(e.into()))?;
+        let size = speeds::size_of(width, height);
+        if size == 360 || !app.speeds.too_slow(&found.identity, size, now) {
+            return Ok((width, height, bits));
+        }
+        // What `prepare::fit` takes for the next smaller size
+        most = if size == 720 { 2_900_000 } else { 1_500_000 };
+    }
+}
+
 /// Takes a place for a film whose picture FFmpeg converts. `sound`: the track's place among all the
 /// film's tracks; `most`: bits a second the viewer's connection manages; `at`: where the film
 /// starts, in ticks.
@@ -120,8 +138,7 @@ pub(super) fn open(
 ) -> Result<String, No> {
     let found = found(app).ok_or(No::Never("the converter is not there".into()))?;
     suits(&found, i)?;
-    let (width, height, bits) =
-        prepare::fit_with(i, most, true).map_err(|e| No::Never(e.into()))?;
+    let (width, height, bits) = fit(app, &found, i, most)?;
     let video = i.probe.tracks.iter().find(|t| t.kind == "Video");
     let video = video.ok_or(No::Never("it has no picture".into()))?;
     let (ordinal, rate) = match sound {
@@ -174,6 +191,8 @@ pub(super) fn open(
             height,
             bit_rate: bits.try_into().unwrap_or(u32::MAX),
             sound_rate: rate,
+            speeds: app.speeds.clone(),
+            ffmpeg: found.identity.clone(),
         }),
         stall: running::STALL,
     };
