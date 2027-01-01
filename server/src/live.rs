@@ -1,11 +1,13 @@
 //! Converting a film while somebody watches it, for players that cannot play it as it is. This side
 //! promises the whole film as a row of pieces, and asks for them as the player does. Who makes them
-//! is one of two: the phone app, which converts picture and sound with the phone's chip (see
-//! docs/modules.md, "live"), or FFmpeg, which converts only the sound (see running.rs). The phone
-//! takes one viewer at a time: an old phone's chip has no room for more. FFmpeg takes a few.
+//! is one of three: the phone app, which converts picture and sound with the phone's chip (see
+//! docs/modules.md, "live"); FFmpeg converting only the sound, while it copies the picture; or
+//! FFmpeg converting both (see picture.rs; both run in running.rs). The phone takes one viewer at a
+//! time: an old phone's chip has no room for more. FFmpeg takes a few.
 mod phone;
 #[cfg(test)]
 mod phone_tests;
+mod picture;
 pub use phone::take;
 
 use crate::{
@@ -55,8 +57,12 @@ enum Maker {
     /// FFmpeg on this computer. No run before the first request.
     Ffmpeg {
         film: Arc<running::Film>,
+        /// Where this viewer's pieces are
+        dir: PathBuf,
         run: Option<running::Run>,
     },
+    /// FFmpeg converting the picture too, see picture.rs
+    Picture(Box<picture::Picture>),
 }
 
 pub struct Live {
@@ -128,7 +134,8 @@ impl Live {
     fn has(&self, kind: char, n: usize) -> bool {
         match &self.maker {
             Maker::Phone(_) => self.has_cached(kind, n),
-            Maker::Ffmpeg { film, .. } => film.dir.join(Self::name(kind, n)).is_file(),
+            Maker::Ffmpeg { dir, .. } => dir.join(Self::name(kind, n)).is_file(),
+            Maker::Picture(p) => p.viewer.has(&picture::piece(n)) || p.empty(n),
         }
     }
     /// How many pieces the film has
@@ -144,14 +151,17 @@ impl Live {
                     run.viewer_at(self.at)
                 }
             }
+            Maker::Picture(p) => p.viewer_at(self.at),
         }
     }
-    /// The place is given up: the maker stops. FFmpeg's pieces go; the phone's stay in the cache.
+    /// The place is given up: the maker stops. The pieces of sound alone go; converted pictures
+    /// stay in the cache.
     fn over(mut self) {
         match self.maker {
             Maker::Phone(_) => self.poke(),
-            Maker::Ffmpeg { ref film, .. } => {
-                let dir = film.dir.clone();
+            Maker::Picture(_) => drop(self.maker),
+            Maker::Ffmpeg { ref dir, .. } => {
+                let dir = dir.clone();
                 // FFmpeg is killed, and gone, before its pieces are deleted
                 drop(self.maker);
                 clear(dir)
@@ -162,15 +172,16 @@ impl Live {
     fn want(&mut self, kind: char, n: usize) {
         self.seen = Instant::now();
         self.at = n;
-        if matches!(self.maker, Maker::Ffmpeg { .. }) {
-            return self.want_of_ffmpeg(n);
+        match self.maker {
+            Maker::Phone(_) => self.want_of_phone(kind, n),
+            Maker::Ffmpeg { .. } => self.want_of_ffmpeg(n),
+            Maker::Picture(_) => self.want_of_picture(n),
         }
-        self.want_of_phone(kind, n)
     }
     /// The same for FFmpeg, whose pieces are deleted again when they take too much space. It says
     /// which piece it is at, and a missing one that it is not about to make starts a new run.
     fn want_of_ffmpeg(&mut self, n: usize) {
-        let Maker::Ffmpeg { run, film } = &self.maker else {
+        let Maker::Ffmpeg { run, dir, .. } = &self.maker else {
             return;
         };
         // Asked before the files are looked at: a piece written in between still counts as coming
@@ -187,10 +198,10 @@ impl Live {
                 (!coming).then_some(k)
             }
             // All there, but the start piece is wanted too
-            None => (!running && !film.dir.join("v-start.mp4").is_file()).then_some(n),
+            None => (!running && !dir.join("v-start.mp4").is_file()).then_some(n),
         };
         let Some(first) = first else { return };
-        if let Maker::Ffmpeg { film, run } = &mut self.maker {
+        if let Maker::Ffmpeg { film, run, .. } = &mut self.maker {
             // The old one is gone before the new one begins
             drop(run.take());
             *run = Some(running::Run::start(film.clone(), first, n));
@@ -201,15 +212,19 @@ impl Live {
         match &self.maker {
             Maker::Phone(_) => !self.busy,
             Maker::Ffmpeg { run, .. } => run.as_ref().is_none_or(|run| !run.progress().running),
+            Maker::Picture(p) => p.run_over(),
         }
     }
     /// Takes note of an FFmpeg run that failed. The film is then given up, or a broken one would
     /// be started again and again.
     fn look_for_failure(&mut self) {
-        if let Maker::Ffmpeg { run: Some(run), .. } = &self.maker {
-            if let Some(why) = run.progress().failed {
-                self.wrong = Some(why)
-            }
+        let failed = match &self.maker {
+            Maker::Phone(_) => None,
+            Maker::Ffmpeg { run, .. } => run.as_ref().and_then(|run| run.progress().failed),
+            Maker::Picture(p) => p.failed(),
+        };
+        if let Some(why) = failed {
+            self.wrong = Some(why)
         }
     }
     fn begin(&mut self, n: usize, until: usize) {
@@ -252,17 +267,17 @@ impl Live {
     }
 }
 
-/// Whether films can be converted now: something that has the chip must run this program, and the
-/// owner must allow it
+/// Whether films, picture and all, can be converted now: something that has the chip must run this
+/// program, or there must be an FFmpeg that converts pictures; and the owner must allow it
 pub fn able(app: &App) -> bool {
-    app.control.is_some() && app.config().convert_live
+    app.config().convert_live && (app.control.is_some() || picture::found(app).is_some())
 }
 /// Whether FFmpeg may convert films' sound here now: there is one that passed, the owner allows
 /// converting, and no phone is there to do the converting
 pub fn sound_able(app: &App) -> bool {
     app.control.is_none() && app.config().convert_live && app.converter.found().is_some()
 }
-/// Why a film that needs more than FFmpeg's help, or more than is there, is not converted: the end
+/// Why a film that needs more than is there is not converted: the end
 /// of the sentence "the server cannot convert it: ..."
 fn why_not_here(app: &App) -> &'static str {
     let turned_off = "converting while watching is turned off in Settings";
@@ -288,7 +303,13 @@ fn why_not_here(app: &App) -> &'static str {
 }
 /// Whether this film can be converted, as far as is known before trying
 pub fn can(app: &App, i: &Item) -> bool {
-    able(app) && !app.unfit.lock().unwrap().contains_key(&i.id) && prepare::fit(i, i64::MAX).is_ok()
+    if !able(app) || app.unfit.lock().unwrap().contains_key(&i.id) {
+        return false;
+    }
+    if app.control.is_some() {
+        return prepare::fit(i, i64::MAX).is_ok();
+    }
+    picture::found(app).is_some_and(|found| picture::suits(&found, i).is_ok())
 }
 /// Why the place is taken, seen from this viewer; or free
 fn taken(app: &App, l: &Live, token: &str, device: &str) -> bool {
@@ -348,6 +369,9 @@ pub fn open(
         {
             return Err(No::Never(why.clone().into()));
         }
+    }
+    if app.control.is_none() {
+        return picture::open(app, i, token, device, ticket, sound, most, at);
     }
     let (width, height, bits) = prepare::fit(i, most).map_err(|e| No::Never(e.into()))?;
     let seconds = i.probe.seconds;
@@ -428,6 +452,59 @@ pub fn open(
     ));
     Ok(url)
 }
+/// What a player asks for when it cannot play a film as it is
+pub struct Want<'a> {
+    pub token: &'a str,
+    pub device: &'a str,
+    pub ticket: &'a str,
+    /// The sound's place among all the film's tracks
+    pub sound: Option<usize>,
+    /// A smaller picture is wanted: the player has tried, and its connection is too slow
+    pub smaller: bool,
+    /// Bits a second the connection manages
+    pub most: i64,
+    /// Where the film starts, in ticks
+    pub at: i64,
+}
+
+/// The one place where it is decided how such a film is converted: the sound alone, with the
+/// picture copied, where that is all it takes, as it is much less work; otherwise picture and sound.
+/// The answer: the address of the list of pieces, and whether only the sound is converted. None: this
+/// player cannot take a converted picture either.
+pub fn convert(
+    app: &Arc<App>,
+    i: &Item,
+    profile: &Value,
+    want: &Want,
+) -> Option<Result<(String, bool), No>> {
+    let whole = || {
+        playback::can_stream("h264", profile).then(|| {
+            open(
+                app,
+                i,
+                want.token,
+                want.device,
+                want.ticket,
+                want.sound,
+                want.most,
+                want.at,
+            )
+            .map(|url| (url, false))
+        })
+    };
+    let by_sound = want
+        .sound
+        .filter(|n| !want.smaller && sound_able(app) && playback::sound_only(i, profile, Some(*n)));
+    let Some(n) = by_sound else { return whole() };
+    match open_for_sound(app, i, want.token, want.device, want.ticket, n, want.at) {
+        // A film whose picture cannot be copied this way, for its index, may still be converted
+        Err(No::Never(why)) => match whole().filter(|_| able(app)) {
+            Some(opened) => Some(opened),
+            None => Some(Err(No::Never(why))),
+        },
+        opened => Some(opened.map(|url| (url, true))),
+    }
+}
 /// Whether FFmpeg would convert this sound of the film for this player, as far as can be said
 /// without taking the place
 pub fn can_convert_sound(app: &App, i: &Item, profile: &Value, sound: usize) -> bool {
@@ -435,14 +512,10 @@ pub fn can_convert_sound(app: &App, i: &Item, profile: &Value, sound: usize) -> 
         && playback::sound_only(i, profile, Some(sound))
         && film_for_sound(app, i, sound, PathBuf::new()).is_ok()
 }
-/// What FFmpeg needs to convert this sound of the film, with its pieces going to `dir`; or why it
-/// cannot. `sound`: the track's place among all the film's tracks.
-fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<running::Film, No> {
+/// The chosen sound, if this FFmpeg can read it: its place among the sounds alone, and its samples
+/// a second. Reads the film's index: on a thread that may wait.
+fn sound_of(found: &addon::Found, i: &Item, sound: usize) -> Result<(usize, u32), No> {
     let never = |why: &'static str| No::Never(why.into());
-    let found = app
-        .converter
-        .found()
-        .ok_or(never("the converter is not there"))?;
     let track = i
         .probe
         .tracks
@@ -458,6 +531,18 @@ fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<run
             .into(),
         ));
     }
+    let ordinal = keyframes::sound_ordinal(&i.path, track.number)
+        .ok_or(never("the chosen sound cannot be found in the file"))?;
+    Ok((ordinal, track.rate))
+}
+/// What FFmpeg needs to convert this sound of the film, with its pieces going to `dir`; or why it
+/// cannot. `sound`: the track's place among all the film's tracks.
+fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<running::Film, No> {
+    let never = |why: &'static str| No::Never(why.into());
+    let found = app
+        .converter
+        .found()
+        .ok_or(never("the converter is not there"))?;
     if !["mkv", "mp4", "mov"].contains(&i.probe.container.as_str()) {
         return Err(never("only MKV and MP4 files can be converted"));
     }
@@ -468,7 +553,7 @@ fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<run
         .find(|t| t.kind == "Video")
         .ok_or(never("it has no picture"))?;
     // The film's own index is read now: on a thread that may wait for the disk
-    let (keyframes, ordinal, container) = tokio::task::block_in_place(|| {
+    let (keyframes, sound, container) = tokio::task::block_in_place(|| {
         let container = if probe::is_mkv(&i.path) {
             ffmpeg::Container::Matroska
         } else {
@@ -476,12 +561,12 @@ fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<run
         };
         (
             keyframes::keyframes(&i.path),
-            keyframes::sound_ordinal(&i.path, track.number),
+            sound_of(&found, i, sound),
             container,
         )
     });
     let keyframes = keyframes.ok_or(never("it has no index of keyframes that can be used"))?;
-    let ordinal = ordinal.ok_or(never("the chosen sound cannot be found in the file"))?;
+    let (ordinal, _) = sound?;
     let seconds = i.probe.seconds;
     let cuts = keyframes::cuts(&keyframes, seconds).map_err(never)?;
     if i.size as f64 / seconds * longest_piece(&cuts, seconds) > LARGEST_PIECE {
@@ -497,11 +582,10 @@ fn film_for_sound(app: &App, i: &Item, sound: usize, dir: PathBuf) -> Result<run
         program: found.program.clone(),
         input: i.path.clone(),
         container,
-        sound: ordinal,
+        sound: Some(ordinal),
         video: video.codec.clone(),
-        keyframes,
         cuts,
-        dir,
+        out: running::Out::Folder { dir, keyframes },
         stall: running::STALL,
     })
 }
@@ -538,7 +622,11 @@ pub fn open_for_sound(
             film: i.id.clone(),
             token: token.into(),
             device: device.into(),
-            maker: Maker::Ffmpeg { film, run: None },
+            maker: Maker::Ffmpeg {
+                film,
+                dir: d,
+                run: None,
+            },
             job: Value::Null,
             starts: cuts,
             seconds,
@@ -568,6 +656,7 @@ fn take_place(app: &Arc<App>, new: Live) -> Result<String, No> {
     let places = match new.maker {
         Maker::Phone(_) => 1,
         Maker::Ffmpeg { .. } => WITH_FFMPEG,
+        Maker::Picture(_) => 1,
     };
     let mut all = app.watching.lock().unwrap();
     // Somebody else, who is still there, keeps their place. This viewer's own earlier one, and one
@@ -576,13 +665,20 @@ fn take_place(app: &Arc<App>, new: Live) -> Result<String, No> {
         .iter()
         .map(|l| taken(app, l, &new.token, &new.device))
         .collect();
-    let others = keeps.iter().filter(|k| **k).count();
+    // Each way of converting has places of its own
+    let kind = std::mem::discriminant(&new.maker);
+    let others = keeps
+        .iter()
+        .zip(all.iter())
+        .filter(|(k, l)| **k && std::mem::discriminant(&l.maker) == kind)
+        .count();
     if others >= places {
         return Err(No::Busy);
     }
-    // The others' pieces may still grow to all that they may take
+    // The others' pieces of sound may still grow to all that they may take
     let wanted = SPARE_FOR_FFMPEG + others as u64 * running::KEPT;
-    if others > 0 && prepare::free(&app.dir) < wanted {
+    let sound_only = matches!(new.maker, Maker::Ffmpeg { .. });
+    if sound_only && others > 0 && prepare::free(&app.dir) < wanted {
         log("no space to convert one more film while it is watched");
         return Err(No::Never("the server has too little free space".into()));
     }
@@ -647,10 +743,11 @@ pub fn close(app: &App, which: impl Fn(&Live) -> bool) {
 }
 /// Stops whoever is watching with an FFmpeg from this folder, which is about to change
 pub fn close_using(app: &App, folder: &Path) {
-    close(
-        app,
-        |l| matches!(&l.maker, Maker::Ffmpeg { film, .. } if film.program.starts_with(folder)),
-    )
+    close(app, |l| match &l.maker {
+        Maker::Phone(_) => false,
+        Maker::Ffmpeg { film, .. } => film.program.starts_with(folder),
+        Maker::Picture(p) => p.film.program.starts_with(folder),
+    })
 }
 /// The viewer's app has stopped playing
 pub fn stopped(app: &App, token: &str, film: &str) {
@@ -691,7 +788,14 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                 return Answer::Missing;
             };
             l.look_for_failure();
-            if l.wrong.is_some() {
+            if let Some(why) = &l.wrong {
+                // A film that FFmpeg could not convert is not tried again and again
+                if matches!(l.maker, Maker::Picture(_)) {
+                    app.unfit
+                        .lock()
+                        .unwrap()
+                        .insert(l.film.clone(), why.clone());
+                }
                 return Answer::Broken;
             }
             l.seen = Instant::now();
@@ -703,7 +807,7 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                     return Answer::List(match l.maker {
                         Maker::Phone(_) => l.main(),
                         // Picture and sound in one: the list of pieces is all there is
-                        Maker::Ffmpeg { .. } => l.list('v'),
+                        Maker::Ffmpeg { .. } | Maker::Picture(_) => l.list('v'),
                     });
                 }
                 "v.m3u8" => return Answer::List(l.list('v')),
@@ -721,8 +825,19 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                             None => l.want_start(kind),
                         }
                     }
-                    Maker::Ffmpeg { film, .. } => {
-                        let p = film.dir.join(name);
+                    Maker::Picture(p) => {
+                        if name == "a-start.mp4" {
+                            return Answer::Missing;
+                        }
+                        let asked = picture::start();
+                        match p.viewer.get(&asked) {
+                            Some(Piece::Held(bytes)) => return Answer::Held(bytes),
+                            Some(Piece::File(path)) => stored = Some((path, 'v', asked)),
+                            None => l.want_picture_start(),
+                        }
+                    }
+                    Maker::Ffmpeg { dir, .. } => {
+                        let p = dir.join(name);
                         if p.is_file() {
                             return Answer::File(p);
                         }
@@ -740,7 +855,7 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                     };
                     // Asked once. Later only if the run has ended, so that an old request never
                     // pulls the converter back, or if the piece was made and is gone again.
-                    if first || l.idle() || l.gone(k, n) {
+                    if first || l.idle() || l.gone(k, n) || l.gone_from_the_picture(n) {
                         l.want(k, n)
                     }
                     match &l.maker {
@@ -756,9 +871,20 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
                                 }
                             }
                         }
-                        Maker::Ffmpeg { film, .. } => {
+                        Maker::Ffmpeg { dir, .. } => {
                             if l.has(k, n) {
-                                return Answer::File(film.dir.join(name));
+                                return Answer::File(dir.join(name));
+                            }
+                        }
+                        Maker::Picture(p) => {
+                            if first || l.has(k, n) {
+                                let asked = picture::piece(n);
+                                match p.viewer.get(&asked) {
+                                    Some(Piece::Held(bytes)) => return Answer::Held(bytes),
+                                    Some(Piece::File(path)) => stored = Some((path, k, asked)),
+                                    None if p.empty(n) => return Answer::Held(Arc::default()),
+                                    None => {}
+                                }
                             }
                         }
                     }
@@ -786,8 +912,10 @@ pub async fn get(app: &Arc<App>, ticket: &str, name: &str) -> Answer {
 fn lost(app: &App, ticket: &str, kind: char, name: &PieceName) {
     let all = app.watching.lock().unwrap();
     let found = all.iter().find(|l| l.ticket == ticket);
-    if let Some(Maker::Phone(p)) = found.map(|l| &l.maker) {
-        p.viewer(kind).lost(name)
+    match found.map(|l| &l.maker) {
+        Some(Maker::Phone(p)) => p.viewer(kind).lost(name),
+        Some(Maker::Picture(p)) => p.viewer.lost(name),
+        _ => {}
     }
 }
 

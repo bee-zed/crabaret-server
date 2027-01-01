@@ -254,19 +254,18 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
         // A smaller version is asked for the way a failed try is: a copy as large as the film is no
         // answer to that
         let smaller = tried && most < src["Bitrate"].as_i64().unwrap_or(0);
-        // On a computer FFmpeg converts the sound, where that is all it takes
-        let by_sound = sound.filter(|n| {
-            !smaller && crate::live::sound_able(c.app) && playback::sound_only(i, profile, Some(*n))
-        });
-        let opened = match by_sound {
-            Some(n) => Some(crate::live::open_for_sound(
-                c.app, i, &c.token, device, &ticket, n, at,
-            )),
-            None => playback::can_stream("h264", profile)
-                .then(|| crate::live::open(c.app, i, &c.token, device, &ticket, sound, most, at)),
+        let want = crate::live::Want {
+            token: &c.token,
+            device,
+            ticket: &ticket,
+            sound,
+            smaller,
+            most,
+            at,
         };
+        let opened = crate::live::convert(c.app, i, profile, &want);
         match opened {
-            Some(Ok(url)) => {
+            Some(Ok((url, sound_only))) => {
                 fine = true;
                 for k in ["SupportsDirectPlay", "SupportsDirectStream"] {
                     src[k] = false.into()
@@ -276,7 +275,7 @@ pub(super) fn plan(c: &Ctx, i: &Item, d: &UserData) -> Value {
                 src["TranscodingSubProtocol"] = "hls".into();
                 src["TranscodingContainer"] = "mp4".into();
                 // A field of our own: the picture is the film's, only the sound is converted
-                if by_sound.is_some() {
+                if sound_only {
                     src["SoundOnly"] = true.into()
                 }
             }

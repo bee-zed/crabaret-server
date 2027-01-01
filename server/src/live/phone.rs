@@ -108,7 +108,7 @@ impl Live {
     fn phone(&self) -> Option<&Phone> {
         match &self.maker {
             Maker::Phone(p) => Some(p),
-            Maker::Ffmpeg { .. } => None,
+            _ => None,
         }
     }
     /// Whether the cache has this piece now, stored or held

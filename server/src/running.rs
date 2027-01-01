@@ -1,8 +1,19 @@
 //! FFmpeg at work on the film that somebody watches. A run starts at the piece that is wanted and
-//! writes it and those after it into the film's folder. It waits while it is far enough ahead of
-//! the viewer, simply by not reading what FFmpeg writes, and it is killed when nobody needs it any
-//! more.
-use crate::{ffmpeg, platform, util::*};
+//! makes it and those after it. It waits while it is far enough ahead of the viewer, simply by not
+//! reading what FFmpeg writes, and it is killed when nobody needs it any more.
+//!
+//! Where only the sound is converted, the pieces are as large as the film's and go into a folder of
+//! this viewer's (`Out::Folder`). Where the picture is converted too, they are small and go to the
+//! cache, which keeps them for the next viewing (`Out::Cache`); the run then stops before a piece
+//! that is there already.
+use crate::{
+    cache::{
+        transcode::{self, Track},
+        Writer,
+    },
+    ffmpeg, platform,
+    util::*,
+};
 use std::{
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
@@ -19,6 +30,9 @@ use std::{
 const AHEAD_SECONDS: f64 = 60.0;
 const AHEAD_BYTES: u64 = 200 << 20;
 const AHEAD_LEAST: usize = 2;
+/// The most pieces of converted picture that one run makes, half an hour of a film: the places for
+/// their key pictures are all written into its command, which a system takes only so long
+const MOST_IN_A_RUN: usize = 600;
 /// The most the pieces of one film take on the disk. What the viewer is furthest from goes first.
 pub const KEPT: u64 = 400 << 20;
 /// An FFmpeg that gives nothing for this long, while somebody reads it, is stuck
@@ -31,16 +45,34 @@ pub struct Film {
     pub program: PathBuf,
     pub input: PathBuf,
     pub container: ffmpeg::Container,
-    /// Which sound, counting the sound tracks only, from 0
-    pub sound: usize,
+    /// Which sound, counting the sound tracks only, from 0. None for a film without sound.
+    pub sound: Option<usize>,
     /// The picture's codec, as the probe names it
     pub video: String,
-    /// All the film's keyframes, and where its pieces start: see `keyframes::cuts`
-    pub keyframes: Vec<f64>,
+    /// Where the pieces start: at the film's own keyframes where the picture is copied (see
+    /// `keyframes::cuts`), all of one length where it is converted
     pub cuts: Vec<f64>,
-    /// Where the pieces go
-    pub dir: PathBuf,
+    /// Where the pieces go, and what only that way needs
+    pub out: Out,
     pub stall: Duration,
+}
+
+/// Where a run's pieces go
+pub enum Out {
+    /// The picture is copied. Keyframes: all of the film's, where a run can begin.
+    Folder { dir: PathBuf, keyframes: Vec<f64> },
+    /// The picture is converted
+    Cache(ToCache),
+}
+pub struct ToCache {
+    /// Puts the pieces into the group of this film in this quality
+    pub writer: Writer,
+    pub width: u32,
+    pub height: u32,
+    /// Picture bits a second
+    pub bit_rate: u32,
+    /// The sound's samples a second, or 0
+    pub sound_rate: u32,
 }
 
 struct State {
@@ -48,13 +80,19 @@ struct State {
     stop: bool,
     /// The piece being made now
     next: usize,
+    /// The run makes pieces up to this one, which is there already or past the film's end
+    end: usize,
+    /// The start piece, once FFmpeg has written it: handed to the cache again when it lost it
+    start: Option<Vec<u8>>,
+    /// The film turned out to have no picture from this piece on, though it says it is longer
+    empty_from: Option<usize>,
     /// The piece the viewer asked for last
     at: usize,
     child: Option<Child>,
     /// When something was read last; None while the run is not reading
     reading: Option<Instant>,
     /// Set when the run is over: how it went
-    end: Option<Result<(), String>>,
+    end_of_run: Option<Result<(), String>>,
 }
 struct Shared {
     state: Mutex<State>,
@@ -64,19 +102,26 @@ impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
+    /// Kills an FFmpeg that is not needed any more, and waits until it is gone
+    fn end_child(&self) {
+        if let Some(mut child) = self.lock().child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
     /// The run is over. Only the first word about it counts, and none once it was stopped.
     fn over(&self, how: Result<(), String>) {
         let mut state = self.lock();
-        if !state.stop && state.end.is_none() {
+        if !state.stop && state.end_of_run.is_none() {
             if let Err(why) = &how {
-                log(format!("cannot convert the sound of the film: {why}"))
+                log(format!("cannot convert while it is watched: {why}"))
             }
             // After a failure FFmpeg may still be there
             if let Some(mut child) = state.child.take().filter(|_| how.is_err()) {
                 let _ = child.kill();
                 let _ = child.wait();
             }
-            state.end = Some(how);
+            state.end_of_run = Some(how);
         }
         self.changed.notify_all();
     }
@@ -86,8 +131,12 @@ impl Shared {
 pub struct Progress {
     /// The piece it is making
     pub next: usize,
+    /// It stops before this one
+    pub end: usize,
     pub running: bool,
     pub failed: Option<String>,
+    /// See `State::empty_from`
+    pub empty_from: Option<usize>,
 }
 
 /// One run. Dropping it kills FFmpeg and waits until it is gone.
@@ -108,14 +157,28 @@ impl Drop for Run {
 impl Run {
     /// Starts at piece `first`, for a viewer at piece `at`
     pub fn start(film: Arc<Film>, first: usize, at: usize) -> Run {
+        let count = film.cuts.len();
+        let end = match &film.out {
+            Out::Folder { .. } => count,
+            // Up to the next piece that is there already
+            Out::Cache(to) => {
+                let limit = count.min(first + MOST_IN_A_RUN);
+                (first + 1..limit)
+                    .find(|n| to.writer.has(&piece(*n)))
+                    .unwrap_or(limit)
+            }
+        };
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 stop: false,
                 next: first,
+                end,
+                start: None,
+                empty_from: None,
                 at,
                 child: None,
                 reading: Some(Instant::now()),
-                end: None,
+                end_of_run: None,
             }),
             changed: Condvar::new(),
         });
@@ -123,19 +186,32 @@ impl Run {
             shared: shared.clone(),
         };
         let cut = film.cuts[first];
-        let previous = film.keyframes.iter().rev().find(|k| **k < cut - 0.002);
+        let picture = match &film.out {
+            Out::Folder { .. } => None,
+            Out::Cache(to) => Some(ffmpeg::Picture {
+                width: to.width,
+                height: to.height,
+                bit_rate: to.bit_rate,
+                // A key picture at every piece's start, also the one after the last that is wanted
+                keys: film.cuts[first.max(1)..count.min(end + 1)].to_vec(),
+            }),
+        };
+        let start = match &film.out {
+            _ if first == 0 => 0.0,
+            Out::Folder { keyframes, .. } => {
+                let previous = keyframes.iter().rev().find(|k| **k < cut - 0.002);
+                ffmpeg::start_for(previous.copied(), cut)
+            }
+            Out::Cache(to) => ffmpeg::start_of_picture(cut, to.sound_rate),
+        };
         let spawned = ffmpeg::command(&film.program)
             .args(ffmpeg::arguments(&ffmpeg::Job {
                 input: &film.input,
                 container: film.container,
-                start: if first == 0 {
-                    0.0
-                } else {
-                    ffmpeg::start_for(previous.copied(), cut)
-                },
-                sound: Some(film.sound),
+                start,
+                sound: film.sound,
                 video: &film.video,
-                picture: None,
+                picture: picture.as_ref(),
             }))
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -159,6 +235,10 @@ impl Run {
         });
         run
     }
+    /// The start piece, if this run has made it
+    pub fn start_piece(&self) -> Option<Vec<u8>> {
+        self.shared.lock().start.clone()
+    }
     /// The viewer has asked for this piece
     pub fn viewer_at(&self, at: usize) {
         self.shared.lock().at = at;
@@ -168,8 +248,10 @@ impl Run {
         let state = self.shared.lock();
         Progress {
             next: state.next,
-            running: state.end.is_none(),
-            failed: state.end.as_ref().and_then(|end| end.clone().err()),
+            end: state.end,
+            running: state.end_of_run.is_none(),
+            failed: state.end_of_run.as_ref().and_then(|end| end.clone().err()),
+            empty_from: state.empty_from,
         }
     }
 }
@@ -197,10 +279,10 @@ fn last_line(errors: ChildStderr) -> mpsc::Receiver<String> {
 fn watch_for_a_stall(shared: Arc<Shared>, stall: Duration) {
     std::thread::spawn(move || {
         let mut state = shared.lock();
-        while !state.stop && state.end.is_none() {
+        while !state.stop && state.end_of_run.is_none() {
             if state.reading.is_some_and(|since| since.elapsed() > stall) {
-                state.end = Some(Err("FFmpeg has stopped giving anything".into()));
-                log("cannot convert the sound of the film: FFmpeg has stopped giving anything");
+                state.end_of_run = Some(Err("FFmpeg has stopped giving anything".into()));
+                log("cannot convert while it is watched: FFmpeg has stopped giving anything");
                 if let Some(child) = &mut state.child {
                     let _ = child.kill();
                 }
@@ -250,7 +332,11 @@ fn make(
     out: ChildStdout,
     errors: mpsc::Receiver<String>,
 ) -> Result<(), String> {
-    let taken = take_apart(shared, film, first, number, Stamped { out, shared });
+    let output = Stamped { out, shared };
+    let taken = match &film.out {
+        Out::Folder { dir, .. } => take_apart(shared, film, dir, first, number, output),
+        Out::Cache(to) => take_apart_for_the_cache(shared, film, to, first, output),
+    };
     let pieces = match taken {
         Ok(Some(pieces)) => pieces,
         // Stopped: nothing to tell
@@ -265,11 +351,28 @@ fn make(
     };
     // Only an FFmpeg that says it reached the end has made the last piece whole
     end_of(shared, errors)?;
-    if !pieces.reached() {
+    // The film's very last piece may have nothing in it: a film that says it is a little longer
+    // than its picture is
+    let only_the_last = matches!(film.out, Out::Cache(_)) && first + 1 == film.cuts.len();
+    if !pieces.reached() && !only_the_last {
         return Err("FFmpeg made nothing of the part that was asked for".into());
     }
-    for (n, bytes) in pieces.finish() {
-        keep(shared, film, number, n, &bytes).map_err(cannot_write)?;
+    match &film.out {
+        Out::Folder { dir, .. } => {
+            for (n, bytes) in pieces.finish() {
+                keep(shared, dir, number, n, &bytes).map_err(cannot_write)?;
+            }
+        }
+        Out::Cache(to) => {
+            for (n, bytes) in pieces.finish() {
+                if bytes.is_empty() {
+                    shared.lock().empty_from.get_or_insert(n);
+                } else {
+                    to.writer.put(piece(n), bytes);
+                }
+                shared.lock().next = n + 1;
+            }
+        }
     }
     Ok(())
 }
@@ -313,22 +416,23 @@ fn end_of(shared: &Shared, errors: mpsc::Receiver<String>) -> Result<(), String>
 fn take_apart(
     shared: &Shared,
     film: &Film,
+    dir: &Path,
     first: usize,
     number: u64,
     out: Stamped,
 ) -> Result<Option<ffmpeg::Pieces>, Broke> {
     let (start, mut fragments) = ffmpeg::Splitter::new(out)?;
-    std::fs::create_dir_all(&film.dir).map_err(Broke::Writing)?;
-    if !put(shared, film, number, "v-start.mp4", &start).map_err(Broke::Writing)? {
+    std::fs::create_dir_all(dir).map_err(Broke::Writing)?;
+    if !put(shared, dir, number, "v-start.mp4", &start).map_err(Broke::Writing)? {
         return Ok(None);
     }
     let mut pieces = ffmpeg::Pieces::new(film.cuts.clone(), first);
     while let Some(fragment) = fragments.next()? {
         for (n, bytes) in pieces.add(fragment)? {
-            if !keep(shared, film, number, n, &bytes).map_err(Broke::Writing)? {
+            if !keep(shared, dir, number, n, &bytes).map_err(Broke::Writing)? {
                 return Ok(None);
             }
-            if !wait_while_far_ahead(shared, film, n + 1) {
+            if !wait_while_far_ahead(shared, film, dir, n + 1) {
                 return Ok(None);
             }
         }
@@ -336,13 +440,103 @@ fn take_apart(
     Ok(Some(pieces))
 }
 
+/// The same for a picture that is converted: the pieces go to the cache, which never makes a run
+/// wait or fail. FFmpeg writes one fragment for each piece, handed over as soon as it is there. The
+/// run ends by itself when the next piece is there already.
+fn take_apart_for_the_cache(
+    shared: &Shared,
+    film: &Film,
+    to: &ToCache,
+    first: usize,
+    out: Stamped,
+) -> Result<Option<ffmpeg::Pieces>, Broke> {
+    let (start, mut fragments) = ffmpeg::Splitter::new(out)?;
+    let start_name = transcode::start(Track::Picture);
+    to.writer.put(start_name.clone(), start.clone());
+    shared.lock().start = Some(start.clone());
+    let mut pieces = ffmpeg::Pieces::new(film.cuts.clone(), first).exact();
+    let mut speed = Speed::default();
+    while let Some(fragment) = fragments.next()? {
+        let mut done = pieces.add(fragment)?;
+        done.extend(pieces.hand_over());
+        for (n, bytes) in done {
+            // The cache may have been emptied meanwhile; its pieces are of no use without this
+            if !to.writer.has(&start_name) {
+                to.writer.put(start_name.clone(), start.clone());
+            }
+            let seconds = film.cuts.get(n + 1).map(|next| next - film.cuts[n]);
+            speed.made(seconds.unwrap_or(0.0));
+            to.writer.put(piece(n), bytes);
+            let end = {
+                let mut state = shared.lock();
+                state.next = n + 1;
+                state.at >= state.end || n + 1 >= state.end
+            };
+            // Also when somebody else has made the next one meanwhile
+            if end && n + 1 < film.cuts.len() || to.writer.has(&piece(n + 1)) {
+                speed.say();
+                shared.end_child();
+                return Ok(None);
+            }
+            match wait_while_far_ahead_of_the_cache(shared, film, n + 1) {
+                Wait::Not => {}
+                Wait::Waited => speed.waited(),
+                Wait::Stop => {
+                    speed.say();
+                    shared.end_child();
+                    return Ok(None);
+                }
+            }
+        }
+    }
+    speed.say();
+    Ok(Some(pieces))
+}
+
+/// How fast a run goes: seconds of film made for each second of work. The first piece is not
+/// counted, as FFmpeg's start and seek are in it, nor one that was partly made while the run waited.
+#[derive(Default)]
+struct Speed {
+    last: Option<Instant>,
+    film: f64,
+    work: f64,
+    pieces: usize,
+}
+impl Speed {
+    fn made(&mut self, seconds: f64) {
+        self.pieces += 1;
+        if let Some(last) = self.last.replace(Instant::now()) {
+            self.film += seconds;
+            self.work += last.elapsed().as_secs_f64();
+        }
+    }
+    fn waited(&mut self) {
+        self.last = None;
+    }
+    fn say(&self) {
+        let pieces = self.pieces;
+        if self.work > 0.0 {
+            let times = self.film / self.work;
+            log(format!(
+                "converted while watched: {pieces} pieces, {times:.1} times as fast as they play"
+            ));
+        } else if pieces > 0 {
+            log(format!("converted while watched: {pieces} pieces"));
+        }
+    }
+}
+
+fn piece(n: usize) -> crate::cache::PieceName {
+    transcode::piece(Track::Picture, n)
+}
+
 fn name(n: usize) -> String {
     format!("v-{n:05}.m4s")
 }
 
 /// Writes a file of the film's folder, whole or not at all, and not after the run was stopped
-fn put(shared: &Shared, film: &Film, number: u64, name: &str, bytes: &[u8]) -> io::Result<bool> {
-    let part = film.dir.join(format!("{name}.{number}.part"));
+fn put(shared: &Shared, dir: &Path, number: u64, name: &str, bytes: &[u8]) -> io::Result<bool> {
+    let part = dir.join(format!("{name}.{number}.part"));
     let written = std::fs::write(&part, bytes);
     // Held while the file gets its name: once `drop` has returned, nothing appears any more
     let state = shared.lock();
@@ -350,15 +544,15 @@ fn put(shared: &Shared, film: &Film, number: u64, name: &str, bytes: &[u8]) -> i
         let _ = std::fs::remove_file(&part);
         return written.map(|()| false);
     }
-    platform::replace(&part, &film.dir.join(name))?;
+    platform::replace(&part, &dir.join(name))?;
     Ok(true)
 }
 
 /// Writes one piece, notes that the next one is being made, and makes room
-fn keep(shared: &Shared, film: &Film, number: u64, n: usize, bytes: &[u8]) -> io::Result<bool> {
+fn keep(shared: &Shared, dir: &Path, number: u64, n: usize, bytes: &[u8]) -> io::Result<bool> {
     // Nothing is read while the disk is written to: a slow one is not FFmpeg's stall
     shared.lock().reading = None;
-    if !put(shared, film, number, &name(n), bytes)? {
+    if !put(shared, dir, number, &name(n), bytes)? {
         return Ok(false);
     }
     let at = {
@@ -367,8 +561,8 @@ fn keep(shared: &Shared, film: &Film, number: u64, n: usize, bytes: &[u8]) -> io
         state.reading = Some(Instant::now());
         state.at
     };
-    for old in too_many(&sizes(&film.dir), at, n, KEPT) {
-        let _ = std::fs::remove_file(film.dir.join(name(old)));
+    for old in too_many(&sizes(dir), at, n, KEPT) {
+        let _ = std::fs::remove_file(dir.join(name(old)));
     }
     Ok(true)
 }
@@ -420,8 +614,8 @@ fn far_enough(cuts: &[f64], pieces: &[(usize, u64)], at: usize, next: usize) -> 
 
 /// Returns once more is wanted, or false when the run is stopped. Meanwhile nothing is read, so
 /// FFmpeg waits too.
-fn wait_while_far_ahead(shared: &Shared, film: &Film, next: usize) -> bool {
-    let made = sizes(&film.dir);
+fn wait_while_far_ahead(shared: &Shared, film: &Film, dir: &Path, next: usize) -> bool {
+    let made = sizes(dir);
     let mut state = shared.lock();
     while !state.stop && far_enough(&film.cuts, &made, state.at, next) {
         state.reading = None;
@@ -431,7 +625,35 @@ fn wait_while_far_ahead(shared: &Shared, film: &Film, next: usize) -> bool {
             .unwrap_or_else(|e| e.into_inner());
     }
     state.reading = Some(Instant::now());
-    !state.stop && state.end.is_none()
+    !state.stop && state.end_of_run.is_none()
+}
+
+enum Wait {
+    Not,
+    Waited,
+    /// The run is not wanted any more
+    Stop,
+}
+
+/// The same for pieces that go to the cache, by their length alone: they are small. The viewer may
+/// also have gone past where the run ends, into pieces that were there: then it is not wanted.
+fn wait_while_far_ahead_of_the_cache(shared: &Shared, film: &Film, next: usize) -> Wait {
+    let mut waited = Wait::Not;
+    let mut state = shared.lock();
+    while !state.stop && state.at < state.end && far_enough(&film.cuts, &[], state.at, next) {
+        waited = Wait::Waited;
+        state.reading = None;
+        state = shared
+            .changed
+            .wait(state)
+            .unwrap_or_else(|e| e.into_inner());
+    }
+    state.reading = Some(Instant::now());
+    if state.stop || state.end_of_run.is_some() || state.at >= state.end {
+        Wait::Stop
+    } else {
+        waited
+    }
 }
 
 #[cfg(test)]
@@ -491,11 +713,13 @@ mod tests {
             program,
             input: folder.join("film.mkv"),
             container: ffmpeg::Container::Matroska,
-            sound: 0,
+            sound: Some(0),
             video: "h264".into(),
-            keyframes: vec![0.0, 6.0],
             cuts: vec![0.0, 6.0],
-            dir: folder.join("pieces"),
+            out: Out::Folder {
+                dir: folder.join("pieces"),
+                keyframes: vec![0.0, 6.0],
+            },
             stall,
         };
         (Arc::new(film), folder)
@@ -539,7 +763,10 @@ mod tests {
         )
         .unwrap();
         // Where the folder for the pieces should be, there is a file
-        std::fs::write(&film.dir, "in the way").unwrap();
+        let Out::Folder { dir, .. } = &film.out else {
+            unreachable!()
+        };
+        std::fs::write(dir, "in the way").unwrap();
         let run = Run::start(film.clone(), 0, 0);
         let why = ended(&run).unwrap();
         assert!(why.starts_with("a piece cannot be written"), "{why}");
