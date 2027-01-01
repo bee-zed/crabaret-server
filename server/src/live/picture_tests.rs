@@ -135,6 +135,21 @@ impl Rig {
             })
             .collect()
     }
+    /// Waits until the run has gone a minute ahead and waits there, and says how many files there
+    /// are then. A busy computer takes its time over this.
+    async fn ahead(&self) -> usize {
+        let mut made = 0;
+        for _ in 0..100 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            self.app().cache.settle();
+            let now = self.files();
+            if now >= 20 && now == made {
+                break;
+            }
+            made = now;
+        }
+        made
+    }
     fn files(&self) -> usize {
         let folder = crate::cache::folder(&self.server.dir.join("data")).join("transcode");
         std::fs::read_dir(folder)
@@ -154,9 +169,7 @@ async fn a_second_viewing_starts_no_run() {
     assert_eq!(rig.ask("v-start.mp4").await, start_piece());
     rig.play(0..6).await;
     // The run goes on ahead, and waits when it is a minute ahead
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    rig.app().cache.settle();
-    let made = rig.files();
+    let made = rig.ahead().await;
     assert!((20..40).contains(&made), "{made}");
     assert!(!rig.server.dir.join("data/watching").exists());
     rig.leave();
@@ -192,6 +205,8 @@ async fn a_converted_film_may_be_emptied_while_somebody_watches() {
     let rig = Rig::new().await;
     rig.open(0);
     rig.play(0..4).await;
+    // Not while the run still writes: a piece that comes after the emptying is kept, rightly
+    rig.ahead().await;
     rig.app().cache.empty(Filter::default()).await.unwrap();
     assert_eq!(rig.files(), 0);
     rig.play(4..8).await;
