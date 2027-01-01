@@ -1,8 +1,8 @@
 # The Crabaret server with its web app, in a small image. Build it with scripts/build-image.sh, which prepares the web app.
 #
 # Two folders matter: /data (users, progress, settings; must be writable) and /media (your films and series; read only is enough).
-# The image brings FFmpeg (LGPL), the converter, as /usr/local/bin/crabaret-ffmpeg beside the server: nothing has to be
-# installed. It converts the sound of films only; the picture of a film can be converted by the phone app alone. The build
+# The image brings FFmpeg with x264 (under the GPL 2 or later), the converter, as /usr/local/bin/crabaret-ffmpeg beside
+# the server: nothing has to be installed. It converts the sound of films, and makes their picture smaller. The build
 # takes it from its release on GitHub, or from a folder that is mounted and named with the build argument FFMPEG_DIR: see
 # packaging/ffmpeg.sh. MODULE_TOKEN stays unset on purpose: with it the server would tell players that the phone app
 # converts, nothing would answer, and the converter would not be used.
