@@ -7,7 +7,7 @@
 # Plain sh: it also runs in the Alpine that builds the container image, and in Git's bash on Windows. It runs no FFmpeg.
 set -eu
 # The licence files are checked against the release's own list, and the list against this
-SUMS_SHA=de6a88e4afb09e3da0e7582f3c1c719e0bd69a56056200d118bed770577dc5b6
+SUMS_SHA=2ddca6e8225d07334a32e9e977ceeca4298aa63c5cda6d7ae51590c58ebfc4c0
 CHECK=; if [ "${1:-}" = check ]; then CHECK=1; shift; fi
 [ $# = 4 ] || { echo "usage: ffmpeg.sh [check] <os> <arch> <file> <licence folder>" >&2; exit 2; }
 OS=$1; ARCH=$2; FILE=$3; LICENCES=$4
@@ -29,7 +29,7 @@ END
 BASE=${URL%/*}; RELEASE=${URL%/releases/download/*}/releases/tag/${BASE##*/}
 
 case $OS in linux) more=musl-COPYRIGHT.txt;; windows) more=mingw-w64-copyright.txt;; *) fail "no FFmpeg for $OS";; esac
-NAMES="COPYING.LGPLv2.1 FFmpeg-LICENSE.md README.txt configure-$OS-$ARCH.txt zlib-LICENSE.txt gcc-runtime-copyright.txt $more"
+NAMES="COPYING.GPLv2 COPYING.LGPLv2.1 FFmpeg-LICENSE.md x264-COPYING README.txt configure-$OS-$ARCH.txt zlib-LICENSE.txt gcc-runtime-copyright.txt $more"
 
 sha() { sha256sum < "$1" | cut -d' ' -f1; }
 # is <file> <size> <SHA-256>
@@ -67,15 +67,16 @@ mkdir -p "$(dirname "$FILE")" "$LICENCES"
 cp "$T/program" "$FILE"; chmod 755 "$FILE"
 for n in SHA256SUMS $NAMES; do cp "$T/$n" "$LICENCES/"; done
 cat > "$LICENCES/NOTICE.txt" <<END
-This package contains FFmpeg ${VERSION%-*}, which is free software under the GNU Lesser General Public
-License, version 2.1 or later (see COPYING.LGPLv2.1). It is the program crabaret-ffmpeg, which the
-Crabaret server runs to convert a film's sound.
+This package contains FFmpeg ${VERSION%-*} with the x264 encoder. Because x264 is in it, the program
+is free software under the GNU General Public License, version 2 or (at your option) any later
+version (see COPYING.GPLv2). It is the program crabaret-ffmpeg, which the Crabaret server runs as a
+program of its own to convert a film's sound and to make its picture smaller.
 
 It was built by scripts/ffmpeg/build.sh of the main repository, https://github.com/bee-zed/crabaret.
-Its complete source and that build script are at
+Its complete source, that of x264 and of what is linked into it, and that build script are at
 $RELEASE
 
-The other files here are the notices of FFmpeg and of what is linked into it, and how it was
-configured. SHA256SUMS is that of the release.
+The other files here are the licences and notices of FFmpeg, of x264 and of what is linked into
+it, and how it was configured. SHA256SUMS is that of the release.
 END
 chmod 755 "$LICENCES"; chmod 644 "$LICENCES"/*
