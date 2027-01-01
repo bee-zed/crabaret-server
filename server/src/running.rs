@@ -97,6 +97,8 @@ struct State {
 struct Shared {
     state: Mutex<State>,
     changed: Condvar,
+    /// What is said in the log, before the reason, when the run fails
+    cannot: &'static str,
 }
 impl Shared {
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -114,7 +116,7 @@ impl Shared {
         let mut state = self.lock();
         if !state.stop && state.end_of_run.is_none() {
             if let Err(why) = &how {
-                log(format!("cannot convert while it is watched: {why}"))
+                log(format!("{}: {why}", self.cannot))
             }
             // After a failure FFmpeg may still be there
             if let Some(mut child) = state.child.take().filter(|_| how.is_err()) {
@@ -181,6 +183,10 @@ impl Run {
                 end_of_run: None,
             }),
             changed: Condvar::new(),
+            cannot: match film.out {
+                Out::Folder { .. } => "cannot convert the sound of the film",
+                Out::Cache(_) => "cannot convert while it is watched",
+            },
         });
         let run = Run {
             shared: shared.clone(),
@@ -282,7 +288,10 @@ fn watch_for_a_stall(shared: Arc<Shared>, stall: Duration) {
         while !state.stop && state.end_of_run.is_none() {
             if state.reading.is_some_and(|since| since.elapsed() > stall) {
                 state.end_of_run = Some(Err("FFmpeg has stopped giving anything".into()));
-                log("cannot convert while it is watched: FFmpeg has stopped giving anything");
+                log(format!(
+                    "{}: FFmpeg has stopped giving anything",
+                    shared.cannot
+                ));
                 if let Some(child) = &mut state.child {
                     let _ = child.kill();
                 }
