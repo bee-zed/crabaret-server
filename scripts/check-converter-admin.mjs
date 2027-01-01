@@ -32,7 +32,7 @@ const signIn = async name => ({ name, token: (await (await fetch(U + '/Users/Aut
 
 const C = '/Crabaret/Converter';
 const ROUTES = [['GET', C], ['POST', C + '/Test'], ['POST', C + '/Install'], ['DELETE', C]];
-const KEYS = 'About,Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Source,State,Version,Why';
+const KEYS = 'About,Added,CanInstall,Configured,Done,DownloadBytes,InstalledBytes,Pictures,PicturesWhy,Source,State,Version,Why';
 let boss;
 /** The status, once nothing is being done any more */
 async function settled() { for (let i = 0; i < 200; i++) { const r = await ask('GET', C, boss); if (r.j?.State !== 'testing') return r.j; await rest(100); } throw new Error('it stays testing'); }
