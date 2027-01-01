@@ -16,6 +16,7 @@ use crate::{
     util::*,
 };
 use std::{
+    collections::BTreeSet,
     io::{self, BufRead, BufReader, Read},
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdout, Stdio},
@@ -34,6 +35,8 @@ const AHEAD_LEAST: usize = 2;
 /// The most pieces of converted picture that one run makes, half an hour of a film: the places for
 /// their key pictures are all written into its command, which a system takes only so long
 const MOST_IN_A_RUN: usize = 600;
+/// So many pieces at a film's end may come out with nothing without that being a failure
+const LAST: usize = 4;
 /// The most the pieces of one film take on the disk. What the viewer is furthest from goes first.
 pub const KEPT: u64 = 400 << 20;
 /// An FFmpeg that gives nothing for this long, while somebody reads it, is stuck
@@ -88,8 +91,9 @@ struct State {
     end: usize,
     /// The start piece, once FFmpeg has written it: handed to the cache again when it lost it
     start: Option<Vec<u8>>,
-    /// The film turned out to have no picture from this piece on, though it says it is longer
-    empty_from: Option<usize>,
+    /// Pieces for which the film turned out to have no picture: a still stretch longer than a
+    /// piece, or a film that says it is longer than its picture is
+    empty: BTreeSet<usize>,
     /// The piece the viewer asked for last
     at: usize,
     child: Option<Child>,
@@ -141,8 +145,8 @@ pub struct Progress {
     pub end: usize,
     pub running: bool,
     pub failed: Option<String>,
-    /// See `State::empty_from`
-    pub empty_from: Option<usize>,
+    /// See `State::empty`
+    pub empty: BTreeSet<usize>,
 }
 
 /// One run. Dropping it kills FFmpeg and waits until it is gone.
@@ -180,7 +184,7 @@ impl Run {
                 next: first,
                 end,
                 start: None,
-                empty_from: None,
+                empty: BTreeSet::new(),
                 at,
                 child: None,
                 reading: Some(Instant::now()),
@@ -261,7 +265,7 @@ impl Run {
             end: state.end,
             running: state.end_of_run.is_none(),
             failed: state.end_of_run.as_ref().and_then(|end| end.clone().err()),
-            empty_from: state.empty_from,
+            empty: state.empty.clone(),
         }
     }
 }
@@ -368,10 +372,10 @@ fn make(
     if shared.lock().stop {
         return Ok(());
     }
-    // The film's very last piece may have nothing in it: a film that says it is a little longer
+    // The film's very last pieces may have nothing in them: a film that says it is a little longer
     // than its picture is
-    let only_the_last = matches!(film.out, Out::Cache(_)) && first + 1 == film.cuts.len();
-    if !pieces.reached() && !only_the_last {
+    let at_the_end = matches!(film.out, Out::Cache(_)) && first + LAST >= film.cuts.len();
+    if !pieces.reached() && !at_the_end {
         return Err("FFmpeg made nothing of the part that was asked for".into());
     }
     match &film.out {
@@ -382,12 +386,7 @@ fn make(
         }
         Out::Cache(to) => {
             for (n, bytes) in pieces.finish() {
-                if bytes.is_empty() {
-                    shared.lock().empty_from.get_or_insert(n);
-                } else {
-                    to.writer.put(piece(n), bytes);
-                }
-                shared.lock().next = n + 1;
+                give(shared, to, n, bytes);
             }
         }
     }
@@ -486,10 +485,9 @@ fn take_apart_for_the_cache(
             }
             let seconds = film.cuts.get(n + 1).map(|next| next - film.cuts[n]);
             speed.made(seconds.unwrap_or(0.0));
-            to.writer.put(piece(n), bytes);
+            give(shared, to, n, bytes);
             let end = {
-                let mut state = shared.lock();
-                state.next = n + 1;
+                let state = shared.lock();
                 state.at >= state.end || n + 1 >= state.end
             };
             // Also when somebody else has made the next one meanwhile
@@ -504,6 +502,20 @@ fn take_apart_for_the_cache(
         }
     }
     Ok(Some(pieces))
+}
+
+/// Hands a piece of converted picture to the cache. One with nothing in it is not stored, only
+/// noted: it would be asked for again and again.
+fn give(shared: &Shared, to: &ToCache, n: usize, bytes: Vec<u8>) {
+    let empty = bytes.is_empty();
+    if !empty {
+        to.writer.put(piece(n), bytes);
+    }
+    let mut state = shared.lock();
+    if empty {
+        state.empty.insert(n);
+    }
+    state.next = n + 1;
 }
 
 fn piece(n: usize) -> crate::cache::PieceName {

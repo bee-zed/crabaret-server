@@ -211,6 +211,21 @@ async fn without_a_cache_a_converted_film_plays_from_memory() {
     assert_eq!(rig.files(), 0);
 }
 
+/// A stretch without a picture, longer than a piece, is answered with nothing and starts no run
+/// after run
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_piece_without_a_picture_does_not_start_runs_again_and_again() {
+    let rig = Rig::new().await;
+    std::fs::remove_file(rig.server.dir.join("f5")).unwrap();
+    rig.open(0);
+    rig.play(0..5).await;
+    assert!(rig.ask("v-00005.m4s").await.is_empty());
+    rig.play(6..9).await;
+    assert!(rig.ask("v-00005.m4s").await.is_empty());
+    assert_eq!(rig.runs().len(), 1);
+}
+
 /// A size that this computer converts too slowly gives way to the next smaller one, until a week
 /// has passed or the measures are forgotten
 #[cfg(unix)]

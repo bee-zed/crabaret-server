@@ -19,7 +19,7 @@ use crate::{
     util::*,
     App,
 };
-use std::{sync::Arc, time::Instant};
+use std::{collections::BTreeSet, sync::Arc, time::Instant};
 
 /// Who makes these pieces, in the cache's key
 const MAKER: &str = "ffmpeg x264";
@@ -36,9 +36,9 @@ pub(super) struct Picture {
     run: Option<running::Run>,
     /// The open group of this film and quality: its pieces come from here
     pub(super) viewer: Viewer,
-    /// The film has no picture from this piece on, though it says it is longer: nothing is kept of
-    /// those, and they are answered with nothing
-    empty_from: Option<usize>,
+    /// Pieces that the film has no picture for: nothing is kept of those, and they are answered
+    /// with nothing
+    empty: BTreeSet<usize>,
 }
 impl Picture {
     pub(super) fn run_over(&self) -> bool {
@@ -56,8 +56,8 @@ impl Picture {
     }
     /// Whether piece `n` is one that has nothing in it
     pub(super) fn empty(&self, n: usize) -> bool {
-        let now = self.run.as_ref().and_then(|run| run.progress().empty_from);
-        now.into_iter().chain(self.empty_from).any(|from| n >= from)
+        let now = self.run.as_ref().map(|run| run.progress().empty);
+        self.empty.contains(&n) || now.is_some_and(|empty| empty.contains(&n))
     }
 }
 
@@ -205,7 +205,7 @@ pub(super) fn open(
         film: Arc::new(film),
         run: None,
         viewer,
-        empty_from: None,
+        empty: BTreeSet::new(),
     };
     take_place(
         app,
@@ -268,7 +268,6 @@ impl Live {
             run.viewer_at(n);
             run.progress()
         });
-        let empty = now.as_ref().and_then(|now| now.empty_from);
         let soon = (n + SOON).min(self.count() - 1);
         let missing = (n..=soon).find(|k| !self.pictured(*k));
         let coming = |k: usize| {
@@ -277,8 +276,9 @@ impl Live {
             })
         };
         let begin = missing.filter(|k| !coming(*k));
-        if let Maker::Picture(p) = &mut self.maker {
-            p.empty_from = p.empty_from.into_iter().chain(empty).min();
+        // Kept beyond the run that found them
+        if let (Maker::Picture(p), Some(now)) = (&mut self.maker, &now) {
+            p.empty.extend(&now.empty);
         }
         let Some(k) = begin else { return };
         let why = match &now {
