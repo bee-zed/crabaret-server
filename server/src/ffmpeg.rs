@@ -387,6 +387,8 @@ pub struct Pieces {
     /// Whether a picture from before the first piece has been seen, and one from it or later
     early: bool,
     reached: bool,
+    /// Whether the run seeked exactly, so that it cannot have begun too late
+    exact: bool,
 }
 
 impl Pieces {
@@ -398,7 +400,25 @@ impl Pieces {
             gathered: vec![],
             early: false,
             reached: false,
+            exact: false,
         }
+    }
+
+    /// For a run that converts the picture: it begins at the picture it is told, never later, so a
+    /// first picture after its piece's start is the film's own gap
+    pub fn exact(mut self) -> Pieces {
+        self.exact = true;
+        self
+    }
+
+    /// For a run that writes one fragment for each piece, asked after `add`: the piece that is
+    /// being gathered is whole, without waiting for the next fragment to show it
+    pub fn hand_over(&mut self) -> Option<(usize, Vec<u8>)> {
+        if !self.reached || self.gathered.is_empty() {
+            return None;
+        }
+        self.number += 1;
+        Some((self.number - 1, std::mem::take(&mut self.gathered)))
     }
 
     /// Takes the next fragment and gives the pieces that are complete with it, with their numbers.
@@ -416,7 +436,7 @@ impl Pieces {
             }
             // With nothing dropped, nothing shows that the piece's own beginning was not missed
             let late = self.cuts.get(self.first).is_some_and(|cut| at > cut + NEAR);
-            if self.first > 0 && !self.early && !self.reached && late {
+            if self.first > 0 && !self.exact && !self.early && !self.reached && late {
                 return Err(broken("the run began after the piece it is for"));
             }
             self.reached = true;
@@ -644,6 +664,23 @@ pub(crate) mod tests {
             gathered(1, &film[..4], true),
             [(1, vec![4]), (2, vec![]), (3, vec![])]
         );
+    }
+
+    #[test]
+    fn each_fragment_is_a_piece_of_its_own() {
+        let mut pieces = Pieces::new(vec![0.0, 3.0, 6.0, 9.0], 1).exact();
+        // The run-up is dropped, and gives nothing to hand over
+        assert!(pieces.add(piece(Some(2.5), 1)).unwrap().is_empty());
+        assert_eq!(pieces.hand_over(), None);
+        assert!(pieces.add(piece(Some(3.0), 2)).unwrap().is_empty());
+        assert_eq!(pieces.hand_over(), Some((1, vec![2])));
+        // A stretch without any picture leaves its piece empty
+        assert_eq!(pieces.add(piece(Some(9.0), 3)).unwrap(), [(2, vec![])]);
+        assert_eq!(pieces.hand_over(), Some((3, vec![3])));
+        assert!(pieces.finish().is_empty());
+        // Nothing to miss: an exact run may begin with a picture after its piece's start
+        let mut pieces = Pieces::new(vec![0.0, 3.0], 1).exact();
+        assert!(pieces.add(piece(Some(3.5), 1)).is_ok());
     }
 
     #[test]
