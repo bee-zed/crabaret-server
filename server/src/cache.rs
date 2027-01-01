@@ -336,6 +336,7 @@ impl Viewer {
             cache: self.cache.clone(),
             group: self.opened.id.clone(),
             generation: self.opened.generation,
+            pieces: self.opened.pieces.clone(),
         }
     }
 }
@@ -355,8 +356,14 @@ pub struct Writer {
     group: String,
     /// Which state of the group this maker works for. Pieces made for an earlier one are dropped.
     generation: u64,
+    pieces: Pieces,
 }
 impl Writer {
+    /// Whether the group has the piece now, so that a maker need not make it. A piece just handed
+    /// over may not be seen yet.
+    pub fn has(&self, name: &PieceName) -> bool {
+        self.pieces.lock().unwrap().contains_key(&name.file)
+    }
     /// Hands a finished piece over and forgets it: never waits, and there is no answer. Whether it
     /// is stored, held in memory or dropped is the manager's business.
     pub fn put(&self, name: PieceName, bytes: Vec<u8>) {
