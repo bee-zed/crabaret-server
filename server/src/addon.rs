@@ -347,6 +347,19 @@ impl Converter {
         self.detect(configured, path);
         removed.map_err(|e| format!("The added converter cannot be removed: {e}"))
     }
+    /// Takes this program for an FFmpeg that converts pictures, without asking it: for tests whose
+    /// "FFmpeg" is a script
+    #[cfg(test)]
+    pub fn stand_in_for_test(&self, program: &Path) {
+        *self.state() = State::Ready(Arc::new(Found {
+            program: program.into(),
+            source: Source::System,
+            configured: false,
+            version: "stand-in".into(),
+            decoders: ["h264", "hevc", "aac", "ac3"].map(String::from).into(),
+            pictures: Ok(()),
+        }));
+    }
     #[cfg(test)]
     pub fn detect_for_test(&self, path: Option<&OsStr>) {
         self.detect("", path)

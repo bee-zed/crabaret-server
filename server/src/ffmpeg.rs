@@ -534,7 +534,7 @@ pub(crate) mod tests {
         )
     }
     /// A fragment whose picture is shown at `at` seconds, or one of sound alone
-    pub(super) fn fragment(at: Option<f64>) -> Vec<u8> {
+    pub(crate) fn fragment(at: Option<f64>) -> Vec<u8> {
         let units = |t: f64| ((t + SHIFT) * 1000.0).round() as i64;
         let mut moof = traf(2, -1024, 0);
         if let Some(at) = at {

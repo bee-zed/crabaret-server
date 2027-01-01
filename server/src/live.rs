@@ -8,6 +8,8 @@ mod phone;
 #[cfg(test)]
 mod phone_tests;
 mod picture;
+#[cfg(test)]
+mod picture_tests;
 pub use phone::take;
 
 use crate::{
