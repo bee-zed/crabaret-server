@@ -181,9 +181,14 @@ async fn cache_report(app: &App) -> Response {
         told["BitRate"] = json!(seen.as_ref().map(|s| s.bit_rate));
         told["HasSound"] = json!(seen.as_ref().map(|s| s.sound));
     }
-    // Only the phone's converting fills it so far. Whether the owner has that switched off is in
-    // the settings.
-    all["FilledBy"] = json!(app.control.is_some().then_some("phone"));
+    // Converting a picture fills it: the phone's chip, or an FFmpeg that can. Whether the owner has
+    // converting switched off is in the settings.
+    let filled_by = if app.control.is_some() {
+        Some("phone")
+    } else {
+        live::converts_pictures(app).then_some("ffmpeg")
+    };
+    all["FilledBy"] = json!(filled_by);
     ok(all)
 }
 

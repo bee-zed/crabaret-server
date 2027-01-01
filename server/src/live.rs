@@ -267,10 +267,14 @@ impl Live {
     }
 }
 
+/// Whether there is an FFmpeg here that can convert pictures
+pub fn converts_pictures(app: &App) -> bool {
+    picture::found(app).is_some()
+}
 /// Whether films, picture and all, can be converted now: something that has the chip must run this
 /// program, or there must be an FFmpeg that converts pictures; and the owner must allow it
 pub fn able(app: &App) -> bool {
-    app.config().convert_live && (app.control.is_some() || picture::found(app).is_some())
+    app.config().convert_live && (app.control.is_some() || converts_pictures(app))
 }
 /// Whether FFmpeg may convert films' sound here now: there is one that passed, the owner allows
 /// converting, and no phone is there to do the converting
