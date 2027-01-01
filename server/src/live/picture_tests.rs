@@ -246,20 +246,20 @@ async fn a_size_that_is_too_slow_gives_way_to_a_smaller_one() {
         to.height
     };
     assert_eq!(heights(), 720);
-    speeds.keep("stand-in", 720, 0.9, now);
+    speeds.keep("stand-in", 720, 0.9, now, false);
     assert_eq!(heights(), 480);
-    speeds.keep("stand-in", 480, 0.9, now);
+    speeds.keep("stand-in", 480, 0.9, now, false);
     assert_eq!(heights(), 360);
     // There is nothing below the smallest
-    speeds.keep("stand-in", 360, 0.5, now);
+    speeds.keep("stand-in", 360, 0.5, now, false);
     assert_eq!(heights(), 360);
     speeds.forget();
     assert_eq!(heights(), 720);
-    // After a week it is tried again
-    speeds.keep("stand-in", 720, 0.9, now - 8 * 24 * 60 * 60);
+    // After an hour it is tried again
+    speeds.keep("stand-in", 720, 0.9, now - 2 * 60 * 60, false);
     assert_eq!(heights(), 720);
     // Another FFmpeg knows nothing of it
-    speeds.keep("another", 720, 0.9, now);
+    speeds.keep("another", 720, 0.9, now, false);
     assert_eq!(heights(), 720);
 }
 

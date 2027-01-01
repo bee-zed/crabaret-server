@@ -108,7 +108,7 @@ The pieces go to the cache, into the group of this film in this quality (`ffmpeg
 
 One picture is converted at a time for each 8 logical processors (1 for up to 8, 2 for up to 16). A viewer who finds no place is answered as with a busy phone (`RateLimitExceeded`). Viewers of converted sound are counted apart.
 
-**A computer that is too slow for a size** gets the next smaller one. A run measures seconds of film made for each second of work, while it is not waiting and after its first piece; a measure counts after 20 seconds of film and only if no other picture was converted meanwhile. The last one of each size (720, 480, 360) is kept in `picture-speeds.json` in the data folder, for one FFmpeg (path, version, size and time of the file): another forgets them. Below 1.1 a size is too slow for 7 days; 360 is given in any case.
+**A computer that is too slow for a size** gets the next smaller one. A run measures seconds of film made for each second of work, while it is not waiting and after its first piece; a measure counts after 20 seconds of film and only if no other picture was converted meanwhile. The last one of each size (720, 480, 360) is kept in `picture-speeds.json` in the data folder, for one FFmpeg (path, version, size and time of the file): another forgets them. Below 1.1 a size is too slow and tried again later: after an hour when one measure found it slow, after a day when the next one did too, and after 7 days from then on (one slow measure may only mean that the computer was busy). A measure that is fast enough begins the count anew; 360 is given in any case. The converter's status gives each size's `TooSlow` and `TriedAgain` (unix seconds, or null).
 
 ### Where the code is
 

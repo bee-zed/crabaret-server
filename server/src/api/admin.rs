@@ -145,12 +145,14 @@ fn converter_status(app: &App) -> Value {
     });
     status["Speeds"] = measured
         .into_iter()
-        .map(|(height, speed, at, slow)| {
+        .map(|(height, speed, at, again)| {
             json!({
                 "Height": height,
                 "Speed": (speed * 100.0).round() / 100.0,
                 "Measured": at,
-                "TooSlow": slow,
+                "TooSlow": again.is_some(),
+                // Unix seconds: when the size is tried again, if it is too slow now
+                "TriedAgain": again,
             })
         })
         .collect();
