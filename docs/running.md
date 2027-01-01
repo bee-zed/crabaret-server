@@ -44,7 +44,7 @@ These settings are only in `config.json`, and count after a restart:
 | Setting | Meaning |
 | --- | --- |
 | `address` | The only address to listen on, for example `"192.168.1.10"`. Empty, as it is at first: every address of the device. With `"127.0.0.1"` only this device gets in, for example a reverse proxy on it. The device itself always gets in at `127.0.0.1`, also when the address is one of version 6, such as `"::1"`. `"::"` means every address. The same as `--address`. |
-| `ffmpegPath` | The FFmpeg to convert sound with, as a full path, for example `"/usr/bin/ffmpeg"`. Empty, as it is at first: the one the package brought, or else the added one, or else the one on the `PATH`. See `modules.md` |
+| `ffmpegPath` | The FFmpeg to convert with (sound, and pictures too where it has x264), as a full path, for example `"/usr/bin/ffmpeg"`. Empty, as it is at first: the one the package brought, or else the added one, or else the one on the `PATH`. See `modules.md` |
 | `trustedProxies` | Reverse proxies whose `X-Forwarded-For` is believed: `["127.0.0.1", "172.18.0.0/16"]`. Without it everybody behind a proxy counts as one address, and shares the limits below. Name only your own proxy: anybody named here can claim to be any address. |
 | `allowedOrigins` | Websites on other addresses that may use this server from a browser. `["*"]` at first, as with Jellyfin: casting and web apps kept elsewhere need it. Sign-in is by token, never by cookie, so a website gets nothing by it that it has no token for. Example: `["https://tv.example.org"]`. |
 

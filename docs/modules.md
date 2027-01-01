@@ -87,11 +87,28 @@ A piece is refused (400 with `{"error": "..."}`) when its run is not the present
 
 What the module takes goes into the cache (below), under the group of this film in this quality: maker, size, bit rate, codec, piece length, sound track and a settings version (`SETTINGS` in `live/phone.rs`, to be raised whenever the converting changes what comes out). The player gets its pieces from there. They stay when the viewer leaves, so a second viewing does not convert them again. A piece that the cache cannot store is held in memory, and made again if it is asked for after it was dropped. When an administrator empties the cache while somebody watches, the run goes on, and missing pieces are made anew.
 
-Where no phone app is there to convert (a computer or a container), FFmpeg can make the pieces instead, of the sound only: see below.
+Where no phone app is there to convert (a computer or a container), FFmpeg can make the pieces instead: of the sound only, or of picture and sound where it can convert pictures. See below.
 
 ## Converting with FFmpeg (the converter)
 
-Not a module: the server itself runs FFmpeg. It converts a film's sound to stereo AAC and copies the picture, into MP4 pieces. It is used only where the server is not run by the phone app (`sound_able` in `live.rs`: no `MODULE_TOKEN`), converting while watching is on, and an FFmpeg passed the checks. On Android there is none.
+Not a module: the server itself runs FFmpeg. It is used only where the server is not run by the phone app (no `MODULE_TOKEN`), converting while watching is on, and an FFmpeg passed the checks. On Android there is none. It converts in one of two ways, chosen in one place (`convert` in `live.rs`):
+
+- **Sound only**: the film's sound becomes stereo AAC and its picture is copied, into MP4 pieces. This is taken wherever the player can play the picture as it is, as it is much less work.
+- **Picture and sound**: everything the phone's chip converts, FFmpeg converts too, where it **can convert pictures**: it has the `libx264` encoder and the `scale` filter, and converts the self-test film's picture. When a film is converted, at which size, and what the player is told are the same as with the phone. The status says in `Pictures` whether it can. The FFmpeg that the packages and the download bring (8.1.4-1) cannot: it goes on converting sound only.
+
+### Converting the picture
+
+Only MKV, MP4 and MOV with an H.264 or HEVC picture, 8 or 10 bit. HDR films come out with pale colours, as nothing maps them, and the server does not yet read what would tell them apart.
+
+The size is the phone's: 1280x720, 854x480 or 640x360 at most, by the connection, never larger than the film, in the film's shape. x264 with preset `veryfast`, `-crf 23` held to the size's bit rate (`-maxrate`, and `-bufsize` twice that), `yuv420p`, and a key picture at the start of every piece and nowhere else. The sound is the chosen track in stereo AAC; a film may have none.
+
+Pieces are of one length, as the phone's (whole pictures, about 3 seconds), and **the sound is inside them**: picture and sound share one fragment, so one run's pieces meet another's without either drifting. A run seeks exactly, half a second before its first piece and on a whole number of AAC frames, and what it makes before that piece is dropped. Every run writes the same start piece.
+
+The pieces go to the cache, into the group of this film in this quality (`ffmpeg x264`; `PICTURE_SETTINGS` in `ffmpeg.rs` is to be raised whenever the command changes what comes out). Nothing is written to `watching/`. A run covers only what is missing: it starts at the first missing piece a viewer needs and stops before the next one that is there. It waits when it is a minute ahead, and is stopped when the viewer leaves or has gone past its end. A film that FFmpeg failed on is not offered again until the converter is tested again or the server restarts.
+
+One picture is converted at a time for each 8 logical processors (1 for up to 8, 2 for up to 16). A viewer who finds no place is answered as with a busy phone (`RateLimitExceeded`). Viewers of converted sound are counted apart.
+
+**A computer that is too slow for a size** gets the next smaller one. A run measures seconds of film made for each second of work, while it is not waiting and after its first piece; a measure counts after 20 seconds of film and only if no other picture was converted meanwhile. The last one of each size (720, 480, 360) is kept in `picture-speeds.json` in the data folder, for one FFmpeg (path, version, size and time of the file): another forgets them. Below 1.1 a size is too slow for 7 days; 360 is given in any case.
 
 ### Where the code is
 
@@ -101,11 +118,13 @@ All in `server/src/`.
 | --- | --- |
 | `addon.rs` | Finding an FFmpeg and checking it (what it can read and write, and a test on `assets/converter-selftest.mkv`), the state, and the jobs behind the API |
 | `install.rs` | The table `BUILDS`, download, size and SHA-256 checks, where the program is kept, and the one that came with a package |
-| `ffmpeg.rs` | The command line, and taking FFmpeg's output apart into the start piece and timed fragments |
+| `ffmpeg.rs` | The command lines, and taking FFmpeg's output apart into the start piece and timed fragments |
 | `keyframes.rs` | Keyframe times from the index of an MKV or MP4, where the pieces start, and which sound is which |
-| `running.rs` | One FFmpeg run over a film: writing pieces, waiting while far enough ahead, stopping |
+| `running.rs` | One FFmpeg run over a film: giving pieces to the viewer's folder or to the cache, waiting while far enough ahead, stopping |
 | `live.rs` | The places for viewers, the playlist, and what a film needs to be converted |
 | `live/phone.rs` | The phone's side: its group in the cache, what a run covers, taking in a piece |
+| `live/picture.rs` | FFmpeg converting the picture: which films, the size, its group in the cache, when a run starts |
+| `speeds.rs` | How fast pictures are converted, by size |
 | `playback.rs` | Whether a player could take the film if only its sound were converted (`sound_only`), and which other sound to take (`other_sound`) |
 
 `api/playback_info.rs` chooses the way to play, and `api/admin.rs` answers the API below.
@@ -114,7 +133,7 @@ The server looks for FFmpeg in this order: `ffmpegPath` in `config.json`, the in
 
 The included one is the file `crabaret-ffmpeg` (`crabaret-ffmpeg.exe` on Windows) in the folder of the server's own program. The Docker image and the Windows and Linux packages bring it; the Android apps do not. It too is run only with the size and SHA-256 of `BUILDS`; another file there is passed over and the reason is told. `packaging/ffmpeg.sh` puts it into a package, with the licences of its release in a folder `ffmpeg` and a `NOTICE.txt`, and checks a finished package (`ffmpeg.sh check`). It takes the build from `BUILDS`, from the release or from the folder `FFMPEG_DIR`.
 
-The pieces go into `watching/` in the data folder. Three viewers at once (`WITH_FFMPEG`). One viewer needs 600 MB of free space, and each further one 400 MB more. A film is refused when its longest piece, at the film's average bitrate, would be over 128 MB. Only MKV, MP4 and MOV.
+Where only the sound is converted, the pieces go into `watching/` in the data folder. Three viewers at once (`WITH_FFMPEG`). One viewer needs 600 MB of free space, and each further one 400 MB more. A film is refused when its longest piece, at the film's average bitrate, would be over 128 MB. Only MKV, MP4 and MOV.
 
 ### The API
 
@@ -126,12 +145,16 @@ For administrators. Every address answers with the status below. `POST` returns 
 | `POST /Crabaret/Converter/Install` | Downloads this computer's build, tries it, and only then keeps it |
 | `POST /Crabaret/Converter/Test` | Looks for an FFmpeg again and tries it |
 | `DELETE /Crabaret/Converter` | Removes what the server added. It stops those who watch with it. The included one stays |
+| `DELETE /Crabaret/Converter/Speeds` | Forgets how fast pictures were converted, so that every size is tried again |
 
 | Field | Meaning |
 | --- | --- |
 | `State` | `unavailable` (the phone app), `absent`, `downloading`, `testing` (also the look at the start, and removing), `ready`, `failed` |
 | `Source` | `system`, `included`, `added`, or `null` when no usable FFmpeg is known. It and `Version` can be set during a job, beside a working FFmpeg |
 | `Version` | What that FFmpeg says of itself, or `null` |
+| `Pictures` | Whether the FFmpeg in use converts pictures too |
+| `PicturesWhy` | Why it does not, or `null` |
+| `Speeds` | The measures: for each size `Height`, `Speed` (times the film's own speed), `Measured` (Unix seconds), `TooSlow` |
 | `Configured` | The one in use is the one that `ffmpegPath` names |
 | `DownloadBytes`, `InstalledBytes` | Of the build for this computer, or `null` without one |
 | `Done` | Bytes downloaded, 0 unless `downloading` |
@@ -140,7 +163,7 @@ For administrators. Every address answers with the status below. `POST` returns 
 | `About` | The release page with the source and licences, or `null` |
 | `Why` | Why it failed, or `null`. It can be set while `State` is `ready` |
 
-`GET /Crabaret/Settings` has `canConvertLive`: a phone app is there, or an FFmpeg was found. A media source that is converted this way has `SoundOnly: true`.
+`GET /Crabaret/Settings` has `canConvertLive`: a phone app is there, or an FFmpeg was found. A media source of which only the sound is converted has `SoundOnly: true`.
 
 ### A new FFmpeg
 
@@ -148,12 +171,13 @@ It is built by `scripts/ffmpeg` in the [main repository](https://github.com/bee-
 
 ### Differences from Jellyfin
 
-- FFmpeg has its own `/Crabaret/Converter` addresses. The included FFmpeg is a small one that converts sound only; Jellyfin ships with a full one of its own.
-- Only the sound is converted, always to stereo AAC. Jellyfin also converts the picture, and keeps more channels when the player takes them.
+- FFmpeg has its own `/Crabaret/Converter` addresses. The included FFmpeg is a small one; Jellyfin ships with a full one of its own.
+- Sound is always converted to stereo AAC; Jellyfin keeps more channels when the player takes them. A picture is converted to H.264 of 720p at most, from H.264 and HEVC, with x264 only: no hardware encoders, no subtitles burnt in.
+- The server measures how fast it converts and gives a smaller size where it is too slow. Jellyfin does not.
 - The address is `/Videos/{id}/live/{ticket}/main.m3u8`, which is itself the list of pieces. Its only query parameter is `PlaySessionId`.
 - Fields of our own: `ErrorText`, `CanConvert`, `SoundOnly`. There is no `TranscodeReasons` or `TranscodingInfo`, so apps may show "Transcoding" where Jellyfin would show a remux.
-- A player must take HLS with MP4 pieces and AAC. One that takes only TS pieces is refused. So is a request for a smaller version.
-- A film without usable keyframe times is refused. Jellyfin cuts pieces of equal length.
+- A player must take HLS with MP4 pieces and AAC. One that takes only TS pieces is refused. Without an FFmpeg that converts pictures, so is a request for a smaller version.
+- Where the picture is copied, a film without usable keyframe times is refused (or converted whole, where pictures can be). Jellyfin cuts pieces of equal length.
 - FFmpeg is held back by not reading what it writes, without Jellyfin's throttler and segment cleaner.
 - There is a limit on viewers.
 - When the usual sound can be converted, another language is never played in its place. Only a sound of the same language that plays as it is may be taken.
@@ -165,7 +189,7 @@ In early experiments, starting in the middle of a film moved the player's clock 
 
 ## The cache
 
-The server keeps what it has converted, so that a second viewing does not convert again. Its first kind, `transcode`, holds converted pieces of films, for each film and quality. The phone's converting fills it (`@live`, above). Converting only the sound with FFmpeg does not: its pieces hold the film's own picture, copied, and are as large as the film, so they stay in `watching/` and go when the viewer leaves. Converting in advance keeps its own folder too. Jellyfin has no lasting cache of converted pieces: this goes beyond Jellyfin.
+The server keeps what it has converted, so that a second viewing does not convert again. Its first kind, `transcode`, holds converted pieces of films, for each film and quality. Converting the picture while somebody watches fills it: the phone's (`@live`, above) or FFmpeg's (above). Converting only the sound with FFmpeg does not: its pieces hold the film's own picture, copied, and are as large as the film, so they stay in `watching/` and go when the viewer leaves. Converting in advance keeps its own folder too. Jellyfin has no lasting cache of converted pieces: this goes beyond Jellyfin.
 
 ### How it works
 
@@ -230,7 +254,7 @@ A refusal is 400 with `{"error": "..."}`.
 | --- | --- |
 | `Limits` | `TotalBytes`, `Days`, `SpareBytes` |
 | `Bytes`, `FreeBytes` | Used by stored pieces, and free on the storage |
-| `FilledBy` | What fills the cache on this server: `"phone"` for the phone's converting (also while the owner has that switched off), `null` where nothing does |
+| `FilledBy` | What fills the cache on this server: `"phone"` for the phone's converting, `"ffmpeg"` for an FFmpeg that converts pictures (both also while the owner has converting switched off), `null` where nothing does |
 | `Kinds` | For each: `Kind`, `Bytes`, `LimitBytes` (what it may really use) |
 | `Groups` | `Id`, `Kind`, `Owner`, `Key`, `Bytes`, `Pieces` (stored files, start pieces included), `LastUsed` (Unix seconds), `Pinned`, `Open` (somebody watches it), `Name` (the film's; an episode's after its series'; `null` when it is no longer in the library), `Width`, `Height`, `BitRate` (picture bits a second), `HasSound` |
 

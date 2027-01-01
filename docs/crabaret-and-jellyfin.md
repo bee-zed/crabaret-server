@@ -167,7 +167,7 @@ AV1 films work too on phones that have no chip for AV1, if Android on them can r
 
 It can also prepare smaller versions in advance, while the phone is charging.
 
-On a computer or in a container it is different (from 0.5.4). Jellyfin ships its own FFmpeg and converts picture and sound. Crabaret brings a small FFmpeg with its Docker image and its Windows and Linux packages (from 0.6.3; before, an administrator adds it), about 2 MB more to download, that converts the **sound** only, to stereo AAC, for up to three viewers. It was tried in Chromium and Firefox on one Linux laptop, with test films of our own.
+On a computer or in a container it is different (from 0.5.4). Jellyfin ships its own FFmpeg and converts picture and sound. Crabaret brings a small FFmpeg with its Docker image and its Windows and Linux packages (from 0.6.3; before, an administrator adds it), about 2 MB more to download, that converts the **sound** only, to stereo AAC, for up to three viewers. With an FFmpeg that has the x264 encoder, which the packages do not bring yet, the server converts the picture too, to 720p at most (see `modules.md`). It was tried in Chromium and Firefox on one Linux laptop, with test films of our own.
 
 ### 5. It looks after the phone
 - It pauses when the phone gets too hot (45 °C, unless you choose another limit or none) or the battery is nearly empty (8%), and goes on when it is safe again.
@@ -238,7 +238,7 @@ The Wi-Fi was the limit. The phone alone could send about 550 Mbit/s.
 Say this in the video. It is fair, and commenters will ask.
 - Music, photos, books, live TV, collections and playlists
 - Plugins, and watching together
-- Converting the picture, also on a computer: higher than 720p, 10-bit or HDR films, and several films at once
+- Converting the picture to more than 720p, 10-bit films with the phone's chip, HDR films with their colours mapped, and several pictures at once on a phone or a small computer
 - Keeping more than two sound channels when it converts
 - Picture subtitles (from Blu-ray and DVD) and styled subtitles
 - Other limits per user, such as age ratings and hours of the day
