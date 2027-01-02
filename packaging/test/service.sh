@@ -11,7 +11,8 @@ is "settings closed to others" test "$(sudo stat -c '%a %U' /var/lib/crabaret-se
 A='MediaBrowser Client="t", Device="t", DeviceId="t", Version="1"'; T=$(curl -fsS $U/Users/AuthenticateByName -H "Authorization: $A" -H 'Content-Type: application/json' -d '{"Username":"anna","Pw":"pw1234"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["AccessToken"])')
 # The package brings FFmpeg, and it has to pass inside the service's confinement
 converter() { curl -fsS $U/Crabaret/Converter -H "Authorization: $A, Token=\"$T\""; }; for _ in $(seq 100); do C=$(converter); if ! grep -q '"State":"testing"' <<<"$C"; then break; fi; sleep 0.25; done
-is "the service has the included converter ready" grep -q '"Source":"included","State":"ready"' <<<"$C"
+is "the service has the included converter ready" grep -q '"Source":"included"' <<<"$C"; is "and it is ready" grep -q '"State":"ready"' <<<"$C"
+is "the included converter converts pictures" grep -q '"Pictures":true' <<<"$C"
 sudo mkdir -p "/srv/films/Größe (2001)"; sudo cp "$HERE/clip.mp4" "/srv/films/Größe (2001)/"; post() { curl -fsS $U/Crabaret/Settings -H "Authorization: $A, Token=\"$T\"" -H 'Content-Type: application/json' -d "$1"; }
 post '{"libraries":[{"name":"Films","kind":"movies","path":"/srv/films"}]}' >/dev/null; sleep 1
 is "finds a film" grep -q 'Größe' <(curl -fsS "$U/Items?recursive=true&includeItemTypes=Movie" -H "Authorization: $A, Token=\"$T\"")
